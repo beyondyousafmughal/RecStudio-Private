@@ -192,6 +192,9 @@ export function useRecorder(options?: { fromDock?: boolean }) {
 
         const outputDir = await window.electronAPI.getRecordingsPath()
         const studioPrefs = loadStudioPreferences()
+        const perfInfo = await window.electronAPI?.getPerformanceMode?.().catch(() => null)
+        const isNormalMode = perfInfo?.mode === 'normal'
+        const effectiveCaptureFps: 30 | 60 = isNormalMode ? 30 : studioPrefs.captureFps
 
         // Try FFmpeg cursor-free screen capture first (Windows gdigrab -draw_mouse 0)
         const startRes = await window.electronAPI.startRecording(outputDir, fromDock, {
@@ -199,7 +202,7 @@ export function useRecorder(options?: { fromDock?: boolean }) {
           displayId: source.display_id,
           cropRect: cropRect ?? null,
           preferFfmpegCapture: studioPrefs.preferFfmpegCapture,
-          captureFps: studioPrefs.captureFps,
+          captureFps: effectiveCaptureFps,
           webcamEnabled,
         })
         const usingFfmpegVideo = startRes?.mode === 'ffmpeg'
@@ -368,17 +371,28 @@ export function useRecorder(options?: { fromDock?: boolean }) {
         if (webcamEnabled) {
           try {
             const camStream = await navigator.mediaDevices.getUserMedia({
-              video: {
-                deviceId: webcamDeviceId ? { ideal: webcamDeviceId } : undefined,
-                width: { ideal: 1280 },
-                height: { ideal: 720 },
-                frameRate: { ideal: 30 },
-              },
+              video: isNormalMode
+                ? {
+                    deviceId: webcamDeviceId ? { ideal: webcamDeviceId } : undefined,
+                    width: { ideal: 640, max: 1280 },
+                    height: { ideal: 480, max: 720 },
+                    frameRate: { ideal: 30, max: 30 },
+                  }
+                : {
+                    deviceId: webcamDeviceId ? { ideal: webcamDeviceId } : undefined,
+                    width: { ideal: 1280 },
+                    height: { ideal: 720 },
+                    frameRate: { ideal: 30 },
+                  },
               audio: false,
             })
             extraStreamsRef.current.push(camStream)
 
-            const camMime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+            const camMime = isNormalMode
+              ? MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
+                ? 'video/webm;codecs=vp8'
+                : 'video/webm'
+              : MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
               ? 'video/webm;codecs=vp9'
               : MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
               ? 'video/webm;codecs=vp8'
@@ -386,7 +400,7 @@ export function useRecorder(options?: { fromDock?: boolean }) {
 
             camRecorder = new MediaRecorder(camStream, {
               mimeType: camMime,
-              videoBitsPerSecond: 3_000_000,
+              videoBitsPerSecond: isNormalMode ? 1_500_000 : 3_000_000,
             })
             camRecorder.ondataavailable = (e) => {
               const data = e.data

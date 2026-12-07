@@ -949,7 +949,15 @@ export function loadBrandPresetFromStorage(): Partial<EditorSettings> | null {
         ? { swooshSoundEnabled: p.swooshSoundEnabled }
         : {}),
       ...(typeof p.watermarkEnabled === 'boolean' ? { watermarkEnabled: p.watermarkEnabled } : {}),
-      ...(typeof p.watermarkText === 'string' ? { watermarkText: p.watermarkText } : {}),
+      ...(typeof p.watermarkText === 'string'
+        ? {
+            watermarkText:
+              p.watermarkText.trim().toLowerCase() === '@recodely' ||
+              p.watermarkText.trim().toLowerCase() === 'recodely'
+                ? APP_HANDLE
+                : p.watermarkText,
+          }
+        : {}),
       ...(typeof p.watermarkCorner === 'string'
         ? { watermarkCorner: p.watermarkCorner as WebcamCorner }
         : {}),

@@ -1,13 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ArrowUpRight,
-  Check,
   Circle,
-  Eraser,
   Hash,
   Highlighter,
   PenTool,
-  Sparkles,
   Square,
   Undo2,
 } from 'lucide-react'
@@ -98,6 +95,7 @@ export default function AnnotationOverlay() {
   const strokeWidth = STROKE_WIDTHS[strokeWidthIdx].value
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const cursorDotRef = useRef<HTMLDivElement | null>(null)
   const itemsRef = useRef<LocalLiveShape[]>([])
   const activeItemRef = useRef<LocalLiveShape | null>(null)
   const wakeRenderRef = useRef<(() => void) | null>(null)
@@ -474,6 +472,10 @@ export default function AnnotationOverlay() {
   }
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (cursorDotRef.current) {
+      cursorDotRef.current.style.opacity = '1'
+      cursorDotRef.current.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0) translate(-50%, -50%)`
+    }
     const cur = activeItemRef.current
     if (!active || !cur) return
 
@@ -483,6 +485,12 @@ export default function AnnotationOverlay() {
       if (!last || Math.hypot(e.clientX - last.x, e.clientY - last.y) >= 3) {
         cur.points.push({ x: e.clientX, y: e.clientY })
       }
+    }
+  }
+
+  const handleCanvasPointerLeave = () => {
+    if (cursorDotRef.current) {
+      cursorDotRef.current.style.opacity = '0'
     }
   }
 
@@ -576,13 +584,20 @@ export default function AnnotationOverlay() {
 
   return (
     <div
-      className={`studio-light-root fixed inset-0 bg-transparent overflow-hidden ${
+      className={`fixed inset-0 bg-transparent overflow-hidden ${
         active ? 'cursor-crosshair' : 'pointer-events-none'
       }`}
     >
-      {/* Subtle Screen Frame Glow when Annotate Mode is Active (hidden from capture via setContentProtection) */}
+      {/* Subtle Screen Frame Border when Annotate Mode is Active (hidden from capture via setContentProtection) */}
       {active && (
-        <div className="fixed inset-0 pointer-events-none border-2 border-[#22D3EE]/35 shadow-[inset_0_0_24px_rgba(34,211,238,0.12)]" />
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            pointerEvents: 'none',
+            border: '2px solid rgba(37, 99, 235, 0.35)',
+          }}
+        />
       )}
 
       <canvas
@@ -591,17 +606,55 @@ export default function AnnotationOverlay() {
         onPointerMove={handlePointerMove}
         onPointerUp={finishShape}
         onPointerCancel={finishShape}
+        onPointerLeave={handleCanvasPointerLeave}
         className="w-full h-full block"
       />
 
-      {/* Hidden Presenter Annotation Toolkit Pill (excluded from video via setContentProtection(true)) */}
+      {/* Live Colored Cursor Dot (updates immediately when color swatch or size changes) */}
+      {active && (
+        <div
+          ref={cursorDotRef}
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            width: Math.max(10, strokeWidth + 4),
+            height: Math.max(10, strokeWidth + 4),
+            borderRadius: '9999px',
+            backgroundColor: penColor,
+            border: '1.5px solid rgba(255, 255, 255, 0.92)',
+            boxShadow: '0 1px 4px rgba(0, 0, 0, 0.5)',
+            pointerEvents: 'none',
+            opacity: 0,
+            zIndex: 40,
+            transform: 'translate3d(-100px, -100px, 0)',
+          }}
+        />
+      )}
+
+      {/* Unified Matte Dark Presenter Annotation Capsule (excluded from video via setContentProtection(true)) */}
       {active && (
         <div
           data-annotate-ui="true"
-          className="fixed top-4 left-1/2 -translate-x-1/2 z-50 h-11 px-2.5 rounded-full bg-[#141416]/92 backdrop-blur-2xl border border-white/12 shadow-[0_16px_44px_rgba(0,0,0,0.65)] flex items-center gap-2 text-[#F5F5F7] select-none"
+          className="annotate-studio-bar"
+          onPointerEnter={handleCanvasPointerLeave}
+          style={{
+            background: 'rgba(18, 20, 24, 0.94)',
+            backdropFilter: 'blur(18px)',
+            WebkitBackdropFilter: 'blur(18px)',
+            border: '1px solid rgba(255, 255, 255, 0.12)',
+            boxShadow: '0 10px 30px rgba(0, 0, 0, 0.45)',
+            borderRadius: 9999,
+            height: 46,
+            padding: '0 10px',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 8,
+            whiteSpace: 'nowrap',
+          }}
         >
-          {/* 6 Drawing Tools */}
-          <div className="flex items-center gap-0.5 p-0.5 rounded-full bg-[#0D0D0F] border border-white/[0.08]">
+          {/* Group 1: 6 Drawing Tools */}
+          <div className="annotate-studio-group" style={{ gap: 2 }}>
             {TOOLS.map((t) => {
               const Icon = t.icon
               const selected = activeTool === t.id
@@ -613,122 +666,133 @@ export default function AnnotationOverlay() {
                     t.id === 'step' ? `${t.label} — Next: #${nextStepNum}` : t.label
                   }
                   onClick={() => setActiveTool(t.id)}
-                  className={`h-7 px-2 rounded-full flex items-center gap-1 text-[11px] font-medium transition-colors ${
-                    selected
-                      ? 'bg-[#2580FF] text-white shadow-sm'
-                      : 'text-[#EBEBF5]/65 hover:text-white hover:bg-white/[0.06]'
-                  }`}
+                  className={`annotate-studio-tool-btn${selected ? ' is-active' : ''}`}
+                  style={{
+                    width: t.id === 'step' ? 'auto' : 32,
+                    minWidth: 32,
+                    height: 32,
+                    padding: t.id === 'step' ? '0 8px' : 0,
+                  }}
                 >
-                  <Icon className="w-3.5 h-3.5" />
+                  <Icon style={{ width: 15, height: 15, flexShrink: 0 }} />
                   {t.id === 'step' && (
-                    <span className="text-[10px] font-bold tabular-nums">{nextStepNum}</span>
+                    <span style={{ fontSize: 11, fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>
+                      {nextStepNum}
+                    </span>
                   )}
                 </button>
               )
             })}
           </div>
 
-          <div className="h-4 w-px bg-white/10" />
+          <div className="annotate-studio-divider" />
 
-          {/* 6 Neon Color Swatches */}
-          <div className="flex items-center gap-1.5">
+          {/* Group 2: 6 Crisp 18px Color Swatches */}
+          <div className="annotate-studio-group" style={{ gap: 7 }}>
             {PEN_COLORS.map((col) => {
               const selected = penColor === col.hex
               return (
                 <button
                   key={col.id}
                   type="button"
+                  aria-label={col.label}
+                  aria-pressed={selected}
                   title={col.label}
                   onClick={() => setPenColor(col.hex)}
-                  className={`w-4.5 h-4.5 rounded-full border transition-transform ${
-                    selected
-                      ? 'border-[#2580FF] scale-115 ring-2 ring-[#2580FF]/45'
-                      : 'border-white/25 hover:scale-105'
-                  }`}
+                  className={`annotate-studio-swatch${selected ? ' is-selected' : ''}`}
                   style={{
+                    width: 18,
+                    height: 18,
+                    minWidth: 18,
+                    minHeight: 18,
+                    flexShrink: 0,
+                    padding: 0,
+                    borderRadius: 9999,
                     backgroundColor: col.hex,
-                    boxShadow: selected ? `0 0 10px ${col.hex}` : undefined,
+                    cursor: 'pointer',
+                    boxShadow: selected
+                      ? '0 0 0 2px #121418, 0 0 0 3.5px #FFFFFF'
+                      : 'none',
                   }}
                 />
               )
             })}
           </div>
 
-          <div className="h-4 w-px bg-white/10" />
+          <div className="annotate-studio-divider" />
 
-          {/* Stroke Width Cycle */}
+          {/* Group 3: Stroke Width Cycle */}
           <button
             type="button"
             onClick={() => setStrokeWidthIdx((idx) => (idx + 1) % STROKE_WIDTHS.length)}
             title={`Stroke Thickness: ${STROKE_WIDTHS[strokeWidthIdx].label} (${strokeWidth}px)`}
-            className="h-7 px-2 rounded-full bg-white/[0.06] hover:bg-white/[0.12] flex items-center gap-1.5 text-[10.5px] font-medium text-[#EBEBF5]/85 transition-colors"
+            className="annotate-studio-ghost-btn"
           >
             <span
-              className="inline-block rounded-full bg-current"
               style={{
-                width: Math.min(12, strokeWidth + 1),
-                height: Math.min(12, strokeWidth + 1),
+                display: 'inline-block',
+                borderRadius: 9999,
+                backgroundColor: penColor,
+                width: Math.min(11, strokeWidth + 1),
+                height: Math.min(11, strokeWidth + 1),
+                flexShrink: 0,
               }}
             />
             <span>{STROKE_WIDTHS[strokeWidthIdx].label}</span>
           </button>
 
-          {/* Fade (3s) vs Hold Toggle */}
-          <div className="flex items-center gap-0.5 p-0.5 rounded-full bg-[#0D0D0F] border border-white/[0.08]">
+          <div className="annotate-studio-divider" />
+
+          {/* Group 4: Fade 3s vs Hold Segmented Control */}
+          <div className="annotate-studio-segmented" role="group" aria-label="Stroke persistence">
             <button
               type="button"
               onClick={() => setPenMode('fade')}
-              className={`px-2 py-0.5 rounded-full text-[11px] font-medium flex items-center gap-1 transition-colors ${
-                penMode === 'fade'
-                  ? 'bg-[#2580FF] text-white'
-                  : 'text-[#EBEBF5]/60 hover:text-white'
-              }`}
+              className={`annotate-studio-seg-btn${penMode === 'fade' ? ' is-active' : ''}`}
             >
-              <Sparkles className="w-3 h-3" />
               Fade 3s
             </button>
             <button
               type="button"
               onClick={() => setPenMode('hold')}
-              className={`px-2 py-0.5 rounded-full text-[11px] font-medium transition-colors ${
-                penMode === 'hold'
-                  ? 'bg-[#2580FF] text-white'
-                  : 'text-[#EBEBF5]/60 hover:text-white'
-              }`}
+              className={`annotate-studio-seg-btn${penMode === 'hold' ? ' is-active' : ''}`}
             >
               Hold
             </button>
           </div>
 
-          {/* Undo (Ctrl+Z) & Clear All */}
-          <button
-            type="button"
-            onClick={handleUndo}
-            title="Undo Last (Ctrl+Z)"
-            className="h-7 w-7 rounded-full bg-white/[0.06] hover:bg-white/[0.14] text-[#EBEBF5]/80 hover:text-white flex items-center justify-center transition-colors"
-          >
-            <Undo2 className="w-3.5 h-3.5" />
-          </button>
+          <div className="annotate-studio-divider" />
 
-          <button
-            type="button"
-            onClick={handleClearAll}
-            title="Clear All"
-            className="h-7 px-2 rounded-full bg-white/[0.06] hover:bg-white/[0.14] text-[11px] text-[#EBEBF5]/80 hover:text-white flex items-center gap-1 transition-colors"
-          >
-            <Eraser className="w-3 h-3" />
-            <span>Clear</span>
-          </button>
+          {/* Group 5: Actions (Undo, Clear, Done) */}
+          <div className="annotate-studio-group" style={{ gap: 4 }}>
+            <button
+              type="button"
+              onClick={handleUndo}
+              title="Undo Last (Ctrl+Z)"
+              aria-label="Undo"
+              className="annotate-studio-ghost-btn is-icon-only"
+            >
+              <Undo2 style={{ width: 14, height: 14, flexShrink: 0 }} />
+            </button>
 
-          <button
-            type="button"
-            onClick={() => exitDrawing(penMode === 'hold')}
-            title="Done Annotating (Esc or Ctrl+D)"
-            className="h-7 px-2.5 rounded-full bg-[#2580FF] hover:bg-[#3A8EFF] text-white text-[11px] font-semibold flex items-center gap-1 transition-colors"
-          >
-            <Check className="w-3 h-3" />
-            <span>Done</span>
-          </button>
+            <button
+              type="button"
+              onClick={handleClearAll}
+              title="Clear All"
+              className="annotate-studio-ghost-btn"
+            >
+              Clear
+            </button>
+
+            <button
+              type="button"
+              onClick={() => exitDrawing(penMode === 'hold')}
+              title="Done Annotating (Esc or Ctrl+D)"
+              className="annotate-studio-done-btn"
+            >
+              Done
+            </button>
+          </div>
         </div>
       )}
     </div>

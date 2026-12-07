@@ -22,6 +22,10 @@ import SettingsModal, {
   ActiveProjectMotionState,
   SettingsTabId,
 } from './components/SettingsModal'
+import PerformanceModeModal, {
+  type PerformanceMode,
+  type PerformanceModeSpecs,
+} from './components/PerformanceModeModal'
 import {
   applyDocumentTheme,
   loadStudioPreferences,
@@ -33,6 +37,17 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId | null>(null)
+  const [perfState, setPerfState] = useState<{
+    mode: PerformanceMode
+    needsOnboarding: boolean
+    recommendedMode: PerformanceMode
+    specs: PerformanceModeSpecs
+  }>({
+    mode: 'advanced',
+    needsOnboarding: false,
+    recommendedMode: 'normal',
+    specs: { ramGB: 8, cpuCores: 4, gpuLabel: 'CPU Only' },
+  })
   const [updateBanner, setUpdateBanner] = useState<{
     phase: 'available' | 'downloading' | 'downloaded'
     version: string
@@ -43,6 +58,47 @@ export default function App() {
     setSettingsInitialTab(tab ?? null)
     setSettingsOpen(true)
   }
+
+  // Load persisted Performance Mode & hardware recommendation on mount
+  useEffect(() => {
+    window.electronAPI
+      ?.getPerformanceMode?.()
+      .then((info) => {
+        if (!info) return
+        setPerfState({
+          mode: info.mode,
+          needsOnboarding: Boolean(info.needsOnboarding),
+          recommendedMode: info.recommendedMode,
+          specs: info.specs,
+        })
+        document.documentElement.setAttribute('data-perf-mode', info.mode)
+      })
+      .catch(() => {})
+
+    const offPerf = window.electronAPI?.onPerformanceModeChanged?.((payload) => {
+      if (payload?.mode) {
+        setPerfState((prev) => ({
+          ...prev,
+          mode: payload.mode,
+          needsOnboarding: false,
+        }))
+        document.documentElement.setAttribute('data-perf-mode', payload.mode)
+      }
+    })
+    return () => {
+      offPerf?.()
+    }
+  }, [])
+
+  const handleCompleteOnboarding = useCallback(async (chosenMode: PerformanceMode) => {
+    await window.electronAPI?.setPerformanceMode?.(chosenMode, false)
+    document.documentElement.setAttribute('data-perf-mode', chosenMode)
+    setPerfState((prev) => ({
+      ...prev,
+      mode: chosenMode,
+      needsOnboarding: false,
+    }))
+  }, [])
 
   // Listen for packaged app GitHub Release auto-update events
   useEffect(() => {
@@ -197,29 +253,34 @@ export default function App() {
   }, [handleReturnToDock])
 
   const commandActions = useMemo<CommandAction[]>(() => {
+    const isNormal = perfState.mode === 'normal'
     if (editorSession) {
       return [
-        {
-          id: 'toggle-shorts',
-          label: 'Toggle 9:16 Shorts Mode',
-          category: 'Editor Aspect Ratio',
-          icon: <Smartphone className="w-4 h-4" />,
-          onRun: () => editorCommandsRef.current?.toggleShortsMode(),
-        },
-        {
-          id: 'aspect-16-9',
-          label: 'Switch to 16:9 Landscape',
-          category: 'Editor Aspect Ratio',
-          icon: <Monitor className="w-4 h-4" />,
-          onRun: () => editorCommandsRef.current?.setAspectRatio('16:9'),
-        },
-        {
-          id: 'apply-preset',
-          label: 'Apply Saved Brand Preset',
-          category: 'Styling',
-          icon: <Sparkles className="w-4 h-4" />,
-          onRun: () => editorCommandsRef.current?.applyBrandPreset(),
-        },
+        ...(!isNormal
+          ? [
+              {
+                id: 'toggle-shorts',
+                label: 'Toggle 9:16 Shorts Mode',
+                category: 'Editor Aspect Ratio',
+                icon: <Smartphone className="w-4 h-4" />,
+                onRun: () => editorCommandsRef.current?.toggleShortsMode(),
+              },
+              {
+                id: 'aspect-16-9',
+                label: 'Switch to 16:9 Landscape',
+                category: 'Editor Aspect Ratio',
+                icon: <Monitor className="w-4 h-4" />,
+                onRun: () => editorCommandsRef.current?.setAspectRatio('16:9'),
+              },
+              {
+                id: 'apply-preset',
+                label: 'Apply Saved Brand Preset',
+                category: 'Styling',
+                icon: <Sparkles className="w-4 h-4" />,
+                onRun: () => editorCommandsRef.current?.applyBrandPreset(),
+              },
+            ]
+          : []),
         {
           id: 'toggle-editor-webcam',
           label: 'Toggle Webcam Bubble',
@@ -227,20 +288,24 @@ export default function App() {
           icon: <Camera className="w-4 h-4" />,
           onRun: () => editorCommandsRef.current?.toggleWebcam(),
         },
-        {
-          id: 'toggle-window-frame',
-          label: 'Toggle macOS Glass Window Frame',
-          category: 'Editor Frame',
-          icon: <AppWindow className="w-4 h-4" />,
-          onRun: () => editorCommandsRef.current?.toggleWindowFrame(),
-        },
-        {
-          id: 'toggle-3d-tilt',
-          label: 'Toggle Dynamic 3D Tilt',
-          category: 'Editor Frame',
-          icon: <Box className="w-4 h-4" />,
-          onRun: () => editorCommandsRef.current?.toggleDynamicTilt(),
-        },
+        ...(!isNormal
+          ? [
+              {
+                id: 'toggle-window-frame',
+                label: 'Toggle macOS Glass Window Frame',
+                category: 'Editor Frame',
+                icon: <AppWindow className="w-4 h-4" />,
+                onRun: () => editorCommandsRef.current?.toggleWindowFrame(),
+              },
+              {
+                id: 'toggle-3d-tilt',
+                label: 'Toggle Dynamic 3D Tilt',
+                category: 'Editor Frame',
+                icon: <Box className="w-4 h-4" />,
+                onRun: () => editorCommandsRef.current?.toggleDynamicTilt(),
+              },
+            ]
+          : []),
         {
           id: 'export-mp4',
           label: 'Export H.264 MP4',
@@ -250,7 +315,7 @@ export default function App() {
         },
         {
           id: 'open-editor-settings',
-          label: 'Open Motion & Studio Settings',
+          label: isNormal ? 'Open Studio Settings' : 'Open Motion & Studio Settings',
           category: 'Preferences',
           icon: <Settings className="w-4 h-4" />,
           onRun: () => setSettingsOpen(true),
@@ -290,7 +355,7 @@ export default function App() {
         onRun: () => setSettingsOpen(true),
       },
     ]
-  }, [editorSession, handleBackToLibrary, handleReturnToDock])
+  }, [editorSession, perfState.mode, handleBackToLibrary, handleReturnToDock])
 
   return (
     <div className="studio-light-root flex flex-col h-screen w-screen bg-[#09090B] text-[#F5F5F7] overflow-hidden">
@@ -314,9 +379,23 @@ export default function App() {
           setSettingsOpen(false)
           setSettingsInitialTab(null)
         }}
-        initialTab={settingsInitialTab ?? (editorSession ? 'motion' : 'general')}
-        activeProjectMotion={editorSession ? activeEditorMotion : null}
+        initialTab={
+          settingsInitialTab ??
+          (editorSession && perfState.mode !== 'normal' ? 'motion' : 'general')
+        }
+        activeProjectMotion={
+          editorSession && perfState.mode !== 'normal' ? activeEditorMotion : null
+        }
+        performanceMode={perfState.mode}
       />
+
+      {perfState.needsOnboarding && (
+        <PerformanceModeModal
+          recommendedMode={perfState.recommendedMode}
+          specs={perfState.specs}
+          onComplete={handleCompleteOnboarding}
+        />
+      )}
 
       {updateBanner && !updateBanner.dismissed && (
         <div className="fixed bottom-4 right-4 z-50 w-[320px] p-3 rounded-2xl bg-[#141418]/95 backdrop-blur-md border border-[#2580FF]/40 shadow-[0_16px_44px_rgba(0,0,0,0.65)] text-[#F5F5F7] space-y-2.5">
@@ -393,6 +472,7 @@ export default function App() {
             <EditorView
               videoPath={editorSession.videoPath}
               eventsPath={editorSession.eventsPath}
+              performanceMode={perfState.mode}
               onBack={handleBackToLibrary}
               onNewRecording={handleReturnToDock}
               onOpenCommandPalette={() => setPaletteOpen(true)}

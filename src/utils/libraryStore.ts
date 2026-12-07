@@ -32,6 +32,7 @@ export interface StudioPreferences {
   defaultExportResolution: DefaultExportResolution
   defaultExportFps: DefaultExportFps
   defaultGpuExport: boolean
+  hardwareAcceleration: boolean
   dockFirstStartup: boolean
   // Recording
   defaultCountdown: 0 | 3 | 5
@@ -63,6 +64,7 @@ export const DEFAULT_STUDIO_PREFERENCES: StudioPreferences = {
   defaultExportResolution: '1080p',
   defaultExportFps: 60,
   defaultGpuExport: true,
+  hardwareAcceleration: true,
   dockFirstStartup: true,
   defaultCountdown: 0,
   preferFfmpegCapture: true,
@@ -74,7 +76,7 @@ export const DEFAULT_STUDIO_PREFERENCES: StudioPreferences = {
   connectZooms: false,
   motionPreset: 'cinematic',
   profileName: 'Local profile',
-  profileInitials: 'LP',
+  profileInitials: 'RS',
   defaultHandle: APP_HANDLE,
 }
 
@@ -189,6 +191,27 @@ export function removeProjectMetaIds(ids: string[]): Record<string, ProjectMeta>
   return map
 }
 
+export function deriveProfileInitials(name: string, fallback = 'RS'): string {
+  const letters = name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase() ?? '')
+    .join('')
+  return letters || fallback
+}
+
+function migrateLegacyCreatorHandle(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw.trim()) return APP_HANDLE
+  const trimmed = raw.trim().slice(0, 32)
+  const lower = trimmed.toLowerCase()
+  if (lower === '@recodely' || lower === 'recodely') {
+    return APP_HANDLE
+  }
+  return trimmed
+}
+
 export function normalizeStudioPreferences(raw: unknown): StudioPreferences {
   const parsed = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
   const cd = parsed.defaultCountdown
@@ -205,19 +228,16 @@ export function normalizeStudioPreferences(raw: unknown): StudioPreferences {
   const rawName = typeof parsed.profileName === 'string' && parsed.profileName.trim().length > 0
     ? parsed.profileName.trim().slice(0, 40)
     : DEFAULT_STUDIO_PREFERENCES.profileName
-  const rawInitials =
+  const storedInitials =
     typeof parsed.profileInitials === 'string' && parsed.profileInitials.trim().length > 0
       ? parsed.profileInitials.trim().toUpperCase().slice(0, 2)
-      : rawName
-          .split(/\s+/)
-          .filter(Boolean)
-          .slice(0, 2)
-          .map((w) => w[0]?.toUpperCase() ?? '')
-          .join('') || DEFAULT_STUDIO_PREFERENCES.profileInitials
-  const rawHandle =
-    typeof parsed.defaultHandle === 'string' && parsed.defaultHandle.trim().length > 0
-      ? parsed.defaultHandle.trim().slice(0, 32)
-      : DEFAULT_STUDIO_PREFERENCES.defaultHandle
+      : ''
+  const rawInitials =
+    storedInitials &&
+    !(rawName === DEFAULT_STUDIO_PREFERENCES.profileName && (storedInitials === 'LP' || storedInitials === 'YS'))
+      ? storedInitials
+      : DEFAULT_STUDIO_PREFERENCES.profileInitials
+  const rawHandle = migrateLegacyCreatorHandle(parsed.defaultHandle)
 
   return {
     themeMode: theme === 'light' || theme === 'system' ? theme : 'dark',
@@ -247,9 +267,17 @@ export function normalizeStudioPreferences(raw: unknown): StudioPreferences {
     defaultExportResolution: res === '4k' ? '4k' : '1080p',
     defaultExportFps: expFps === 30 ? 30 : 60,
     defaultGpuExport:
-      typeof parsed.defaultGpuExport === 'boolean'
+      typeof parsed.hardwareAcceleration === 'boolean'
+        ? parsed.hardwareAcceleration
+        : typeof parsed.defaultGpuExport === 'boolean'
         ? parsed.defaultGpuExport
         : DEFAULT_STUDIO_PREFERENCES.defaultGpuExport,
+    hardwareAcceleration:
+      typeof parsed.hardwareAcceleration === 'boolean'
+        ? parsed.hardwareAcceleration
+        : typeof parsed.defaultGpuExport === 'boolean'
+        ? parsed.defaultGpuExport
+        : DEFAULT_STUDIO_PREFERENCES.hardwareAcceleration,
     dockFirstStartup:
       typeof parsed.dockFirstStartup === 'boolean'
         ? parsed.dockFirstStartup
@@ -279,7 +307,7 @@ export function normalizeStudioPreferences(raw: unknown): StudioPreferences {
     motionPreset: preset === 'focused' ? 'focused' : 'cinematic',
     profileName: rawName,
     profileInitials: rawInitials,
-    defaultHandle: rawHandle.startsWith('@') ? rawHandle : `@${rawHandle}`,
+    defaultHandle: rawHandle,
   }
 }
 
@@ -332,7 +360,25 @@ export function loadStudioPreferences(): StudioPreferences {
   try {
     const raw = readWithLegacyFallback(PREFS_KEY, LEGACY_PREFS_KEY)
     if (!raw) return { ...DEFAULT_STUDIO_PREFERENCES }
-    return normalizeStudioPreferences(JSON.parse(raw))
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null
+    const normalized = normalizeStudioPreferences(parsed)
+    const oldHandle =
+      typeof parsed?.defaultHandle === 'string' ? parsed.defaultHandle.trim().toLowerCase() : ''
+    const oldInit =
+      typeof parsed?.profileInitials === 'string' ? parsed.profileInitials.trim().toUpperCase() : ''
+    if (
+      oldHandle === '@recodely' ||
+      oldHandle === 'recodely' ||
+      (normalized.profileName === DEFAULT_STUDIO_PREFERENCES.profileName &&
+        (oldInit === 'LP' || oldInit === 'YS'))
+    ) {
+      try {
+        localStorage.setItem(PREFS_KEY, JSON.stringify(normalized))
+      } catch {
+        // ignore
+      }
+    }
+    return normalized
   } catch {
     return { ...DEFAULT_STUDIO_PREFERENCES }
   }

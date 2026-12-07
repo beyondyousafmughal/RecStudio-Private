@@ -108,13 +108,48 @@ interface ResolvedVideoSource {
   isLive: boolean
 }
 
+export type RenderVideoInput =
+  | HTMLVideoElement
+  | VideoFrame
+  | HTMLCanvasElement
+  | ImageBitmap
+
 function resolveVideoFrameSource(
-  video: HTMLVideoElement | null | undefined,
-  kind: 'main' | 'cam'
+  video: RenderVideoInput | null | undefined,
+  kind: 'main' | 'cam',
+  skipFrameCache = false
 ): ResolvedVideoSource | null {
   if (!video) return null
+
+  // Direct zero-copy fast-path for WebCodecs VideoFrame / ImageBitmap / Canvas
+  if (typeof VideoFrame !== 'undefined' && video instanceof VideoFrame) {
+    const w = video.displayWidth || video.codedWidth
+    const h = video.displayHeight || video.codedHeight
+    return w > 0 && h > 0 ? { source: video, width: w, height: h, isLive: true } : null
+  }
+  if (typeof ImageBitmap !== 'undefined' && video instanceof ImageBitmap) {
+    return video.width > 0 && video.height > 0
+      ? { source: video, width: video.width, height: video.height, isLive: true }
+      : null
+  }
+  if (video instanceof HTMLCanvasElement) {
+    return video.width > 0 && video.height > 0
+      ? { source: video, width: video.width, height: video.height, isLive: true }
+      : null
+  }
+  if (!(video instanceof HTMLVideoElement)) {
+    return null
+  }
+
   const vSrc = video.currentSrc || video.src || ''
   const isLive = video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0
+
+  // During offline export, skip redundant full-frame lastValidFrameCanvas copies
+  if (skipFrameCache) {
+    return isLive
+      ? { source: video, width: video.videoWidth, height: video.videoHeight, isLive: true }
+      : null
+  }
 
   if (kind === 'main') {
     if (isLive && !video.seeking) {
@@ -245,6 +280,166 @@ function drawCachedBackground(
 let cachedDevShellCanvas: HTMLCanvasElement | null = null
 let cachedDevShellKey = ''
 let cachedDevShellMargin = 0
+
+let cachedFrameShadowCanvas: HTMLCanvasElement | null = null
+let cachedFrameShadowKey = ''
+
+let cachedWindowHeaderCanvas: HTMLCanvasElement | null = null
+let cachedWindowHeaderKey = ''
+
+let cachedBlurRoiCanvas: HTMLCanvasElement | null = null
+let cachedWebcamShadowCanvas: HTMLCanvasElement | null = null
+let cachedWebcamShadowKey = ''
+
+function drawCachedWebcamBubbleShadow(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  topR: number,
+  bottomR: number,
+  alpha: number
+) {
+  const pad = 48
+  const cw = Math.max(2, Math.ceil(w + pad * 2))
+  const ch = Math.max(2, Math.ceil(h + pad * 2))
+  const key = `${Math.round(w)}x${Math.round(h)}|${topR.toFixed(1)}|${bottomR.toFixed(1)}`
+  if (
+    !cachedWebcamShadowCanvas ||
+    cachedWebcamShadowCanvas.width !== cw ||
+    cachedWebcamShadowCanvas.height !== ch ||
+    cachedWebcamShadowKey !== key
+  ) {
+    if (!cachedWebcamShadowCanvas) {
+      cachedWebcamShadowCanvas = document.createElement('canvas')
+    }
+    if (cachedWebcamShadowCanvas.width !== cw) cachedWebcamShadowCanvas.width = cw
+    if (cachedWebcamShadowCanvas.height !== ch) cachedWebcamShadowCanvas.height = ch
+    const sCtx = cachedWebcamShadowCanvas.getContext('2d')
+    if (sCtx) {
+      sCtx.clearRect(0, 0, cw, ch)
+      sCtx.save()
+      sCtx.shadowColor = 'rgba(0, 0, 0, 0.52)'
+      sCtx.shadowBlur = 32
+      sCtx.shadowOffsetX = 0
+      sCtx.shadowOffsetY = 12
+      sCtx.fillStyle = '#09090d'
+      drawPerCornerRoundedRectPath(sCtx, pad, pad, w, h, topR, topR, bottomR, bottomR)
+      sCtx.fill()
+      sCtx.restore()
+      cachedWebcamShadowKey = key
+    }
+  }
+  if (cachedWebcamShadowCanvas) {
+    ctx.save()
+    ctx.globalAlpha = alpha
+    ctx.drawImage(cachedWebcamShadowCanvas, x - pad, y - pad)
+    ctx.restore()
+  }
+}
+
+function drawCachedFrameShadow(
+  ctx: CanvasRenderingContext2D,
+  canvasW: number,
+  canvasH: number,
+  outerX: number,
+  outerY: number,
+  outerW: number,
+  outerH: number,
+  radius: number,
+  shadowIntensity: number
+) {
+  const key = `${canvasW}x${canvasH}|${Math.round(outerX)},${Math.round(outerY)},${Math.round(outerW)},${Math.round(outerH)}|${radius.toFixed(1)}|${shadowIntensity}`
+  if (
+    !cachedFrameShadowCanvas ||
+    cachedFrameShadowCanvas.width !== canvasW ||
+    cachedFrameShadowCanvas.height !== canvasH ||
+    cachedFrameShadowKey !== key
+  ) {
+    if (!cachedFrameShadowCanvas) {
+      cachedFrameShadowCanvas = document.createElement('canvas')
+    }
+    if (cachedFrameShadowCanvas.width !== canvasW) cachedFrameShadowCanvas.width = canvasW
+    if (cachedFrameShadowCanvas.height !== canvasH) cachedFrameShadowCanvas.height = canvasH
+    const sCtx = cachedFrameShadowCanvas.getContext('2d')
+    if (sCtx) {
+      const strength = shadowIntensity / 100
+      sCtx.clearRect(0, 0, canvasW, canvasH)
+      sCtx.save()
+      sCtx.shadowColor = `rgba(0, 0, 0, ${(0.28 + 0.48 * strength).toFixed(2)})`
+      sCtx.shadowBlur = 18 + 76 * strength
+      sCtx.shadowOffsetX = 0
+      sCtx.shadowOffsetY = 10 + 28 * strength
+      sCtx.fillStyle = '#000000'
+      drawRoundedRectPath(sCtx, outerX, outerY, outerW, outerH, radius)
+      sCtx.fill()
+      sCtx.restore()
+      cachedFrameShadowKey = key
+    }
+  }
+  if (cachedFrameShadowCanvas) {
+    ctx.drawImage(cachedFrameShadowCanvas, 0, 0)
+  }
+}
+
+function drawCachedWindowHeader(
+  ctx: CanvasRenderingContext2D,
+  outerX: number,
+  outerY: number,
+  outerW: number,
+  headerH: number,
+  title: string
+) {
+  const w = Math.max(1, Math.ceil(outerW))
+  const h = Math.max(1, Math.ceil(headerH))
+  const key = `${w}x${h}|${title}`
+  if (
+    !cachedWindowHeaderCanvas ||
+    cachedWindowHeaderCanvas.width !== w ||
+    cachedWindowHeaderCanvas.height !== h ||
+    cachedWindowHeaderKey !== key
+  ) {
+    if (!cachedWindowHeaderCanvas) {
+      cachedWindowHeaderCanvas = document.createElement('canvas')
+    }
+    if (cachedWindowHeaderCanvas.width !== w) cachedWindowHeaderCanvas.width = w
+    if (cachedWindowHeaderCanvas.height !== h) cachedWindowHeaderCanvas.height = h
+    const hCtx = cachedWindowHeaderCanvas.getContext('2d')
+    if (hCtx) {
+      hCtx.clearRect(0, 0, w, h)
+      const headerGrad = hCtx.createLinearGradient(0, 0, 0, h)
+      headerGrad.addColorStop(0, 'rgba(28, 28, 40, 0.98)')
+      headerGrad.addColorStop(1, 'rgba(18, 18, 28, 0.96)')
+      hCtx.fillStyle = headerGrad
+      hCtx.fillRect(0, 0, w, h)
+
+      const dotY = h / 2
+      const dotColors = ['#ff5f57', '#febc2e', '#28c840']
+      for (let i = 0; i < dotColors.length; i++) {
+        hCtx.beginPath()
+        hCtx.arc(24 + i * 20, dotY, 6, 0, Math.PI * 2)
+        hCtx.fillStyle = dotColors[i]
+        hCtx.fill()
+      }
+
+      if (title) {
+        hCtx.fillStyle = 'rgba(226, 232, 240, 0.78)'
+        hCtx.font = '500 16px Inter, system-ui, sans-serif'
+        hCtx.textAlign = 'center'
+        hCtx.textBaseline = 'middle'
+        hCtx.fillText(title, w / 2, dotY + 0.5)
+      }
+
+      hCtx.fillStyle = 'rgba(255, 255, 255, 0.09)'
+      hCtx.fillRect(0, h - 1, w, 1)
+      cachedWindowHeaderKey = key
+    }
+  }
+  if (cachedWindowHeaderCanvas) {
+    ctx.drawImage(cachedWindowHeaderCanvas, outerX, outerY, outerW, headerH)
+  }
+}
 
 function drawCachedDeviceMockupShell(
   ctx: CanvasRenderingContext2D,
@@ -1777,8 +1972,8 @@ export function hitTestOverlaysInCanvas(
 
 export interface RenderFrameParams {
   ctx: CanvasRenderingContext2D
-  video: HTMLVideoElement
-  camVideo: HTMLVideoElement | null
+  video: RenderVideoInput
+  camVideo: RenderVideoInput | null
   camera: CameraState
   settings: EditorSettings
   customBgImage: HTMLImageElement | null
@@ -1806,6 +2001,8 @@ export interface RenderFrameParams {
   outputDims?: { width: number; height: number }
   audioEnergy?: number
   durationMs?: number
+  isExport?: boolean
+  performanceMode?: 'normal' | 'advanced'
 }
 
 function drawSingleCallout(
@@ -2979,18 +3176,48 @@ export function renderEditorFrame({
   outputDims,
   audioEnergy = 0,
   durationMs,
+  isExport = false,
+  performanceMode = 'advanced',
 }: RenderFrameParams) {
+  const isNormalMode = performanceMode === 'normal'
+  if (isNormalMode) {
+    // Safely ignore heavy Advanced effects in Normal Mode without mutating saved project JSON
+    camera = { scale: 1, focusX: 0.5, focusY: 0.5 }
+    blurRegions = []
+    draftBlurRect = null
+    spotlightRegions = []
+    draftSpotlightRect = null
+    callouts = []
+    draftCallout = null
+    liveAnnotations = []
+    fullCamSegments = []
+    tilt = { pitch: 0, yaw: 0 }
+    keystrokes = []
+    settings = {
+      ...settings,
+      shadowEnabled: false,
+      shadowIntensity: 0,
+      dynamicTiltEnabled: false,
+      perspectiveTiltMode: 'flat',
+      cursorMotionBlur: false,
+      spotlightEnabled: false,
+      webcamAudioGlow: false,
+      frameAudioGlow: false,
+      autoZoom: false,
+      keystrokeHudEnabled: false,
+    }
+  }
   const effOverlayMs = overlayTimeMs ?? timeMs
-  const fullCamBlend = computeFullCamBlend(effOverlayMs, fullCamSegments)
+  const fullCamBlend = isNormalMode ? 0 : computeFullCamBlend(effOverlayMs, fullCamSegments)
   const baseDims = ASPECT_RATIO_DIMENSIONS[settings.aspectRatio] ?? ASPECT_RATIO_DIMENSIONS['16:9']
-  const resolvedMain = resolveVideoFrameSource(video, 'main')
+  const resolvedMain = resolveVideoFrameSource(video, 'main', isExport)
   if (!resolvedMain) {
     // Never clear the preview canvas while waiting for the first valid video frame
     return
   }
   const resolvedCam =
     (settings.webcamEnabled || fullCamBlend > 0.001) && camVideo
-      ? resolveVideoFrameSource(camVideo, 'cam')
+      ? resolveVideoFrameSource(camVideo, 'cam', isExport)
       : null
   const hasActiveWebcam = Boolean(resolvedCam && settings.webcamEnabled)
   const hideScreenForFullCam = Boolean(resolvedCam && fullCamBlend >= 0.999)
@@ -3058,6 +3285,10 @@ export function renderEditorFrame({
   // 1. Background wallpaper / gradient / solid OR Template-specific backdrop OR pure black when Background is OFF
   if (!bgEnabled) {
     ctx.fillStyle = '#000000'
+    ctx.fillRect(0, 0, canvasW, canvasH)
+  } else if (isNormalMode) {
+    // Normal Mode: lightweight clean matte dark studio backdrop (zero heavy wallpaper blur/gradients)
+    ctx.fillStyle = '#0E1015'
     ctx.fillRect(0, 0, canvasW, canvasH)
   } else if (mobileZones?.isMobile && mobileZones.preset === 'cinematic') {
     drawMobileCinematicBackdrop(
@@ -3180,18 +3411,19 @@ export function renderEditorFrame({
     ctx.translate(-cx, -cy)
   }
 
-  // 3. Drop shadow pass around the full outer window frame (device chassis draws its own shadow)
+  // 3. Drop shadow pass around the full outer window frame (cached offscreen so 94px shadow blur isn't recomputed every frame)
   if (deviceKind === 'none' && effectiveShadowEnabled && effectiveShadowIntensity > 0) {
-    const strength = effectiveShadowIntensity / 100
-    ctx.save()
-    ctx.shadowColor = `rgba(0, 0, 0, ${(0.28 + 0.48 * strength).toFixed(2)})`
-    ctx.shadowBlur = 18 + 76 * strength
-    ctx.shadowOffsetX = 0
-    ctx.shadowOffsetY = 10 + 28 * strength
-    ctx.fillStyle = '#000000'
-    drawRoundedRectPath(ctx, outerX, outerY, outerW, outerH, radius)
-    ctx.fill()
-    ctx.restore()
+    drawCachedFrameShadow(
+      ctx,
+      canvasW,
+      canvasH,
+      outerX,
+      outerY,
+      outerW,
+      outerH,
+      radius,
+      effectiveShadowIntensity
+    )
   }
 
   // 4. Clipped outer window container (Glass Header + Video Stage)
@@ -3202,38 +3434,10 @@ export function renderEditorFrame({
   ctx.fillStyle = '#09090d'
   ctx.fillRect(outerX, outerY, outerW, outerH)
 
-  // Optional macOS-style Glass Browser/Window Header
+  // Optional macOS-style Glass Browser/Window Header (cached offscreen)
   if (settings.windowFrameEnabled && headerH > 0) {
-    const headerGrad = ctx.createLinearGradient(outerX, outerY, outerX, outerY + headerH)
-    headerGrad.addColorStop(0, 'rgba(28, 28, 40, 0.98)')
-    headerGrad.addColorStop(1, 'rgba(18, 18, 28, 0.96)')
-    ctx.fillStyle = headerGrad
-    ctx.fillRect(outerX, outerY, outerW, headerH)
-
-    // Traffic light dots
-    const dotY = outerY + headerH / 2
-    const dotStartX = outerX + 24
-    const dotColors = ['#ff5f57', '#febc2e', '#28c840']
-    dotColors.forEach((col, i) => {
-      ctx.beginPath()
-      ctx.arc(dotStartX + i * 20, dotY, 6, 0, Math.PI * 2)
-      ctx.fillStyle = col
-      ctx.fill()
-    })
-
-    // Window Title
     const title = (settings.windowFrameTitle || APP_STUDIO_TITLE).trim()
-    if (title) {
-      ctx.fillStyle = 'rgba(226, 232, 240, 0.78)'
-      ctx.font = '500 16px Inter, system-ui, sans-serif'
-      ctx.textAlign = 'center'
-      ctx.textBaseline = 'middle'
-      ctx.fillText(title, outerX + outerW / 2, dotY + 0.5)
-    }
-
-    // Bottom hairline divider
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.09)'
-    ctx.fillRect(outerX, outerY + headerH - 1, outerW, 1)
+    drawCachedWindowHeader(ctx, outerX, outerY, outerW, headerH, title)
   }
 
   // Clip strictly to the video viewport below any header
@@ -3290,12 +3494,32 @@ export function renderEditorFrame({
       const bDstW = (bSrcW / sw) * frameW
       const bDstH = (bSrcH / sh) * frameH
 
+      // ROI-only offscreen blur: blurs strictly the tiny bounding region instead of running a full-canvas filter
+      const blurRadius = Math.max(4, blur.intensity || 20)
+      const blurScale = blurRadius >= 10 ? 0.5 : 1
+      const roiW = Math.max(8, Math.ceil(bDstW * blurScale))
+      const roiH = Math.max(8, Math.ceil(bDstH * blurScale))
+      if (!cachedBlurRoiCanvas) {
+        cachedBlurRoiCanvas = document.createElement('canvas')
+      }
+      if (cachedBlurRoiCanvas.width < roiW) cachedBlurRoiCanvas.width = roiW
+      if (cachedBlurRoiCanvas.height < roiH) cachedBlurRoiCanvas.height = roiH
+      const roiCtx = cachedBlurRoiCanvas.getContext('2d')
+
       ctx.save()
       drawRoundedRectPath(ctx, bx, by, bw, bh, 8)
       ctx.clip()
-      ctx.filter = `blur(${blur.intensity || 20}px)`
-      ctx.drawImage(resolvedMain.source, bSrcX, bSrcY, bSrcW, bSrcH, bDstX, bDstY, bDstW, bDstH)
-      ctx.filter = 'none'
+      if (roiCtx) {
+        roiCtx.clearRect(0, 0, roiW, roiH)
+        roiCtx.filter = `blur(${(blurRadius * blurScale).toFixed(1)}px)`
+        roiCtx.drawImage(resolvedMain.source, bSrcX, bSrcY, bSrcW, bSrcH, 0, 0, roiW, roiH)
+        roiCtx.filter = 'none'
+        ctx.drawImage(cachedBlurRoiCanvas, 0, 0, roiW, roiH, bDstX, bDstY, bDstW, bDstH)
+      } else {
+        ctx.filter = `blur(${blurRadius}px)`
+        ctx.drawImage(resolvedMain.source, bSrcX, bSrcY, bSrcW, bSrcH, bDstX, bDstY, bDstW, bDstH)
+        ctx.filter = 'none'
+      }
       ctx.fillStyle = 'rgba(15, 15, 24, 0.14)'
       ctx.fillRect(bx, by, bw, bh)
       ctx.restore()
@@ -3608,27 +3832,40 @@ export function renderEditorFrame({
     const borderStrength = Math.max(0, 1 - t)
 
     try {
-      if (borderStrength > 0.02) {
-        ctx.save()
-        ctx.globalAlpha = camAlpha * borderStrength
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.52)'
-        ctx.shadowBlur = 32 * borderStrength
-        ctx.shadowOffsetX = 0
-        ctx.shadowOffsetY = 12 * borderStrength
-        ctx.fillStyle = '#09090d'
-        drawPerCornerRoundedRectPath(
-          ctx,
-          curX,
-          curY,
-          curW,
-          curH,
-          curTopR,
-          curTopR,
-          curBottomR,
-          curBottomR
-        )
-        ctx.fill()
-        ctx.restore()
+      if (!isNormalMode) {
+        if (borderStrength >= 0.98) {
+          drawCachedWebcamBubbleShadow(
+            ctx,
+            curX,
+            curY,
+            curW,
+            curH,
+            curTopR,
+            curBottomR,
+            camAlpha * borderStrength
+          )
+        } else if (borderStrength > 0.02) {
+          ctx.save()
+          ctx.globalAlpha = camAlpha * borderStrength
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.52)'
+          ctx.shadowBlur = 32 * borderStrength
+          ctx.shadowOffsetX = 0
+          ctx.shadowOffsetY = 12 * borderStrength
+          ctx.fillStyle = '#09090d'
+          drawPerCornerRoundedRectPath(
+            ctx,
+            curX,
+            curY,
+            curW,
+            curH,
+            curTopR,
+            curTopR,
+            curBottomR,
+            curBottomR
+          )
+          ctx.fill()
+          ctx.restore()
+        }
       }
 
       ctx.save()

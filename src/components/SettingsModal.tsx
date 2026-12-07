@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   Activity,
+  AlertTriangle,
   Camera,
   Check,
   CheckCircle2,
@@ -9,6 +10,7 @@ import {
   Eye,
   EyeOff,
   FolderOpen,
+  Gauge,
   Globe,
   Info,
   KeyRound,
@@ -28,6 +30,7 @@ import {
   AppLanguage,
   AppThemeMode,
   StudioPreferences,
+  deriveProfileInitials,
   loadStudioPreferences,
   saveStudioPreferences,
 } from '../utils/libraryStore'
@@ -56,6 +59,7 @@ interface SettingsModalProps {
   onClose: () => void
   initialTab?: SettingsTabId
   activeProjectMotion?: ActiveProjectMotionState | null
+  performanceMode?: 'normal' | 'advanced'
 }
 
 type PermissionState = 'granted' | 'denied' | 'not-detected' | 'unavailable'
@@ -64,10 +68,12 @@ function AppleBlueSwitch({
   checked,
   onToggle,
   ariaLabel,
+  disabled = false,
 }: {
   checked: boolean
   onToggle: () => void
   ariaLabel: string
+  disabled?: boolean
 }) {
   return (
     <button
@@ -75,8 +81,17 @@ function AppleBlueSwitch({
       role="switch"
       aria-label={ariaLabel}
       aria-checked={checked}
-      onClick={onToggle}
-      className={`toggle ${checked ? 'bg-[#2580FF] border-[#2580FF]/60' : 'bg-[#2C2C2E] border-white/10'}`}
+      disabled={disabled}
+      onClick={() => {
+        if (!disabled) onToggle()
+      }}
+      className={`toggle focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
+        disabled
+          ? 'bg-[#2C2C2E] border-white/10 opacity-45 cursor-not-allowed'
+          : checked
+          ? 'bg-[#2580FF] border-[#2580FF]/60'
+          : 'bg-[#2C2C2E] border-white/10'
+      }`}
     >
       <span className={`toggle-thumb ${checked ? 'translate-x-4' : 'translate-x-0'}`} />
     </button>
@@ -296,9 +311,24 @@ export default function SettingsModal({
   onClose,
   initialTab = 'general',
   activeProjectMotion = null,
+  performanceMode = 'advanced',
 }: SettingsModalProps) {
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab)
   const [prefs, setPrefs] = useState<StudioPreferences>(() => loadStudioPreferences())
+
+  // Performance Mode state (fetched from main process)
+  const [perfInfo, setPerfInfo] = useState<{
+    mode: 'normal' | 'advanced'
+    recommendedMode: 'normal' | 'advanced'
+    specs: { ramGB: number; cpuCores: number; gpuLabel: string }
+  }>({
+    mode: performanceMode,
+    recommendedMode: 'normal',
+    specs: { ramGB: 8, cpuCores: 4, gpuLabel: 'CPU Only' },
+  })
+  const [pendingModeSwitch, setPendingModeSwitch] = useState<'normal' | 'advanced' | null>(null)
+  const [restartingForMode, setRestartingForMode] = useState(false)
+  const isNormalMode = perfInfo.mode === 'normal'
 
   const [appInfo, setAppInfo] = useState<{
     recordingsDir: string
@@ -322,7 +352,6 @@ export default function SettingsModal({
     error?: string
   }>({ status: 'idle' })
   const [releaseNotesOpen, setReleaseNotesOpen] = useState(false)
-  const [versionDialogOpen, setVersionDialogOpen] = useState(false)
 
   // Live OS / Device permissions state
   const [micPerm, setMicPerm] = useState<PermissionState>('unavailable')
@@ -338,6 +367,39 @@ export default function SettingsModal({
     'whisper-large-v3-turbo'
   )
   const [groqSaveStatus, setGroqSaveStatus] = useState<string | null>(null)
+
+  // Cached Hardware GPU Encoder info (detected silently in background)
+  const [hwEncoder, setHwEncoder] = useState<{
+    loading: boolean
+    available: boolean
+    encoder: string
+    label: string
+  }>({
+    loading: true,
+    available: false,
+    encoder: 'libx264',
+    label: 'CPU (x264)',
+  })
+
+  const refreshHardwareEncoder = useCallback(async () => {
+    try {
+      const fetcher =
+        window.electronAPI?.getHardwareEncoderInfo ?? window.electronAPI?.probeGpu
+      if (!fetcher) {
+        setHwEncoder({ loading: false, available: false, encoder: 'libx264', label: 'CPU (x264)' })
+        return
+      }
+      const res = await fetcher()
+      setHwEncoder({
+        loading: false,
+        available: Boolean(res?.available),
+        encoder: res?.encoder || 'libx264',
+        label: res?.label || 'CPU (x264)',
+      })
+    } catch {
+      setHwEncoder({ loading: false, available: false, encoder: 'libx264', label: 'CPU (x264)' })
+    }
+  }, [])
 
   const refreshGroqConfig = useCallback(async () => {
     try {
@@ -419,6 +481,21 @@ export default function SettingsModal({
     refreshStorageInfo()
     checkMediaPermissions()
     refreshGroqConfig()
+    refreshHardwareEncoder()
+    window.electronAPI
+      ?.getPerformanceMode?.()
+      .then((info) => {
+        if (!info) return
+        setPerfInfo({
+          mode: info.mode,
+          recommendedMode: info.recommendedMode,
+          specs: info.specs,
+        })
+        if (info.mode === 'normal' && initialTab === 'motion') {
+          setActiveTab('general')
+        }
+      })
+      .catch(() => {})
     window.electronAPI
       ?.getUpdaterStatus?.()
       .then((st) => {
@@ -440,7 +517,7 @@ export default function SettingsModal({
         }
       })
       .catch(() => {})
-  }, [open, initialTab, refreshStorageInfo, checkMediaPermissions, refreshGroqConfig])
+  }, [open, initialTab, refreshStorageInfo, checkMediaPermissions, refreshGroqConfig, refreshHardwareEncoder])
 
   useEffect(() => {
     if (!open) return
@@ -475,14 +552,13 @@ export default function SettingsModal({
         e.preventDefault()
         e.stopPropagation()
         if (releaseNotesOpen) setReleaseNotesOpen(false)
-        else if (versionDialogOpen) setVersionDialogOpen(false)
         else if (permHelperOpen) setPermHelperOpen(false)
         else onClose()
       }
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [open, releaseNotesOpen, versionDialogOpen, permHelperOpen, onClose])
+  }, [open, releaseNotesOpen, permHelperOpen, onClose])
 
   if (!open) return null
 
@@ -525,9 +601,7 @@ export default function SettingsModal({
   const handleCheckUpdates = async () => {
     setCheckingUpdates(true)
     try {
-      const res = await window.electronAPI?.checkForUpdates?.(
-        prefs.experimentalUpdates ? 'beta' : prefs.updateChannel
-      )
+      const res = await window.electronAPI?.checkForUpdates?.('stable')
       if (res) {
         const ver = res.currentVersion ?? appInfo.appVersion
         if (res.error) {
@@ -541,7 +615,7 @@ export default function SettingsModal({
           }))
         } else {
           setUpdateStatusText(
-            `App is up to date (v${ver}${!res.packaged ? ' · Dev mode' : prefs.experimentalUpdates ? ' · Preview' : ''}).`
+            `App is up to date (v${ver}${!res.packaged ? ' · Dev mode' : ''}).`
           )
         }
       } else {
@@ -556,19 +630,12 @@ export default function SettingsModal({
 
   // Active Motion Values: mirror opened Editor project when active, otherwise global defaults
   const motionAutoAdd = activeProjectMotion ? activeProjectMotion.autoAddZooms : prefs.autoAddZooms
-  const motionConnect = activeProjectMotion ? activeProjectMotion.connectZooms : prefs.connectZooms
   const motionPreset = activeProjectMotion ? activeProjectMotion.motionPreset : prefs.motionPreset
 
   const handleToggleAutoAddZooms = () => {
     const nextVal = !motionAutoAdd
     updatePrefs({ autoAddZooms: nextVal })
     activeProjectMotion?.onChangeMotion({ autoAddZooms: nextVal })
-  }
-
-  const handleToggleConnectZooms = () => {
-    const nextVal = !motionConnect
-    updatePrefs({ connectZooms: nextVal })
-    activeProjectMotion?.onChangeMotion({ connectZooms: nextVal })
   }
 
   const handleSelectMotionPreset = (presetId: MotionPresetId) => {
@@ -607,21 +674,27 @@ export default function SettingsModal({
   const navItems: Array<{ id: SettingsTabId; label: string; icon: typeof SlidersHorizontal }> = [
     { id: 'general', label: 'General', icon: SlidersHorizontal },
     { id: 'recording', label: 'Recording', icon: Video },
-    { id: 'motion', label: 'Motion', icon: Activity },
+    ...(!isNormalMode ? [{ id: 'motion' as const, label: 'Motion', icon: Activity }] : []),
     { id: 'transcription', label: 'AI Transcription', icon: Sparkles },
     { id: 'shortcuts', label: 'Shortcuts', icon: Keyboard },
-    { id: 'account', label: 'Account', icon: User },
+    { id: 'account', label: 'Profile', icon: User },
   ]
+
+  const handleConfirmPerformanceModeSwitch = async () => {
+    if (!pendingModeSwitch || restartingForMode) return
+    setRestartingForMode(true)
+    try {
+      await window.electronAPI?.setPerformanceMode?.(pendingModeSwitch, true)
+      setPerfInfo((prev) => ({ ...prev, mode: pendingModeSwitch }))
+      setPendingModeSwitch(null)
+    } finally {
+      setRestartingForMode(false)
+    }
+  }
 
   const initials =
     prefs.profileInitials.trim().toUpperCase().slice(0, 2) ||
-    prefs.profileName
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((p) => p[0]?.toUpperCase() ?? '')
-      .join('') ||
-    'LP'
+    deriveProfileInitials(prefs.profileName, 'RS')
 
   return (
     <div
@@ -630,7 +703,7 @@ export default function SettingsModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[860px] h-[610px] bg-[#09090B] border border-white/[0.08] rounded-2xl shadow-[0_32px_90px_rgba(0,0,0,0.9)] overflow-hidden flex text-[#F5F5F7] relative"
+        className="settings-modal-shell w-full max-w-[860px] h-[610px] bg-[#09090B] border border-white/[0.08] rounded-2xl shadow-[0_32px_90px_rgba(0,0,0,0.9)] overflow-hidden flex text-[#F5F5F7] relative"
       >
         {/* ── Left Navigation Rail (220px) ─────────────────────────────────────────── */}
         <aside className="w-[220px] shrink-0 bg-[#09090B] border-r border-white/[0.06] flex flex-col justify-between p-4">
@@ -648,7 +721,7 @@ export default function SettingsModal({
                     key={item.id}
                     type="button"
                     onClick={() => setActiveTab(item.id)}
-                    className={`w-full h-9 px-3 rounded-xl flex items-center gap-2.5 text-[13px] font-medium transition-all ${
+                    className={`w-full h-9 px-3 rounded-xl flex items-center gap-2.5 text-[13px] font-medium transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
                       active
                         ? 'bg-[#13233B] text-[#60A5FA] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]'
                         : 'text-[#EBEBF5]/65 hover:text-white hover:bg-white/[0.04]'
@@ -666,7 +739,7 @@ export default function SettingsModal({
           <button
             type="button"
             onClick={() => setActiveTab('account')}
-            className={`w-full p-2 rounded-xl border flex items-center justify-between transition-all ${
+            className={`w-full p-2 rounded-xl border flex items-center justify-between transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
               activeTab === 'account'
                 ? 'bg-[#13233B] border-[#2580FF]/40 text-white'
                 : 'bg-[#131316] border-white/[0.06] hover:border-white/[0.14] text-[#EBEBF5]/85'
@@ -756,6 +829,70 @@ export default function SettingsModal({
                       ⌄
                     </span>
                   </div>
+                </div>
+              </div>
+
+              {/* Performance Mode Section */}
+              <div className="space-y-2.5">
+                <div className="text-[12px] font-semibold uppercase tracking-wider text-[#EBEBF5]/45 px-0.5">
+                  Performance mode
+                </div>
+                <div className="bg-[#131316] border border-white/[0.06] rounded-2xl p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <Gauge className="w-3.5 h-3.5 text-[#60A5FA] shrink-0" />
+                        <span className="text-[13.5px] font-medium text-white">
+                          {perfInfo.mode === 'normal'
+                            ? 'Normal — Low-End PC'
+                            : 'Advanced — High-End Pro'}
+                        </span>
+                      </div>
+                      <div className="text-[11px] font-mono text-[#EBEBF5]/48 mt-1">
+                        Detected: {perfInfo.specs.ramGB} GB RAM • {perfInfo.specs.cpuCores} Cores •{' '}
+                        {perfInfo.specs.gpuLabel}
+                      </div>
+                    </div>
+
+                    <div className="apple-segmented flex items-center gap-0.5 shrink-0">
+                      {(
+                        [
+                          { id: 'normal', label: 'Normal' },
+                          { id: 'advanced', label: 'Advanced' },
+                        ] as const
+                      ).map((opt) => {
+                        const active = perfInfo.mode === opt.id
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              if (opt.id !== perfInfo.mode) {
+                                setPendingModeSwitch(opt.id)
+                              }
+                            }}
+                            className={`px-3 py-1 rounded-[6px] text-[11.5px] font-medium transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
+                              active
+                                ? 'apple-segmented-active'
+                                : 'text-[#EBEBF5]/60 hover:text-white'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+
+                  {perfInfo.recommendedMode === 'normal' && perfInfo.mode === 'advanced' && (
+                    <div className="rounded-xl px-3 py-2 bg-[#F59E0B]/10 border border-[#F59E0B]/25 text-[11.5px] text-[#FCD34D] flex items-start gap-2 leading-snug">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#FBBF24]" />
+                      <span>
+                        Normal Mode is recommended for this PC. Running Advanced Mode may cause
+                        overheating, lag, or slow exports.
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -933,16 +1070,9 @@ export default function SettingsModal({
                       )}
                       <button
                         type="button"
-                        onClick={() => setVersionDialogOpen(true)}
-                        className="px-2.5 py-1.5 rounded-lg bg-[#1D1D22] hover:bg-[#27272E] border border-white/[0.08] text-[11px] font-medium text-[#EBEBF5]/85 transition-colors"
-                      >
-                        Change version
-                      </button>
-                      <button
-                        type="button"
                         onClick={handleCheckUpdates}
                         disabled={checkingUpdates || updaterState.status === 'downloading'}
-                        className="px-2.5 py-1.5 rounded-lg bg-[#1D1D22] hover:bg-[#27272E] disabled:opacity-60 border border-white/[0.08] text-[11px] font-medium text-white flex items-center gap-1.5 transition-colors"
+                        className="px-2.5 py-1.5 rounded-lg bg-[#1D1D22] hover:bg-[#27272E] disabled:opacity-60 border border-white/[0.08] text-[11px] font-medium text-white flex items-center gap-1.5 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                       >
                         <RefreshCw
                           className={`w-3 h-3 ${checkingUpdates ? 'animate-spin' : ''}`}
@@ -952,7 +1082,7 @@ export default function SettingsModal({
                       <button
                         type="button"
                         onClick={() => setReleaseNotesOpen(true)}
-                        className="px-2.5 py-1.5 rounded-lg bg-[#1D1D22] hover:bg-[#27272E] border border-white/[0.08] text-[11px] font-medium text-[#60A5FA] transition-colors"
+                        className="px-2.5 py-1.5 rounded-lg bg-[#1D1D22] hover:bg-[#27272E] border border-white/[0.08] text-[11px] font-medium text-[#60A5FA] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                       >
                         Release notes
                       </button>
@@ -973,27 +1103,6 @@ export default function SettingsModal({
                       checked={prefs.autoDownloadUpdates}
                       onToggle={() =>
                         updatePrefs({ autoDownloadUpdates: !prefs.autoDownloadUpdates })
-                      }
-                    />
-                  </div>
-
-                  <div className="px-4 py-3.5 flex items-center justify-between gap-4">
-                    <div>
-                      <div className="text-[13.5px] font-medium text-white">
-                        Experimental updates
-                      </div>
-                      <div className="text-[11.5px] text-[#EBEBF5]/48 mt-0.5">
-                        Receive preview builds before general release. They may be unstable.
-                      </div>
-                    </div>
-                    <AppleBlueSwitch
-                      ariaLabel="Experimental updates"
-                      checked={prefs.experimentalUpdates}
-                      onToggle={() =>
-                        updatePrefs({
-                          experimentalUpdates: !prefs.experimentalUpdates,
-                          updateChannel: !prefs.experimentalUpdates ? 'beta' : 'stable',
-                        })
                       }
                     />
                   </div>
@@ -1159,39 +1268,83 @@ export default function SettingsModal({
                     />
                   </div>
 
-                  <div className="px-4 py-3.5 flex items-center justify-between gap-4">
-                    <div>
-                      <div className="text-[13.5px] font-medium text-white">
-                        Capture Frame Rate
+                  {!isNormalMode && (
+                    <>
+                      <div className="px-4 py-3.5 flex items-center justify-between gap-4">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-[13.5px] font-medium text-white">
+                              Hardware Acceleration (GPU)
+                            </span>
+                            <span
+                              className={`text-[10.5px] font-mono px-2 py-0.5 rounded-full border ${
+                                hwEncoder.loading
+                                  ? 'bg-white/[0.06] text-[#EBEBF5]/55 border-white/[0.08]'
+                                  : hwEncoder.available
+                                  ? 'bg-[#30D158]/15 text-[#30D158] border-[#30D158]/30'
+                                  : 'bg-white/[0.06] text-[#EBEBF5]/55 border-white/[0.08]'
+                              }`}
+                            >
+                              {hwEncoder.loading
+                                ? 'Detecting…'
+                                : hwEncoder.available
+                                ? `Detected: ${hwEncoder.label}`
+                                : 'CPU Only (x264)'}
+                            </span>
+                          </div>
+                          <div className="text-[11.5px] text-[#EBEBF5]/48 mt-0.5">
+                            Use your graphics card for smoother recording and faster exports.
+                          </div>
+                        </div>
+                        <AppleBlueSwitch
+                          ariaLabel="Hardware Acceleration (GPU)"
+                          checked={hwEncoder.available && prefs.hardwareAcceleration}
+                          disabled={!hwEncoder.available}
+                          onToggle={() => {
+                            const next = !prefs.hardwareAcceleration
+                            updatePrefs({
+                              hardwareAcceleration: next,
+                              defaultGpuExport: next,
+                            })
+                          }}
+                        />
                       </div>
-                      <div className="text-[11.5px] text-[#EBEBF5]/48 mt-0.5">
-                        FFmpeg grabber frame rate (30 FPS or 60 FPS).
+
+                      <div className="px-4 py-3.5 flex items-center justify-between gap-4">
+                        <div>
+                          <div className="text-[13.5px] font-medium text-white">
+                            Capture Frame Rate
+                          </div>
+                          <div className="text-[11.5px] text-[#EBEBF5]/48 mt-0.5">
+                            FFmpeg grabber frame rate (30 FPS or 60 FPS).
+                          </div>
+                        </div>
+                        <div className="apple-segmented flex items-center gap-0.5">
+                          {([30, 60] as const).map((fps) => (
+                            <button
+                              key={fps}
+                              type="button"
+                              onClick={() => updatePrefs({ captureFps: fps })}
+                              className={`px-2.5 py-1 rounded-[6px] text-[11px] font-mono transition-all ${
+                                prefs.captureFps === fps
+                                  ? 'apple-segmented-active'
+                                  : 'text-[#EBEBF5]/55 hover:text-white'
+                              }`}
+                            >
+                              {fps} FPS
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                    </div>
-                    <div className="apple-segmented flex items-center gap-0.5">
-                      {([30, 60] as const).map((fps) => (
-                        <button
-                          key={fps}
-                          type="button"
-                          onClick={() => updatePrefs({ captureFps: fps })}
-                          className={`px-2.5 py-1 rounded-[6px] text-[11px] font-mono transition-all ${
-                            prefs.captureFps === fps
-                              ? 'apple-segmented-active'
-                              : 'text-[#EBEBF5]/55 hover:text-white'
-                          }`}
-                        >
-                          {fps} FPS
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+                    </>
+                  )}
                 </div>
               </div>
             </div>
           )}
 
           {/* ───────── MOTION TAB ───────── */}
-          {activeTab === 'motion' && (
+          {activeTab === 'motion' && !isNormalMode && (
             <div className="max-w-[540px] space-y-5 pr-4 pb-6">
               <div>
                 <div className="flex items-center gap-2">
@@ -1220,20 +1373,6 @@ export default function SettingsModal({
                     ariaLabel="Automatically add zooms"
                     checked={motionAutoAdd}
                     onToggle={handleToggleAutoAddZooms}
-                  />
-                </div>
-
-                <div className="px-4 py-3.5 flex items-center justify-between gap-4">
-                  <div>
-                    <div className="text-[13.5px] font-medium text-white">Connect Zooms</div>
-                    <div className="text-[11.5px] text-[#EBEBF5]/48 mt-0.5">
-                      Smooth consecutive zoom regions into a continuous camera move.
-                    </div>
-                  </div>
-                  <AppleBlueSwitch
-                    ariaLabel="Connect Zooms"
-                    checked={motionConnect}
-                    onToggle={handleToggleConnectZooms}
                   />
                 </div>
               </div>
@@ -1447,14 +1586,31 @@ export default function SettingsModal({
               <div className="bg-[#131316] border border-white/[0.06] rounded-2xl divide-y divide-white/[0.06]">
                 {[
                   { keys: 'Ctrl + Shift + R', label: 'Start / Stop Recording', sub: 'Global desktop hotkey' },
-                  { keys: 'Ctrl + D', label: 'Live Screen Annotation', sub: 'Toggle transparent drawing toolkit while recording' },
+                  ...(!isNormalMode
+                    ? [
+                        {
+                          keys: 'Ctrl + D',
+                          label: 'Live Screen Annotation',
+                          sub: 'Toggle transparent drawing toolkit while recording',
+                        },
+                        {
+                          keys: 'Alt + C',
+                          label: 'Toggle Full-Screen Camera',
+                          sub: 'Switch smoothly between corner webcam and full camera',
+                        },
+                      ]
+                    : []),
                   { keys: 'M', label: 'Drop Highlight Marker', sub: 'Bookmark an important moment during capture' },
                   { keys: 'Ctrl + K', label: 'Command Palette', sub: 'Quick actions in Library & Studio Editor' },
                   { keys: 'Space', label: 'Play / Pause Canvas', sub: 'Toggle Studio timeline playback' },
                   { keys: 'S', label: 'Split Clip', sub: 'Split track at current playhead position' },
                   { keys: 'Ctrl + Z', label: 'Undo', sub: 'Step backward through editor history' },
                   { keys: 'Ctrl + Y', label: 'Redo', sub: 'Re-apply undone edit (Ctrl+Shift+Z also works)' },
-                  { keys: 'Shift + Drag', label: 'Select Timeline Range', sub: 'Mark region for speed ramp or cut' },
+                  {
+                    keys: 'Shift + Drag',
+                    label: 'Select Timeline Range',
+                    sub: isNormalMode ? 'Mark region to trim or cut' : 'Mark region for speed ramp or cut',
+                  },
                 ].map((item) => (
                   <div
                     key={item.keys}
@@ -1502,7 +1658,19 @@ export default function SettingsModal({
                     type="text"
                     value={prefs.profileName}
                     maxLength={40}
-                    onChange={(e) => updatePrefs({ profileName: e.target.value })}
+                    onChange={(e) => {
+                      const nextName = e.target.value
+                      const prevAuto = deriveProfileInitials(prefs.profileName, 'RS')
+                      const curInit = prefs.profileInitials.trim().toUpperCase()
+                      const shouldAutoDerive =
+                        !curInit || curInit === 'RS' || curInit === 'LP' || curInit === 'YS' || curInit === prevAuto
+                      updatePrefs({
+                        profileName: nextName,
+                        ...(shouldAutoDerive
+                          ? { profileInitials: deriveProfileInitials(nextName, 'RS') }
+                          : {}),
+                      })
+                    }}
                     placeholder="Local profile"
                     className="w-48 bg-[#09090B] border border-white/[0.1] rounded-lg px-2.5 py-1.5 text-[12.5px] text-white focus:outline-none focus:border-[#2580FF]"
                   />
@@ -1522,7 +1690,7 @@ export default function SettingsModal({
                     onChange={(e) =>
                       updatePrefs({ profileInitials: e.target.value.toUpperCase().slice(0, 2) })
                     }
-                    placeholder="LP"
+                    placeholder="RS"
                     className="w-20 text-center font-mono font-semibold uppercase bg-[#09090B] border border-white/[0.1] rounded-lg px-2.5 py-1.5 text-[12.5px] text-white focus:outline-none focus:border-[#2580FF]"
                   />
                 </div>
@@ -1613,6 +1781,56 @@ export default function SettingsModal({
           </div>
         )}
 
+        {pendingModeSwitch && (
+          <div
+            onClick={() => !restartingForMode && setPendingModeSwitch(null)}
+            className="absolute inset-0 z-30 bg-black/75 flex items-center justify-center p-6 animate-fade-in"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md bg-[#131316] border border-white/[0.1] rounded-2xl p-5 space-y-3.5 shadow-2xl"
+            >
+              <div className="flex items-center gap-2">
+                <Gauge className="w-4 h-4 text-[#60A5FA]" />
+                <h3 className="text-[14.5px] font-semibold text-white">
+                  Switch to {pendingModeSwitch === 'advanced' ? 'Advanced' : 'Normal'} Mode?
+                </h3>
+              </div>
+              <p className="text-[12.5px] text-[#EBEBF5]/75 leading-relaxed">
+                Switching to {pendingModeSwitch === 'advanced' ? 'Advanced' : 'Normal'} Mode will
+                restart {appInfo.appName} to cleanly apply performance settings.
+              </p>
+              {pendingModeSwitch === 'advanced' && perfInfo.recommendedMode === 'normal' && (
+                <div className="rounded-xl px-3 py-2 bg-[#F59E0B]/10 border border-[#F59E0B]/25 text-[11.5px] text-[#FCD34D] flex items-start gap-2 leading-snug">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#FBBF24]" />
+                  <span>
+                    Warning: Choosing Advanced Mode on a low-end PC may cause overheating, lag, or
+                    slow exports.
+                  </span>
+                </div>
+              )}
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={restartingForMode}
+                  onClick={() => setPendingModeSwitch(null)}
+                  className="px-3.5 py-1.5 rounded-lg bg-[#1D1D22] hover:bg-[#27272E] border border-white/[0.08] text-[12px] font-medium text-[#EBEBF5]/85 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={restartingForMode}
+                  onClick={handleConfirmPerformanceModeSwitch}
+                  className="px-4 py-1.5 rounded-lg bg-[#2580FF] hover:bg-[#3A8EFF] disabled:opacity-60 text-[12px] font-semibold text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
+                >
+                  {restartingForMode ? 'Restarting…' : 'Save & Restart'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {releaseNotesOpen && (
           <div
             onClick={() => setReleaseNotesOpen(false)}
@@ -1643,8 +1861,8 @@ export default function SettingsModal({
                   <code>-draw_mouse 0</code> eliminates double-cursor artifacts cleanly.
                 </li>
                 <li>
-                  <strong>Motion Presets &amp; Connect Zooms:</strong> Switch between{' '}
-                  <em>Focused</em> and <em>Cinematic</em> motion curves with continuous zoom bridges.
+                  <strong>Motion Presets:</strong> Switch between{' '}
+                  <em>Focused</em> and <em>Cinematic</em> motion curves seamlessly.
                 </li>
                 <li>
                   <strong>Mobile 9:16 Studio:</strong> Default <em>Clean Studio</em> blurred-backdrop
@@ -1659,67 +1877,9 @@ export default function SettingsModal({
                 <button
                   type="button"
                   onClick={() => setReleaseNotesOpen(false)}
-                  className="px-3.5 py-1.5 rounded-lg bg-[#2580FF] hover:bg-[#3A8EFF] text-[12px] font-medium text-white"
+                  className="px-3.5 py-1.5 rounded-lg bg-[#2580FF] hover:bg-[#3A8EFF] text-[12px] font-medium text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                 >
                   Done
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {versionDialogOpen && (
-          <div
-            onClick={() => setVersionDialogOpen(false)}
-            className="absolute inset-0 z-20 bg-black/75 backdrop-blur-sm flex items-center justify-center p-6"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-sm bg-[#131316] border border-white/[0.1] rounded-2xl p-5 space-y-4 shadow-2xl"
-            >
-              <div className="flex items-center justify-between">
-                <h3 className="text-[14px] font-semibold text-white">Release Channel</h3>
-                <button
-                  type="button"
-                  onClick={() => setVersionDialogOpen(false)}
-                  className="text-[#EBEBF5]/55 hover:text-white"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              <div className="space-y-2">
-                {(['stable', 'beta'] as const).map((ch) => (
-                  <button
-                    key={ch}
-                    type="button"
-                    onClick={() =>
-                      updatePrefs({
-                        updateChannel: ch,
-                        experimentalUpdates: ch === 'beta',
-                      })
-                    }
-                    className={`w-full p-3 rounded-xl border text-left transition-all ${
-                      prefs.updateChannel === ch
-                        ? 'bg-[#131A26] border-[#2580FF] text-white'
-                        : 'bg-[#09090B] border-white/[0.08] text-[#EBEBF5]/70'
-                    }`}
-                  >
-                    <div className="text-[12.5px] font-semibold capitalize">{ch} Channel</div>
-                    <div className="text-[11px] text-[#EBEBF5]/48 mt-0.5">
-                      {ch === 'stable'
-                        ? `Current production build (${appInfo.appVersion})`
-                        : 'Early access builds and experimental camera features'}
-                    </div>
-                  </button>
-                ))}
-              </div>
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => setVersionDialogOpen(false)}
-                  className="px-3.5 py-1.5 rounded-lg bg-[#2580FF] hover:bg-[#3A8EFF] text-[12px] font-medium text-white"
-                >
-                  Close
                 </button>
               </div>
             </div>

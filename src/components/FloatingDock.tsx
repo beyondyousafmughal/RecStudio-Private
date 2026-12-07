@@ -114,17 +114,45 @@ export default function FloatingDock() {
   const [markerFlash, setMarkerFlash] = useState(false)
   const [teleprompterOpen, setTeleprompterOpen] = useState(false)
   const [annotateActive, setAnnotateActive] = useState(false)
+  const [performanceMode, setPerformanceMode] = useState<'normal' | 'advanced'>('advanced')
+  const isNormalMode = performanceMode === 'normal'
+
+  useEffect(() => {
+    window.electronAPI
+      ?.getPerformanceMode?.()
+      .then((info) => {
+        if (info?.mode) {
+          setPerformanceMode(info.mode)
+          document.documentElement.setAttribute('data-perf-mode', info.mode)
+        }
+      })
+      .catch(() => {})
+    const offPerf = window.electronAPI?.onPerformanceModeChanged?.((p) => {
+      if (p?.mode) {
+        setPerformanceMode(p.mode)
+        document.documentElement.setAttribute('data-perf-mode', p.mode)
+      }
+    })
+    return () => {
+      offPerf?.()
+    }
+  }, [])
 
   useEffect(() => {
     window.electronAPI?.getTeleprompterState?.().then((s) => setTeleprompterOpen(Boolean(s?.open))).catch(() => {})
-    window.electronAPI?.getAnnotationState?.().then((s) => setAnnotateActive(Boolean(s?.active))).catch(() => {})
     const offTp = window.electronAPI?.onTeleprompterState?.((p) => setTeleprompterOpen(Boolean(p.open)))
-    const offAnn = window.electronAPI?.onAnnotationMode?.((p) => setAnnotateActive(Boolean(p.active)))
+    let offAnn: (() => void) | undefined
+    if (!isNormalMode) {
+      window.electronAPI?.getAnnotationState?.().then((s) => setAnnotateActive(Boolean(s?.active))).catch(() => {})
+      offAnn = window.electronAPI?.onAnnotationMode?.((p) => setAnnotateActive(Boolean(p.active)))
+    } else {
+      setAnnotateActive(false)
+    }
     return () => {
       offTp?.()
       offAnn?.()
     }
-  }, [])
+  }, [isNormalMode])
 
   const lastIgnoreMouseRef = useRef<boolean | null>(null)
   const isPointerDownRef = useRef(false)
@@ -583,44 +611,47 @@ export default function FloatingDock() {
   // ── Recording / Saving HUD State (Invisible in screen capture) ────────────────
   if (state === 'recording' || state === 'saving') {
     return (
-      <div className="studio-light-root h-screen w-screen flex flex-col justify-end items-center pt-6 pb-5 bg-transparent">
+      <div className="studio-light-root h-screen w-screen flex flex-col justify-end items-center pt-6 pb-6 px-6 bg-transparent">
         <motion.div
           data-dock-interactive="true"
           initial={{ scale: 0.95, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}
           transition={{ type: 'spring', stiffness: 460, damping: 32, mass: 0.7 }}
           style={{ transformOrigin: 'bottom center' }}
-          className="h-12 px-3.5 rounded-full apple-dock-capsule flex items-center gap-3 text-[#F5F5F7]"
+          className="h-[50px] px-2.5 rounded-full apple-dock-capsule backdrop-blur-xl border border-white/10 flex items-center gap-2 text-[#F5F5F7]"
         >
-          <div className="drag-region flex items-center text-[#EBEBF5]/30 hover:text-[#EBEBF5]/70 cursor-grab pr-0.5 transition-colors" title="Drag HUD">
-            <GripVertical className="w-3.5 h-3.5" strokeWidth={1.5} />
+          <div
+            className="drag-region w-5 h-8 flex items-center justify-center text-white/35 hover:text-white/70 cursor-grab active:cursor-grabbing transition-colors shrink-0"
+            title="Drag HUD"
+          >
+            <GripVertical className="w-3.5 h-3.5" strokeWidth={1.75} />
           </div>
 
-          <div className="flex items-center gap-2 no-drag">
+          <div className="flex items-center gap-2 no-drag pr-0.5">
             <span
-              className={`w-2.5 h-2.5 rounded-full ${
+              className={`w-2.5 h-2.5 rounded-full shrink-0 ${
                 state === 'saving'
                   ? 'bg-[#0A84FF] animate-pulse'
                   : isPaused
                   ? 'bg-[#FF9F0A]'
-                  : 'bg-[#FF453A] animate-pulse-rec recording-glow'
+                  : 'bg-[#EF4444] animate-pulse-rec'
               }`}
             />
-            <span className="font-mono text-[13px] font-semibold tabular-nums tracking-tight text-white min-w-[48px]">
+            <span className="font-mono text-[13px] font-semibold tabular-nums tracking-tight text-white min-w-[46px]">
               {state === 'saving' ? 'Saving…' : formatTimer(elapsed)}
             </span>
           </div>
 
-          <div className="h-5 w-px bg-white/[0.08]" />
+          <div className="h-5 w-px bg-white/10 shrink-0" />
 
           {/* Live Mic Wave */}
           <div className="flex items-center gap-1.5 no-drag" title={micEnabled ? 'Mic live' : 'Mic muted'}>
             {micEnabled ? (
-              <Mic className="w-3.5 h-3.5 text-[#30D158] shrink-0" strokeWidth={1.5} />
+              <Mic className="w-3.5 h-3.5 text-[#30D158] shrink-0" strokeWidth={1.75} />
             ) : (
-              <MicOff className="w-3.5 h-3.5 text-[#EBEBF5]/30 shrink-0" strokeWidth={1.5} />
+              <MicOff className="w-3.5 h-3.5 text-[#E5E5EA]/55 shrink-0" strokeWidth={1.75} />
             )}
-            <div className="flex items-center gap-[3px] h-5 w-11 justify-center">
+            <div className="flex items-center gap-[3px] h-5 w-10 justify-center">
               {levels.map((lvl, idx) => {
                 const hPct =
                   micEnabled && !isPaused && state === 'recording'
@@ -634,7 +665,7 @@ export default function FloatingDock() {
                         ? lvl > 0.65
                           ? 'bg-[#FF9F0A]'
                           : 'bg-[#30D158]'
-                        : 'bg-white/15'
+                        : 'bg-white/20'
                     }`}
                     style={{ height: `${hPct}%` }}
                   />
@@ -643,29 +674,31 @@ export default function FloatingDock() {
             </div>
           </div>
 
-          <div className="h-5 w-px bg-white/[0.08]" />
+          <div className="h-5 w-px bg-white/10 shrink-0" />
 
           <div className="flex items-center gap-1.5 no-drag">
             <button
+              type="button"
               onClick={togglePause}
               disabled={state === 'saving'}
               title={isPaused ? 'Resume recording' : 'Pause recording'}
-              className="h-8 px-2.5 rounded-[8px] bg-white/[0.06] hover:bg-white/[0.12] active:scale-[0.98] border border-white/[0.08] text-[#F5F5F7] flex items-center gap-1.5 text-xs font-medium transition-all disabled:opacity-40"
+              className="h-8 px-2.5 rounded-full bg-white/[0.07] hover:bg-white/[0.13] active:scale-[0.97] border border-white/10 text-[#F5F5F7] flex items-center gap-1.5 text-[12.5px] font-medium transition-all disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
             >
               {isPaused ? (
                 <>
-                  <Play className="w-3.5 h-3.5 text-[#30D158] fill-[#30D158]" strokeWidth={1.5} />
+                  <Play className="w-3.5 h-3.5 text-[#30D158] fill-[#30D158]" strokeWidth={1.75} />
                   <span>Resume</span>
                 </>
               ) : (
                 <>
-                  <Pause className="w-3.5 h-3.5 text-[#FF9F0A]" strokeWidth={1.5} />
+                  <Pause className="w-3.5 h-3.5 text-[#FF9F0A]" strokeWidth={1.75} />
                   <span>Pause</span>
                 </>
               )}
             </button>
 
             <button
+              type="button"
               onClick={() => {
                 dropMarker()
                 setMarkerFlash(true)
@@ -673,13 +706,13 @@ export default function FloatingDock() {
               }}
               disabled={state === 'saving'}
               title="Drop Highlight Marker (M or Ctrl+Shift+M)"
-              className={`h-8 px-2.5 rounded-[8px] border text-xs font-medium flex items-center gap-1.5 active:scale-[0.98] transition-all disabled:opacity-40 ${
+              className={`h-8 px-2.5 rounded-full border text-[12.5px] font-medium flex items-center gap-1.5 active:scale-[0.97] transition-all disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
                 markerFlash
-                  ? 'bg-[#0A84FF]/25 border-[#0A84FF] text-white scale-105'
-                  : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.08] text-[#F5F5F7]'
+                  ? 'bg-[#0A84FF]/25 border-[#3B82F6]/60 text-white'
+                  : 'bg-white/[0.07] hover:bg-white/[0.13] border-white/10 text-[#F5F5F7]'
               }`}
             >
-              <Flag className="w-3.5 h-3.5 text-[#0A84FF]" strokeWidth={1.5} />
+              <Flag className="w-3.5 h-3.5 text-[#60A5FA]" strokeWidth={1.75} />
               <span>M</span>
               {markerCount > 0 && (
                 <span className="font-mono tabular-nums text-[10px] px-1.5 rounded-full bg-[#0A84FF]/25 text-white">
@@ -688,55 +721,61 @@ export default function FloatingDock() {
               )}
             </button>
 
-            <button
-              onClick={() => window.electronAPI?.toggleAnnotation?.()}
-              disabled={state === 'saving'}
-              title="Live Screen Laser Pen (Ctrl+D)"
-              className={`h-8 w-8 rounded-[8px] border flex items-center justify-center active:scale-[0.98] transition-all disabled:opacity-40 ${
-                annotateActive
-                  ? 'bg-[#22D3EE]/25 border-[#22D3EE] text-[#22D3EE]'
-                  : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.08] text-[#EBEBF5]/85 hover:text-white'
-              }`}
-            >
-              <PenTool className="w-3.5 h-3.5" strokeWidth={1.6} />
-            </button>
+            {!isNormalMode && (
+              <button
+                type="button"
+                onClick={() => window.electronAPI?.toggleAnnotation?.()}
+                disabled={state === 'saving'}
+                title="Live Screen Laser Pen (Ctrl+D)"
+                className={`h-8 w-8 rounded-full border flex items-center justify-center active:scale-[0.97] transition-all disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
+                  annotateActive
+                    ? 'bg-[#22D3EE]/20 border-[#22D3EE]/60 text-[#22D3EE]'
+                    : 'bg-white/[0.06] hover:bg-white/[0.13] border-white/10 text-[#E5E5EA]/85 hover:text-white'
+                }`}
+              >
+                <PenTool className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </button>
+            )}
 
             <button
+              type="button"
               onClick={() => window.electronAPI?.toggleTeleprompter?.()}
               disabled={state === 'saving'}
               title="Toggle Invisible Teleprompter"
-              className={`h-8 w-8 rounded-[8px] border flex items-center justify-center active:scale-[0.98] transition-all disabled:opacity-40 ${
+              className={`h-8 w-8 rounded-full border flex items-center justify-center active:scale-[0.97] transition-all disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
                 teleprompterOpen
-                  ? 'bg-[#0A84FF]/25 border-[#0A84FF] text-[#60A5FA]'
-                  : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.08] text-[#EBEBF5]/85 hover:text-white'
+                  ? 'bg-[#0A84FF]/20 border-[#3B82F6]/55 text-[#60A5FA]'
+                  : 'bg-white/[0.06] hover:bg-white/[0.13] border-white/10 text-[#E5E5EA]/85 hover:text-white'
               }`}
             >
-              <FileText className="w-3.5 h-3.5" strokeWidth={1.6} />
+              <FileText className="w-3.5 h-3.5" strokeWidth={1.75} />
             </button>
 
-            {webcamActive && (
+            {webcamActive && !isNormalMode && (
               <button
+                type="button"
                 onClick={toggleFullCam}
                 disabled={state === 'saving'}
                 title="Toggle Full-Screen Camera (Alt+C)"
-                className={`h-8 px-2.5 rounded-[8px] border text-xs font-medium flex items-center gap-1.5 active:scale-[0.98] transition-all disabled:opacity-40 ${
+                className={`h-8 px-2.5 rounded-full border text-[12.5px] font-medium flex items-center gap-1.5 active:scale-[0.97] transition-all disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
                   isFullCam
-                    ? 'bg-[#2580FF] border-[#60A5FA] text-white shadow-[0_0_12px_rgba(37,128,255,0.45)]'
-                    : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.08] text-[#EBEBF5]/85 hover:text-white'
+                    ? 'bg-[#2580FF] border-[#60A5FA]/70 text-white'
+                    : 'bg-white/[0.07] hover:bg-white/[0.13] border-white/10 text-[#E5E5EA]/85 hover:text-white'
                 }`}
               >
-                <Video className="w-3.5 h-3.5" strokeWidth={1.7} />
+                <Video className="w-3.5 h-3.5" strokeWidth={1.75} />
                 <span>Full Cam</span>
               </button>
             )}
 
             <button
+              type="button"
               onClick={handleStopAndOpenEditor}
               disabled={state === 'saving'}
               title="Stop Recording & Open in Editor"
-              className="h-8 px-3 rounded-[8px] bg-[#FF453A] hover:bg-[#FF5B52] active:scale-[0.98] disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-all"
+              className="h-8 px-3 rounded-full bg-[#EF4444] hover:bg-[#F85149] active:scale-[0.97] disabled:opacity-50 text-white text-[12.5px] font-semibold flex items-center gap-1.5 ring-1 ring-inset ring-white/15 transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-red-400/70"
             >
-              <Square className="w-3 h-3 fill-white" strokeWidth={1.5} />
+              <Square className="w-3 h-3 fill-white" strokeWidth={1.75} />
               <span>Stop</span>
             </button>
           </div>
@@ -748,24 +787,25 @@ export default function FloatingDock() {
   // ── Countdown Pill ───────────────────────────────────────────────────────────
   if (countdownRemaining !== null) {
     return (
-      <div className="studio-light-root h-screen w-screen flex flex-col justify-end items-center pt-6 pb-5 bg-transparent">
+      <div className="studio-light-root h-screen w-screen flex flex-col justify-end items-center pt-6 pb-6 px-6 bg-transparent">
         <motion.div
           data-dock-interactive="true"
           initial={{ scale: 0.94, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}
           transition={{ type: 'spring', stiffness: 460, damping: 32, mass: 0.7 }}
           style={{ transformOrigin: 'bottom center' }}
-          className="h-12 px-4 rounded-full apple-dock-capsule flex items-center gap-3 text-[#F5F5F7]"
+          className="h-[50px] px-3.5 rounded-full apple-dock-capsule backdrop-blur-xl border border-white/10 flex items-center gap-3 text-[#F5F5F7]"
         >
-          <span className="w-7 h-7 rounded-full bg-[#FF453A]/20 border border-[#FF453A]/60 text-[#FF453A] font-mono tabular-nums text-sm font-bold flex items-center justify-center animate-pulse">
+          <span className="w-7 h-7 rounded-full bg-[#EF4444]/20 border border-[#EF4444]/55 text-[#F87171] font-mono tabular-nums text-[13px] font-bold flex items-center justify-center animate-pulse">
             {countdownRemaining}
           </span>
-          <span className="text-xs font-medium text-[#EBEBF5]/90">
+          <span className="text-[13px] font-medium text-[#F5F5F7]/90">
             Recording starts in {countdownRemaining}s…
           </span>
           <button
+            type="button"
             onClick={handleCancelCountdown}
-            className="no-drag px-2.5 py-1 rounded-[8px] bg-white/[0.08] hover:bg-white/[0.14] active:scale-[0.98] text-[11px] font-medium text-[#F5F5F7] transition-all"
+            className="no-drag h-8 px-3 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/10 active:scale-[0.97] text-[12px] font-medium text-[#F5F5F7] transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
           >
             Cancel
           </button>
@@ -776,7 +816,7 @@ export default function FloatingDock() {
 
   // ── Launcher Dock Pill + Upward Popovers ─────────────────────────────────────
   return (
-    <div className="studio-light-root h-screen w-screen flex flex-col justify-end items-center pt-6 pb-5 bg-transparent">
+    <div className="studio-light-root h-screen w-screen flex flex-col justify-end items-center pt-6 pb-6 px-6 bg-transparent">
       {/* Upward Popovers (GPU-composited spring animation anchored from bottom center) */}
       <AnimatePresence mode="wait">
         {activePopover === 'audio' && (
@@ -983,143 +1023,153 @@ export default function FloatingDock() {
         </div>
       )}
 
-      {/* Main Frosted Capsule Dock */}
+      {/* Main Studio Control Capsule */}
       <motion.div
         data-dock-interactive="true"
         initial={{ y: 10, opacity: 0 }}
         animate={{ y: 0, opacity: 1 }}
         transition={{ type: 'spring', stiffness: 460, damping: 32, mass: 0.7 }}
         style={{ transformOrigin: 'bottom center' }}
-        className="h-14 px-3 rounded-full apple-dock-capsule flex items-center gap-2 text-[#F5F5F7]"
+        className="h-[50px] px-2.5 rounded-full apple-dock-capsule backdrop-blur-xl border border-white/10 flex items-center gap-2 text-[#F5F5F7]"
       >
-        {/* Subtle Drag Edge */}
-        <div
-          data-dock-interactive="true"
-          className="drag-region flex items-center text-[#EBEBF5]/25 hover:text-[#EBEBF5]/60 cursor-grab pl-0.5 pr-0.5 transition-colors"
-          title="Drag Floating Dock"
-        >
-          <GripVertical className="w-3.5 h-3.5" strokeWidth={1.5} />
+        {/* Primary Group: Drag Handle, Record Trigger & Source Picker */}
+        <div className="flex items-center gap-1.5">
+          <div
+            data-dock-interactive="true"
+            className="drag-region w-5 h-8 flex items-center justify-center text-white/35 hover:text-white/70 cursor-grab active:cursor-grabbing transition-colors shrink-0"
+            title="Drag Floating Dock"
+          >
+            <GripVertical className="w-3.5 h-3.5" strokeWidth={1.75} />
+          </div>
+
+          <button
+            type="button"
+            onClick={handleRecordClick}
+            title={selectedSource ? 'Start Recording (Ctrl+Shift+R)' : 'Pick a source & Start Recording'}
+            className="no-drag group relative w-9 h-9 rounded-full bg-[#EF4444] hover:bg-[#F85149] active:scale-[0.94] flex items-center justify-center ring-1 ring-inset ring-white/20 shadow-[0_1px_2px_rgba(0,0,0,0.35)] transition-all shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-400/80"
+          >
+            <span className="w-3 h-3 rounded-full bg-white shadow-[0_1px_1px_rgba(0,0,0,0.2)] group-hover:scale-105 transition-transform" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActivePopover(null)
+              window.electronAPI?.openVisualSourcePicker?.()
+            }}
+            title={selectedSource ? `Selected: ${sourceLabel}` : 'Choose Window, Screen, or Custom Area'}
+            className={`no-drag h-9 px-3 rounded-full border flex items-center gap-2 text-[13px] font-medium tracking-[-0.01em] max-w-[184px] active:scale-[0.98] transition-all shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
+              selectedSource
+                ? 'bg-[#0A84FF]/18 border-[#3B82F6]/45 text-white hover:bg-[#0A84FF]/24'
+                : 'bg-white/[0.07] hover:bg-white/[0.12] border-white/10 text-[#F5F5F7]'
+            }`}
+          >
+            <Monitor
+              className={`w-4 h-4 shrink-0 ${selectedSource ? 'text-[#60A5FA]' : 'text-[#E5E5EA]/85'}`}
+              strokeWidth={1.75}
+            />
+            <span className="truncate">{sourceLabel}</span>
+          </button>
         </div>
 
-        {/* Big Circular Apple Red Record Button */}
-        <button
-          onClick={handleRecordClick}
-          title={selectedSource ? 'Start Recording (Ctrl+Shift+R)' : 'Pick a source & Start Recording'}
-          className="no-drag group relative w-10 h-10 rounded-full bg-[#FF453A] hover:bg-[#FF5B52] active:scale-[0.95] flex items-center justify-center shadow-[0_4px_16px_rgba(255,69,58,0.4)] hover:shadow-[0_6px_22px_rgba(255,69,58,0.6)] border border-white/20 transition-all shrink-0"
-        >
-          <span className="w-3.5 h-3.5 rounded-full bg-white shadow-sm group-hover:scale-105 transition-transform" />
-        </button>
+        <div className="h-5 w-px bg-white/10 shrink-0" />
 
-        {/* Pick Source Rounded Button */}
-        <button
-          onClick={() => {
-            setActivePopover(null)
-            window.electronAPI?.openVisualSourcePicker?.()
-          }}
-          title={selectedSource ? `Selected: ${sourceLabel}` : 'Choose Window, Screen, or Custom Area'}
-          className={`no-drag h-9 px-3.5 rounded-full border flex items-center gap-2 text-[12px] font-medium max-w-[180px] active:scale-[0.98] transition-all shrink-0 ${
-            selectedSource
-              ? 'bg-[#0A84FF]/15 border-[#0A84FF]/45 text-white hover:bg-[#0A84FF]/22'
-              : 'bg-white/[0.06] hover:bg-white/[0.11] border-white/[0.08] text-[#F5F5F7]'
-          }`}
-        >
-          <Monitor
-            className={`w-3.5 h-3.5 shrink-0 ${selectedSource ? 'text-[#0A84FF]' : 'text-[#EBEBF5]/70'}`}
-            strokeWidth={1.5}
-          />
-          <span className="truncate">{sourceLabel}</span>
-        </button>
+        {/* Input Toggles Group: Mic, Camera & Countdown Timer */}
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setActivePopover((prev) => (prev === 'audio' ? null : 'audio'))}
+            title="Audio & Live Microphones"
+            className={`no-drag w-9 h-9 rounded-full border flex items-center justify-center active:scale-[0.96] transition-all shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
+              micEnabled || sysAudioEnabled
+                ? 'bg-[#0A84FF]/20 border-[#3B82F6]/50 text-[#60A5FA] hover:bg-[#0A84FF]/26'
+                : activePopover === 'audio'
+                ? 'bg-white/[0.16] border-white/20 text-white'
+                : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.09] text-[#E5E5EA]/80 hover:text-white'
+            }`}
+          >
+            {micEnabled || sysAudioEnabled ? (
+              <Mic className="w-4 h-4" strokeWidth={1.75} />
+            ) : (
+              <MicOff className="w-4 h-4" strokeWidth={1.75} />
+            )}
+          </button>
 
-        <div className="h-6 w-px bg-white/[0.08] mx-0.5 shrink-0" />
+          <button
+            type="button"
+            onClick={() => setActivePopover((prev) => (prev === 'webcam' ? null : 'webcam'))}
+            title="Webcam Overlay"
+            className={`no-drag w-9 h-9 rounded-full border flex items-center justify-center active:scale-[0.96] transition-all shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
+              webcamEnabled
+                ? 'bg-[#0A84FF]/20 border-[#3B82F6]/50 text-[#60A5FA] hover:bg-[#0A84FF]/26'
+                : activePopover === 'webcam'
+                ? 'bg-white/[0.16] border-white/20 text-white'
+                : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.09] text-[#E5E5EA]/80 hover:text-white'
+            }`}
+          >
+            {webcamEnabled ? (
+              <Video className="w-4 h-4" strokeWidth={1.75} />
+            ) : (
+              <VideoOff className="w-4 h-4" strokeWidth={1.75} />
+            )}
+          </button>
 
-        {/* Microphone Popover Button */}
-        <button
-          onClick={() => setActivePopover((prev) => (prev === 'audio' ? null : 'audio'))}
-          title="Audio & Live Microphones"
-          className={`no-drag w-9 h-9 rounded-full border flex items-center justify-center active:scale-[0.97] transition-all shrink-0 ${
-            micEnabled || sysAudioEnabled
-              ? 'bg-[#0A84FF]/18 border-[#0A84FF]/50 text-[#0A84FF] shadow-[0_0_14px_rgba(10,132,255,0.28)]'
-              : activePopover === 'audio'
-              ? 'bg-white/[0.14] border-white/20 text-white'
-              : 'bg-white/[0.05] hover:bg-white/[0.1] border-white/[0.08] text-[#EBEBF5]/70 hover:text-white'
-          }`}
-        >
-          {micEnabled || sysAudioEnabled ? (
-            <Mic className="w-4 h-4" strokeWidth={1.5} />
-          ) : (
-            <MicOff className="w-4 h-4" strokeWidth={1.5} />
-          )}
-        </button>
+          <button
+            type="button"
+            onClick={cycleCountdown}
+            title={`Countdown Timer: ${countdownOption}s (click to cycle 0 -> 3 -> 5)`}
+            className={`no-drag h-9 px-2.5 rounded-full border flex items-center gap-1.5 text-[12.5px] font-mono tabular-nums font-medium active:scale-[0.96] transition-all shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
+              countdownOption > 0
+                ? 'bg-[#0A84FF]/20 border-[#3B82F6]/50 text-[#60A5FA] hover:bg-[#0A84FF]/26'
+                : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.09] text-[#E5E5EA]/80 hover:text-white'
+            }`}
+          >
+            <Timer className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <span>{countdownOption}</span>
+          </button>
+        </div>
 
-        {/* Webcam Popover Button */}
-        <button
-          onClick={() => setActivePopover((prev) => (prev === 'webcam' ? null : 'webcam'))}
-          title="Webcam Overlay"
-          className={`no-drag w-9 h-9 rounded-full border flex items-center justify-center active:scale-[0.97] transition-all shrink-0 ${
-            webcamEnabled
-              ? 'bg-[#0A84FF]/18 border-[#0A84FF]/50 text-[#0A84FF] shadow-[0_0_14px_rgba(10,132,255,0.28)]'
-              : activePopover === 'webcam'
-              ? 'bg-white/[0.14] border-white/20 text-white'
-              : 'bg-white/[0.05] hover:bg-white/[0.1] border-white/[0.08] text-[#EBEBF5]/55 hover:text-white'
-          }`}
-        >
-          {webcamEnabled ? (
-            <Video className="w-4 h-4" strokeWidth={1.5} />
-          ) : (
-            <VideoOff className="w-4 h-4" strokeWidth={1.5} />
-          )}
-        </button>
+        <div className="h-5 w-px bg-white/10 shrink-0" />
 
-        {/* Countdown Stopwatch Button (0 -> 3 -> 5) */}
-        <button
-          onClick={cycleCountdown}
-          title={`Countdown Timer: ${countdownOption}s (click to cycle 0 -> 3 -> 5)`}
-          className={`no-drag h-9 px-2.5 rounded-full border flex items-center gap-1 text-[12px] font-mono tabular-nums font-medium active:scale-[0.97] transition-all shrink-0 ${
-            countdownOption > 0
-              ? 'bg-[#0A84FF]/15 border-[#0A84FF]/45 text-[#0A84FF]'
-              : 'bg-white/[0.05] hover:bg-white/[0.1] border-white/[0.08] text-[#EBEBF5]/75 hover:text-white'
-          }`}
-        >
-          <Timer className="w-3.5 h-3.5" strokeWidth={1.5} />
-          <span>{countdownOption}</span>
-        </button>
+        {/* Secondary / Utility Actions Group: Teleprompter, Home & Close */}
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => {
+              setActivePopover(null)
+              window.electronAPI?.toggleTeleprompter?.()
+            }}
+            title="Invisible Teleprompter (Hidden in Screen Capture)"
+            className={`no-drag w-8 h-8 rounded-full border flex items-center justify-center active:scale-[0.96] transition-all shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
+              teleprompterOpen
+                ? 'bg-[#0A84FF]/20 border-[#3B82F6]/50 text-[#60A5FA]'
+                : 'bg-transparent hover:bg-white/[0.10] border-transparent hover:border-white/10 text-[#E5E5EA]/75 hover:text-white'
+            }`}
+          >
+            <FileText className="w-4 h-4" strokeWidth={1.75} />
+          </button>
 
-        {/* Invisible Teleprompter Button */}
-        <button
-          onClick={() => {
-            setActivePopover(null)
-            window.electronAPI?.toggleTeleprompter?.()
-          }}
-          title="Invisible Teleprompter (Hidden in Screen Capture)"
-          className={`no-drag w-9 h-9 rounded-full border flex items-center justify-center active:scale-[0.97] transition-all shrink-0 ${
-            teleprompterOpen
-              ? 'bg-[#0A84FF]/20 border-[#0A84FF]/55 text-[#60A5FA] shadow-[0_0_14px_rgba(10,132,255,0.28)]'
-              : 'bg-white/[0.05] hover:bg-white/[0.1] border-white/[0.08] text-[#EBEBF5]/70 hover:text-white'
-          }`}
-        >
-          <FileText className="w-4 h-4" strokeWidth={1.5} />
-        </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActivePopover(null)
+              window.electronAPI?.openStudioLibrary?.()
+            }}
+            title={`Open ${APP_NAME} Studio & Recent Recordings Library`}
+            className="no-drag w-8 h-8 rounded-full bg-transparent hover:bg-white/[0.10] active:scale-[0.96] border border-transparent hover:border-white/10 text-[#E5E5EA]/75 hover:text-white flex items-center justify-center transition-all shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
+          >
+            <Home className="w-4 h-4" strokeWidth={1.75} />
+          </button>
 
-        {/* Home / Studio Library Button */}
-        <button
-          onClick={() => {
-            setActivePopover(null)
-            window.electronAPI?.openStudioLibrary?.()
-          }}
-          title={`Open ${APP_NAME} Studio & Recent Recordings Library`}
-          className="no-drag w-9 h-9 rounded-full bg-white/[0.05] hover:bg-white/[0.12] active:scale-[0.97] border border-white/[0.08] text-[#EBEBF5]/70 hover:text-white flex items-center justify-center transition-all shrink-0"
-        >
-          <Home className="w-4 h-4" strokeWidth={1.5} />
-        </button>
-
-        {/* Close (X) Button */}
-        <button
-          onClick={() => window.electronAPI?.closeDock?.()}
-          title={`Close ${APP_NAME}`}
-          className="no-drag w-9 h-9 rounded-full bg-white/[0.04] hover:bg-[#FF453A]/20 active:scale-[0.97] border border-white/[0.08] hover:border-[#FF453A]/45 text-[#EBEBF5]/55 hover:text-[#FF453A] flex items-center justify-center transition-all shrink-0"
-        >
-          <X className="w-4 h-4" strokeWidth={1.5} />
-        </button>
+          <button
+            type="button"
+            onClick={() => window.electronAPI?.closeDock?.()}
+            title={`Close ${APP_NAME}`}
+            className="no-drag w-8 h-8 rounded-full bg-transparent hover:bg-[#EF4444]/18 active:scale-[0.96] border border-transparent hover:border-[#EF4444]/40 text-[#E5E5EA]/70 hover:text-[#F87171] flex items-center justify-center transition-all shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-400/70"
+          >
+            <X className="w-4 h-4" strokeWidth={1.75} />
+          </button>
+        </div>
       </motion.div>
     </div>
   )

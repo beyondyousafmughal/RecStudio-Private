@@ -467,9 +467,44 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('shell:openExternalUrl', url),
 
   // MP4 Export
+  getHardwareEncoderInfo: (): Promise<{
+    available: boolean
+    encoder: 'h264_nvenc' | 'h264_qsv' | 'h264_amf' | 'h264_mf' | 'libx264'
+    label: string
+  }> => ipcRenderer.invoke('get-hardware-encoder-info'),
+
+  getPerformanceMode: (): Promise<{
+    mode: 'normal' | 'advanced'
+    savedMode: 'normal' | 'advanced' | null
+    needsOnboarding: boolean
+    recommendedMode: 'normal' | 'advanced'
+    specs: {
+      ramGB: number
+      cpuCores: number
+      gpuLabel: string
+    }
+  }> => ipcRenderer.invoke('get-performance-mode'),
+
+  setPerformanceMode: (
+    mode: 'normal' | 'advanced',
+    shouldRestart = false
+  ): Promise<{ ok: boolean; mode: 'normal' | 'advanced'; restarted?: boolean; devReloaded?: boolean }> =>
+    ipcRenderer.invoke('set-performance-mode', { mode, shouldRestart }),
+
+  onPerformanceModeChanged: (
+    callback: (payload: { mode: 'normal' | 'advanced' }) => void
+  ) => {
+    const handler = (
+      _e: Electron.IpcRendererEvent,
+      payload: { mode: 'normal' | 'advanced' }
+    ) => callback(payload)
+    ipcRenderer.on('performance-mode:changed', handler)
+    return () => ipcRenderer.removeListener('performance-mode:changed', handler)
+  },
+
   probeGpu: (): Promise<{
     available: boolean
-    encoder: 'h264_nvenc' | 'h264_qsv' | 'h264_amf' | 'libx264'
+    encoder: 'h264_nvenc' | 'h264_qsv' | 'h264_amf' | 'h264_mf' | 'libx264'
     label: string
   }> => ipcRenderer.invoke('export:probeGpu'),
 
@@ -489,7 +524,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     useGpu?: boolean,
     voiceEnhancerEnabled?: boolean,
     sfxWav?: Uint8Array | null,
-    outputDir?: string
+    outputDir?: string,
+    exportOpts?: {
+      videoInputMode?: 'mjpeg' | 'h264'
+      copySourceAudio?: boolean
+      encoderLabelOverride?: string
+      durationSec?: number
+    }
   ): Promise<{ outputPath: string; exportsDir: string; encoder: string; encoderLabel: string }> =>
     ipcRenderer.invoke('export:start', {
       videoPath,
@@ -499,6 +540,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
       useGpu,
       voiceEnhancerEnabled,
       outputDir,
+      videoInputMode: exportOpts?.videoInputMode,
+      copySourceAudio: exportOpts?.copySourceAudio,
+      encoderLabelOverride: exportOpts?.encoderLabelOverride,
+      durationSec: exportOpts?.durationSec,
     }),
 
   exportWriteFrame: (
@@ -511,10 +556,40 @@ contextBridge.exposeInMainWorld('electronAPI', {
     cancelled?: boolean
     outputPath?: string
     folder?: string
+    sizeBytes?: number
   }> => ipcRenderer.invoke('export:finish'),
 
   exportCancel: (): Promise<{ ok: boolean; cancelled: boolean }> =>
     ipcRenderer.invoke('export:cancel'),
+
+  exportDecoderOpen: (payload: {
+    filePath: string
+    width: number
+    height: number
+    fps: number
+  }): Promise<{
+    ok: boolean
+    decoderId?: string
+    width?: number
+    height?: number
+    fps?: number
+    error?: string
+  }> => ipcRenderer.invoke('export:decoderOpen', payload),
+
+  exportDecoderReadFrame: (payload: {
+    decoderId: string
+    targetIndex: number
+  }): Promise<{
+    ok: boolean
+    frameIndex?: number
+    data?: Uint8Array
+    reuseLast?: boolean
+    eof?: boolean
+    error?: string
+  }> => ipcRenderer.invoke('export:decoderReadFrame', payload),
+
+  exportDecoderClose: (decoderId?: string): Promise<{ ok: boolean }> =>
+    ipcRenderer.invoke('export:decoderClose', decoderId),
 
   // Shell
   openFolder: (folderPath: string): Promise<void> =>

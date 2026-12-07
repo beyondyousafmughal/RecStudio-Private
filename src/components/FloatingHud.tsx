@@ -24,22 +24,52 @@ export default function FloatingHud() {
   const [teleprompterOpen, setTeleprompterOpen] = useState(false)
   const [annotateActive, setAnnotateActive] = useState(false)
   const [fullCamActive, setFullCamActive] = useState(false)
+  const [performanceMode, setPerformanceMode] = useState<'normal' | 'advanced'>('advanced')
+  const isNormalMode = performanceMode === 'normal'
+
+  useEffect(() => {
+    window.electronAPI
+      ?.getPerformanceMode?.()
+      .then((info) => {
+        if (info?.mode) {
+          setPerformanceMode(info.mode)
+          document.documentElement.setAttribute('data-perf-mode', info.mode)
+        }
+      })
+      .catch(() => {})
+    const offPerf = window.electronAPI?.onPerformanceModeChanged?.((p) => {
+      if (p?.mode) {
+        setPerformanceMode(p.mode)
+        document.documentElement.setAttribute('data-perf-mode', p.mode)
+      }
+    })
+    return () => {
+      offPerf?.()
+    }
+  }, [])
 
   useEffect(() => {
     window.electronAPI?.getTeleprompterState?.().then((s) => setTeleprompterOpen(Boolean(s?.open))).catch(() => {})
-    window.electronAPI?.getAnnotationState?.().then((s) => setAnnotateActive(Boolean(s?.active))).catch(() => {})
-
     const offTp = window.electronAPI?.onTeleprompterState?.((p) => setTeleprompterOpen(Boolean(p.open)))
-    const offAnn = window.electronAPI?.onAnnotationMode?.((p) => setAnnotateActive(Boolean(p.active)))
     const offHud = window.electronAPI?.onHudState?.((next) => {
       setHudState(next)
-      if (typeof next.fullCamActive === 'boolean') {
+      if (!isNormalMode && typeof next.fullCamActive === 'boolean') {
         setFullCamActive(next.fullCamActive)
       }
     })
-    const offFullCam = window.electronAPI?.onFullCamState?.((p) => {
-      setFullCamActive(Boolean(p.isFullCam))
-    })
+
+    let offAnn: (() => void) | undefined
+    let offFullCam: (() => void) | undefined
+    if (!isNormalMode) {
+      window.electronAPI?.getAnnotationState?.().then((s) => setAnnotateActive(Boolean(s?.active))).catch(() => {})
+      offAnn = window.electronAPI?.onAnnotationMode?.((p) => setAnnotateActive(Boolean(p.active)))
+      offFullCam = window.electronAPI?.onFullCamState?.((p) => {
+        setFullCamActive(Boolean(p.isFullCam))
+      })
+    } else {
+      setAnnotateActive(false)
+      setFullCamActive(false)
+    }
 
     return () => {
       offTp?.()
@@ -47,7 +77,7 @@ export default function FloatingHud() {
       offHud?.()
       offFullCam?.()
     }
-  }, [])
+  }, [isNormalMode])
 
   const triggerMarker = () => {
     window.electronAPI?.sendHudCommand?.('drop-marker')
@@ -163,17 +193,19 @@ export default function FloatingHud() {
             )}
           </button>
 
-          <button
-            onClick={() => window.electronAPI?.toggleAnnotation?.()}
-            title="Live Screen Pen (Ctrl+D)"
-            className={`h-8 w-8 rounded-[8px] border flex items-center justify-center active:scale-[0.98] transition-all ${
-              annotateActive
-                ? 'bg-[#22D3EE]/25 border-[#22D3EE] text-[#22D3EE]'
-                : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.08] text-[#EBEBF5]/80 hover:text-white'
-            }`}
-          >
-            <PenTool className="w-3.5 h-3.5" strokeWidth={1.6} />
-          </button>
+          {!isNormalMode && (
+            <button
+              onClick={() => window.electronAPI?.toggleAnnotation?.()}
+              title="Live Screen Pen (Ctrl+D)"
+              className={`h-8 w-8 rounded-[8px] border flex items-center justify-center active:scale-[0.98] transition-all ${
+                annotateActive
+                  ? 'bg-[#22D3EE]/25 border-[#22D3EE] text-[#22D3EE]'
+                  : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.08] text-[#EBEBF5]/80 hover:text-white'
+              }`}
+            >
+              <PenTool className="w-3.5 h-3.5" strokeWidth={1.6} />
+            </button>
+          )}
 
           <button
             onClick={() => window.electronAPI?.toggleTeleprompter?.()}
@@ -187,7 +219,7 @@ export default function FloatingHud() {
             <FileText className="w-3.5 h-3.5" strokeWidth={1.6} />
           </button>
 
-          {hudState.webcamEnabled && (
+          {hudState.webcamEnabled && !isNormalMode && (
             <button
               onClick={() => window.electronAPI?.toggleFullCam?.()}
               title="Toggle Full-Screen Camera (Alt+C)"

@@ -22,6 +22,21 @@ import { Readable } from 'stream'
 import { spawn, ChildProcess } from 'child_process'
 import { autoUpdater } from 'electron-updater'
 import { APP_NAME, APP_ID, LEGACY_APP_NAMES } from './brand'
+import {
+  detectHardwareEncoder,
+  getExportEncoderArgs,
+  getRecordingEncoderArgs,
+  type HardwareEncoderId,
+  type HardwareEncoderInfo,
+} from './hardwareEncoder'
+import {
+  buildPerformanceModeInfo,
+  getSafeNormalCpuThreads,
+  initPerformanceModeSync,
+  isNormalPerformanceMode,
+  savePerformanceModeSync,
+  type PerformanceMode,
+} from './performanceMode'
 export { APP_NAME, APP_ID }
 
 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged
@@ -711,7 +726,10 @@ let activeExport: {
   exportsDir: string
   stderr: string
   cancelled: boolean
-  donePromise: Promise<{ outputPath: string; folder: string }>
+  startedAtMs: number
+  encoderName: string
+  durationSec: number
+  donePromise: Promise<{ outputPath: string; folder: string; sizeBytes?: number }>
 } | null = null
 
 // Resolve ffmpeg-static path safely (works in both dev and packaged asar-unpacked builds)
@@ -1090,6 +1108,11 @@ function startMouseTracker(fromDock = false): Promise<void> {
   if (mousePollTimer) {
     clearInterval(mousePollTimer)
     mousePollTimer = null
+  }
+
+  // Normal Mode (Low-End PC): skip 60Hz mouse sampler & global OS mouse/keystroke hooks completely
+  if (isNormalPerformanceMode()) {
+    return Promise.resolve()
   }
 
   // Exact 60Hz Electron physical-DPI cursor sampler
@@ -1579,9 +1602,18 @@ function ensureAnnotateWindow(): BrowserWindow {
 }
 
 function setAnnotationActive(active: boolean): boolean {
+  // Normal Mode (Low-End PC): never create or activate the Live Screen Laser Pen overlay window
+  if (isNormalPerformanceMode()) {
+    isAnnotating = false
+    broadcastAnnotateMode(false)
+    return false
+  }
   isAnnotating = active
   const win = ensureAnnotateWindow()
   if (active) {
+    // Sync full-screen bounds in case display resolution or DPI changed
+    const bounds = screen.getPrimaryDisplay().bounds
+    win.setBounds(bounds)
     win.setIgnoreMouseEvents(false)
     win.show()
     win.setAlwaysOnTop(true, 'screen-saver')
@@ -1616,6 +1648,7 @@ function closeAnnotateWindow(destroy = false) {
 }
 
 function registerRecordingAnnotateShortcut() {
+  if (isNormalPerformanceMode()) return
   try {
     globalShortcut.unregister('CommandOrControl+D')
     globalShortcut.register('CommandOrControl+D', () => {
@@ -1677,6 +1710,9 @@ function finalizeOpenFullCamSegment(endTimeMs: number) {
 }
 
 function toggleFullCamInMain() {
+  if (isNormalPerformanceMode()) {
+    return { ok: false, isFullCam: false, segments: recordedFullCamSegments }
+  }
   if (!isRecordingActive) {
     console.log('[FullCam] Ignored toggleFullCam — recording is not active')
     return { ok: false, isFullCam: false, segments: recordedFullCamSegments }
@@ -1703,6 +1739,7 @@ function toggleFullCamInMain() {
 }
 
 function registerRecordingFullCamShortcut() {
+  if (isNormalPerformanceMode()) return
   try {
     globalShortcut.unregister('Alt+C')
     const ok = globalShortcut.register('Alt+C', () => {
@@ -1736,8 +1773,8 @@ function createDockWindow() {
   }
 
   const workArea = screen.getPrimaryDisplay().workArea
-  // Fixed generous transparent overlay window — never resized at runtime to prevent DWM jitter
-  const dockW = 700
+  // Fixed generous transparent overlay window — never resized at runtime to prevent DWM jitter or shadow clipping
+  const dockW = 760
   const dockH = 540
   const x = Math.round(workArea.x + (workArea.width - dockW) / 2)
   const y = Math.round(workArea.y + workArea.height - dockH)
@@ -2079,6 +2116,8 @@ if (gotSingleInstanceLock) {
     }
   })
 
+  // Read performance-mode.json synchronously BEFORE creating windows so startup enters the right mode immediately
+  const initialPerf = initPerformanceModeSync()
   createWindow()
   setupAutoUpdater()
   if (app.isPackaged) {
@@ -2088,9 +2127,13 @@ if (gotSingleInstanceLock) {
       })
     }, 4000)
   }
+  // Detect available GPU hardware encoder once in the background (non-blocking, no popups)
+  setImmediate(() => {
+    probeGpuEncoder(getFfmpegBinary()).catch(() => {})
+  })
   const savedAppSettings = readAppSettingsSync()
   applyAppBehaviorSettings(savedAppSettings)
-  if (savedAppSettings?.dockFirstStartup === false) {
+  if (initialPerf.needsOnboarding || savedAppSettings?.dockFirstStartup === false) {
     showAndFocusWindow()
   } else {
     createDockWindow()
@@ -2590,18 +2633,32 @@ function normalizeCaptureRectForGdi(
   return { x: clampedX, y: clampedY, w: evenW, h: evenH }
 }
 
+function isHardwareAccelerationEnabled(): boolean {
+  const cfg = readAppSettingsSync()
+  if (cfg && typeof cfg.hardwareAcceleration === 'boolean') {
+    return cfg.hardwareAcceleration
+  }
+  if (cfg && typeof cfg.defaultGpuExport === 'boolean') {
+    return cfg.defaultGpuExport
+  }
+  return true
+}
+
 async function spawnFfmpegGdiSegmentWithFps(
   outputDir: string,
   stamp: string,
   segIndex: number,
   capRect: { x: number; y: number; w: number; h: number },
   syncClockOnFirstFrame: boolean,
-  targetFps: 60 | 30
+  targetFps: 60 | 30,
+  encoder: HardwareEncoderId = 'libx264'
 ): Promise<{ ok: boolean; proc: ChildProcess | null; segPath: string }> {
   return new Promise((resolve) => {
     const segPath = path.join(outputDir, `.tmp_seg_${stamp}_${segIndex}.mp4`)
     try {
       const ffmpegBin = getFfmpegBinary()
+      const cpuThreads = isNormalPerformanceMode() ? getSafeNormalCpuThreads() : undefined
+      const encoderArgs = getRecordingEncoderArgs(encoder, cpuThreads)
       const proc = spawn(
         ffmpegBin,
         [
@@ -2617,11 +2674,7 @@ async function spawnFfmpegGdiSegmentWithFps(
           '-offset_y', String(capRect.y),
           '-video_size', `${capRect.w}x${capRect.h}`,
           '-i', 'desktop',
-          '-c:v', 'libx264',
-          '-preset', 'ultrafast',
-          '-tune', 'zerolatency',
-          '-threads', '0',
-          '-pix_fmt', 'yuv420p',
+          ...encoderArgs,
           segPath,
         ],
         { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true }
@@ -2637,6 +2690,7 @@ async function spawnFfmpegGdiSegmentWithFps(
         resolve({ ok, proc: ok ? proc : null, segPath })
       }
 
+      const startupTimeoutMs = encoder === 'libx264' ? 700 : 1400
       const timer = setTimeout(() => {
         if (proc.exitCode === null) {
           if (syncClockOnFirstFrame && !firstFrameSynced) {
@@ -2647,7 +2701,7 @@ async function spawnFfmpegGdiSegmentWithFps(
         } else {
           settle(false)
         }
-      }, 700)
+      }, startupTimeoutMs)
 
       proc.stderr?.on('data', (chunk: Buffer) => {
         const txt = chunk.toString()
@@ -2690,33 +2744,58 @@ async function spawnFfmpegGdiSegment(
   syncClockOnFirstFrame: boolean,
   preferredFps: 30 | 60 = 60
 ): Promise<{ ok: boolean; proc: ChildProcess | null; segPath: string }> {
-  if (preferredFps === 30) {
+  const normalMode = isNormalPerformanceMode()
+  const effectiveFps: 30 | 60 = normalMode ? 30 : preferredFps
+  let preferredEncoder: HardwareEncoderId = 'libx264'
+  if (!normalMode && isHardwareAccelerationEnabled()) {
+    try {
+      const hw = await probeGpuEncoder(getFfmpegBinary())
+      if (hw.available) {
+        preferredEncoder = hw.encoder
+      }
+    } catch {
+      preferredEncoder = 'libx264'
+    }
+  }
+
+  const spawnAtFpsWithCpuFallback = async (fps: 30 | 60) => {
+    if (preferredEncoder !== 'libx264') {
+      const gpuRes = await spawnFfmpegGdiSegmentWithFps(
+        outputDir,
+        stamp,
+        segIndex,
+        capRect,
+        syncClockOnFirstFrame,
+        fps,
+        preferredEncoder
+      )
+      if (gpuRes.ok) return gpuRes
+      console.warn(
+        `[FFmpegGDI] GPU encoder (${preferredEncoder}) failed to start at ${fps}fps; falling back to CPU libx264`
+      )
+      try {
+        if (fs.existsSync(gpuRes.segPath)) fs.unlinkSync(gpuRes.segPath)
+      } catch {
+        // ignore
+      }
+    }
     return spawnFfmpegGdiSegmentWithFps(
       outputDir,
       stamp,
       segIndex,
       capRect,
       syncClockOnFirstFrame,
-      30
+      fps,
+      'libx264'
     )
   }
-  const highRes = await spawnFfmpegGdiSegmentWithFps(
-    outputDir,
-    stamp,
-    segIndex,
-    capRect,
-    syncClockOnFirstFrame,
-    60
-  )
+
+  if (effectiveFps === 30) {
+    return spawnAtFpsWithCpuFallback(30)
+  }
+  const highRes = await spawnAtFpsWithCpuFallback(60)
   if (highRes.ok) return highRes
-  return spawnFfmpegGdiSegmentWithFps(
-    outputDir,
-    stamp,
-    segIndex,
-    capRect,
-    syncClockOnFirstFrame,
-    30
-  )
+  return spawnAtFpsWithCpuFallback(30)
 }
 
 function gracefulStopFfmpegSegment(proc: ChildProcess | null): Promise<void> {
@@ -5305,121 +5384,93 @@ ipcMain.handle(
   }
 )
 
-// ── MP4 Export (FFmpeg pipe with optional GPU acceleration) ──────────────────
+// ── MP4 Export (FFmpeg pipe with automatic GPU hardware acceleration) ────────
 
-type VideoEncoderId = 'h264_nvenc' | 'h264_qsv' | 'h264_amf' | 'libx264'
-interface GpuProbeResult {
-  available: boolean
-  encoder: VideoEncoderId
-  label: string
-  encoderArgs?: string[]
+interface GpuProbeResult extends HardwareEncoderInfo {
+  encoderArgs: string[]
 }
 
-const CPU_ENCODER_ARGS = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p']
-
-let cachedGpuProbe: GpuProbeResult | null = null
-
-function testFfmpegEncoder(ffmpegBin: string, encoderArgs: string[]): Promise<boolean> {
-  return new Promise((resolve) => {
-    try {
-      const proc = spawn(
-        ffmpegBin,
-        [
-          '-v', 'error',
-          '-f', 'lavfi',
-          '-i', 'color=c=black:s=256x256:d=0.1',
-          ...encoderArgs,
-          '-f', 'null',
-          '-',
-        ],
-        { stdio: 'ignore', windowsHide: true }
-      )
-      trackChildProcess(proc)
-      const timer = setTimeout(() => {
-        terminateChildProcess(proc, true)
-        resolve(false)
-      }, 4500)
-      proc.on('error', () => {
-        clearTimeout(timer)
-        resolve(false)
-      })
-      proc.on('close', (code) => {
-        clearTimeout(timer)
-        resolve(code === 0)
-      })
-    } catch {
-      resolve(false)
-    }
-  })
-}
+const CPU_ENCODER_ARGS = getExportEncoderArgs('libx264')
 
 async function probeGpuEncoder(ffmpegBin: string): Promise<GpuProbeResult> {
-  if (cachedGpuProbe) return cachedGpuProbe
-
-  const candidates: Array<{ encoder: VideoEncoderId; label: string; args: string[] }> = [
-    {
-      encoder: 'h264_nvenc',
-      label: 'NVIDIA NVENC',
-      args: ['-c:v', 'h264_nvenc', '-preset', 'p4', '-cq', '20', '-pix_fmt', 'yuv420p'],
-    },
-    {
-      encoder: 'h264_nvenc',
-      label: 'NVIDIA NVENC (Compat)',
-      args: ['-c:v', 'h264_nvenc', '-preset', 'fast', '-pix_fmt', 'yuv420p'],
-    },
-    {
-      encoder: 'h264_qsv',
-      label: 'Intel QuickSync',
-      args: ['-c:v', 'h264_qsv', '-preset', 'faster', '-global_quality', '20', '-pix_fmt', 'yuv420p'],
-    },
-    {
-      encoder: 'h264_qsv',
-      label: 'Intel QuickSync (Compat)',
-      args: ['-c:v', 'h264_qsv', '-pix_fmt', 'yuv420p'],
-    },
-    {
-      encoder: 'h264_amf',
-      label: 'AMD AMF',
-      args: ['-c:v', 'h264_amf', '-quality', 'balanced', '-pix_fmt', 'yuv420p'],
-    },
-    {
-      encoder: 'h264_amf',
-      label: 'AMD AMF (Compat)',
-      args: ['-c:v', 'h264_amf', '-pix_fmt', 'yuv420p'],
-    },
-  ]
-
-  for (const cand of candidates) {
-    if (await testFfmpegEncoder(ffmpegBin, cand.args)) {
-      cachedGpuProbe = {
-        available: true,
-        encoder: cand.encoder,
-        label: cand.label,
-        encoderArgs: cand.args,
-      }
-      return cachedGpuProbe
-    }
+  const info = await detectHardwareEncoder(ffmpegBin, {
+    trackProcess: trackChildProcess,
+    terminateProcess: terminateChildProcess,
+    timeoutMs: 5000,
+    logResult: true,
+  })
+  return {
+    ...info,
+    encoderArgs: getExportEncoderArgs(info.encoder),
   }
-
-  cachedGpuProbe = {
-    available: false,
-    encoder: 'libx264',
-    label: 'CPU (libx264)',
-    encoderArgs: CPU_ENCODER_ARGS,
-  }
-  return cachedGpuProbe
 }
 
-ipcMain.handle('export:probeGpu', async () => {
+async function handleGetHardwareEncoderInfo(): Promise<HardwareEncoderInfo> {
   try {
     const res = await probeGpuEncoder(getFfmpegBinary())
     return { available: res.available, encoder: res.encoder, label: res.label }
   } catch {
-    return { available: false, encoder: 'libx264' as const, label: 'CPU (libx264)' }
+    return { available: false, encoder: 'libx264', label: 'CPU (x264)' }
   }
+}
+
+ipcMain.handle('get-hardware-encoder-info', handleGetHardwareEncoderInfo)
+ipcMain.handle('export:probeGpu', handleGetHardwareEncoderInfo)
+
+ipcMain.handle('get-performance-mode', async () => {
+  const gpuInfo = await handleGetHardwareEncoderInfo()
+  return buildPerformanceModeInfo(gpuInfo)
 })
 
-function probeHasAudioStream(ffmpegBin: string, videoPath: string): Promise<boolean> {
+ipcMain.handle(
+  'set-performance-mode',
+  async (
+    _e,
+    payload: { mode?: unknown; shouldRestart?: boolean } | PerformanceMode
+  ) => {
+    const rawMode = typeof payload === 'string' ? payload : payload?.mode
+    const shouldRestart = typeof payload === 'object' && payload !== null ? Boolean(payload.shouldRestart) : false
+    const nextMode: PerformanceMode = rawMode === 'normal' ? 'normal' : 'advanced'
+    savePerformanceModeSync(nextMode)
+
+    if (nextMode === 'normal') {
+      closeAnnotateWindow(true)
+      unregisterRecordingAnnotateShortcut()
+      unregisterRecordingFullCamShortcut()
+    }
+
+    safeSend(mainWindow, 'performance-mode:changed', { mode: nextMode })
+    safeSend(dockWindow, 'performance-mode:changed', { mode: nextMode })
+
+    if (shouldRestart) {
+      if (app.isPackaged) {
+        setTimeout(() => {
+          isQuitting = true
+          app.relaunch()
+          app.exit(0)
+        }, 120)
+        return { ok: true, mode: nextMode, restarted: true }
+      }
+      // In dev mode, cleanly reload open renderer windows instead of exiting Electron & leaving Vite orphaned
+      setTimeout(() => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.reloadIgnoringCache()
+        }
+        if (dockWindow && !dockWindow.isDestroyed()) {
+          dockWindow.webContents.reloadIgnoringCache()
+        }
+      }, 150)
+      return { ok: true, mode: nextMode, devReloaded: true }
+    }
+
+    return { ok: true, mode: nextMode, restarted: false }
+  }
+)
+
+function probeAudioStreamInfo(
+  ffmpegBin: string,
+  videoPath: string
+): Promise<{ hasAudio: boolean; isAac: boolean }> {
   return new Promise((resolve) => {
     try {
       const proc = spawn(ffmpegBin, ['-hide_banner', '-i', videoPath], {
@@ -5433,18 +5484,20 @@ function probeHasAudioStream(ffmpegBin: string, videoPath: string): Promise<bool
       })
       const timer = setTimeout(() => {
         terminateChildProcess(proc, true)
-        resolve(false)
+        resolve({ hasAudio: false, isAac: false })
       }, 2500)
       proc.on('close', () => {
         clearTimeout(timer)
-        resolve(/Stream #\d+:\d+.*Audio:/i.test(out))
+        const hasAudio = /Stream #\d+:\d+.*Audio:/i.test(out)
+        const isAac = /Stream #\d+:\d+.*Audio:\s*aac\b/i.test(out)
+        resolve({ hasAudio, isAac })
       })
       proc.on('error', () => {
         clearTimeout(timer)
-        resolve(false)
+        resolve({ hasAudio: false, isAac: false })
       })
     } catch {
-      resolve(false)
+      resolve({ hasAudio: false, isAac: false })
     }
   })
 }
@@ -5514,6 +5567,10 @@ ipcMain.handle(
       useGpu,
       voiceEnhancerEnabled,
       outputDir,
+      videoInputMode,
+      copySourceAudio,
+      encoderLabelOverride,
+      durationSec,
     }: {
       videoPath: string
       fps: number
@@ -5522,6 +5579,10 @@ ipcMain.handle(
       useGpu?: boolean
       voiceEnhancerEnabled?: boolean
       outputDir?: string
+      videoInputMode?: 'mjpeg' | 'h264'
+      copySourceAudio?: boolean
+      encoderLabelOverride?: string
+      durationSec?: number
     }
   ) => {
     isExportCancelled = false
@@ -5562,43 +5623,85 @@ ipcMain.handle(
       savePreferredExportDir(exportsDir)
     }
 
-    const baseName = path.basename(videoPath, path.extname(videoPath))
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
-    const outputPath = path.join(exportsDir, `${baseName}_${stamp}.mp4`)
+    const rawBase = path.basename(videoPath, path.extname(videoPath))
+    const cleanBase = rawBase.replace(/_export(?:_\d+)?$/i, '').trim() || 'RecStudio'
+    const tempStamp = `${Date.now()}`
+    let outputPath = path.join(exportsDir, `${cleanBase}_export.mp4`)
+    let dupIndex = 2
+    while (fs.existsSync(outputPath) && dupIndex < 1000) {
+      outputPath = path.join(exportsDir, `${cleanBase}_export_${dupIndex}.mp4`)
+      dupIndex += 1
+    }
 
     let tempAudioPath: string | null = null
     if (audioWav && audioWav.byteLength > 0) {
-      tempAudioPath = path.join(exportsDir, `.tmp_audio_${stamp}.wav`)
+      tempAudioPath = path.join(exportsDir, `.tmp_audio_${tempStamp}.wav`)
       fs.writeFileSync(tempAudioPath, Buffer.from(audioWav))
     }
 
     let tempSfxPath: string | null = null
     if (sfxWav && sfxWav.byteLength > 0) {
-      tempSfxPath = path.join(exportsDir, `.tmp_sfx_${stamp}.wav`)
+      tempSfxPath = path.join(exportsDir, `.tmp_sfx_${tempStamp}.wav`)
       fs.writeFileSync(tempSfxPath, Buffer.from(sfxWav))
     }
 
-    const probe = useGpu
+    const normalMode = isNormalPerformanceMode()
+    const safeFps = Math.max(1, Math.min(normalMode ? 30 : 120, Math.round(fps || 30)))
+    const isPreEncodedH264 = videoInputMode === 'h264'
+    const shouldUseGpu = normalMode
+      ? false
+      : typeof useGpu === 'boolean'
+      ? useGpu
+      : isHardwareAccelerationEnabled()
+    const normalCpuArgs = getExportEncoderArgs('libx264', getSafeNormalCpuThreads())
+    const probe = isPreEncodedH264
+      ? {
+          available: true,
+          encoder: 'webcodecs_h264',
+          label: encoderLabelOverride || 'WebCodecs (H.264)',
+          encoderArgs: [
+            '-c:v', 'copy',
+            '-bsf:v', `setts=dts=N/(${safeFps}*TB):pts=N/(${safeFps}*TB)`,
+            '-video_track_timescale', '90000',
+          ],
+        }
+      : shouldUseGpu
       ? await probeGpuEncoder(ffmpegBin)
       : {
           available: false,
           encoder: 'libx264' as const,
-          label: 'CPU (libx264)',
-          encoderArgs: CPU_ENCODER_ARGS,
+          label: normalMode ? `CPU (x264 · ${getSafeNormalCpuThreads()}t)` : 'CPU (x264)',
+          encoderArgs: normalMode ? normalCpuArgs : CPU_ENCODER_ARGS,
         }
 
-    const hasMainAudio =
-      Boolean(tempAudioPath) ||
-      (audioWav === undefined && (await probeHasAudioStream(ffmpegBin, videoPath)))
+    const sourceAudioInfo =
+      !tempAudioPath && (audioWav === undefined || copySourceAudio)
+        ? await probeAudioStreamInfo(ffmpegBin, videoPath)
+        : { hasAudio: false, isAac: false }
+    const hasMainAudio = Boolean(tempAudioPath) || sourceAudioInfo.hasAudio
     const hasSfxAudio = Boolean(tempSfxPath)
+    const canCopyAudioDirectly =
+      Boolean(copySourceAudio) &&
+      !tempAudioPath &&
+      !hasSfxAudio &&
+      !voiceEnhancerEnabled &&
+      sourceAudioInfo.hasAudio &&
+      sourceAudioInfo.isAac
 
-    const args: string[] = [
-      '-y',
-      '-f', 'image2pipe',
-      '-vcodec', 'mjpeg',
-      '-framerate', String(fps || 30),
-      '-i', 'pipe:0',
-    ]
+    const args: string[] = isPreEncodedH264
+      ? [
+          '-y',
+          '-r', String(safeFps),
+          '-f', 'h264',
+          '-i', 'pipe:0',
+        ]
+      : [
+          '-y',
+          '-f', 'image2pipe',
+          '-vcodec', 'mjpeg',
+          '-framerate', String(safeFps),
+          '-i', 'pipe:0',
+        ]
 
     if (hasMainAudio && hasSfxAudio && tempSfxPath) {
       const mainSrc = tempAudioPath ?? videoPath
@@ -5632,9 +5735,16 @@ ipcMain.handle(
 
     const chosenEncoderArgs = probe.encoderArgs ?? CPU_ENCODER_ARGS
     args.push(...chosenEncoderArgs)
+    if (!isPreEncodedH264) {
+      args.push('-r', String(safeFps), '-vsync', 'cfr', '-video_track_timescale', '90000')
+    }
 
     if (hasMainAudio || hasSfxAudio) {
-      args.push('-c:a', 'aac', '-b:a', '192k')
+      if (canCopyAudioDirectly) {
+        args.push('-c:a', 'copy')
+      } else {
+        args.push('-c:a', 'aac', '-b:a', '192k')
+      }
     }
 
     args.push('-movflags', '+faststart', '-shortest', outputPath)
@@ -5656,6 +5766,7 @@ ipcMain.handle(
       }
     }
 
+    const startedAtMs = Date.now()
     const proc = spawn(ffmpegBin, args, { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true })
     trackChildProcess(proc)
     let stderrBuf = ''
@@ -5674,10 +5785,13 @@ ipcMain.handle(
       exportsDir,
       stderr: stderrBuf,
       cancelled: false,
-      donePromise: null as unknown as Promise<{ outputPath: string; folder: string }>,
+      startedAtMs,
+      encoderName: probe.label || probe.encoder,
+      durationSec: typeof durationSec === 'number' && durationSec > 0 ? durationSec : 0,
+      donePromise: null as unknown as Promise<{ outputPath: string; folder: string; sizeBytes?: number }>,
     }
 
-    const donePromise = new Promise<{ outputPath: string; folder: string }>((resolve, reject) => {
+    const donePromise = new Promise<{ outputPath: string; folder: string; sizeBytes?: number }>((resolve, reject) => {
       proc.on('error', (err) => {
         cleanupTempAudio()
         if (sessionRef.cancelled || isExportCancelled) {
@@ -5696,7 +5810,21 @@ ipcMain.handle(
           return
         }
         if (code === 0) {
-          resolve({ outputPath, folder: exportsDir })
+          const exportTimeSec = Math.max(0.01, (Date.now() - sessionRef.startedAtMs) / 1000)
+          const durSec = sessionRef.durationSec > 0 ? sessionRef.durationSec : 0
+          let sizeBytes = 0
+          try {
+            sizeBytes = fs.statSync(outputPath).size
+          } catch {
+            // ignore
+          }
+          const sizeMB = sizeBytes / (1024 * 1024)
+          const bitrateMbps = durSec > 0 ? (sizeBytes * 8) / (durSec * 1_000_000) : 0
+          const speed = durSec > 0 ? durSec / exportTimeSec : 0
+          console.log(
+            `[ExportSummary] encoder=${sessionRef.encoderName} expectedDurationSec=${durSec.toFixed(2)} sizeMB=${sizeMB.toFixed(2)} bitrateMbps=${bitrateMbps.toFixed(2)} exportTimeSec=${exportTimeSec.toFixed(2)} speed=${speed.toFixed(2)}x`
+          )
+          resolve({ outputPath, folder: exportsDir, sizeBytes })
         } else {
           reject(new Error(`FFmpeg exited with code ${code}: ${stderrBuf.slice(-600)}`))
         }
@@ -5726,7 +5854,7 @@ ipcMain.handle('export:writeFrame', async (_e, frameBytes: Uint8Array) => {
     }
     throw new Error(`Export encoder exited unexpectedly (code ${session.proc.exitCode})`)
   }
-  const buf = Buffer.from(frameBytes)
+  const buf = Buffer.from(frameBytes.buffer, frameBytes.byteOffset, frameBytes.byteLength)
   const canContinue = session.proc.stdin.write(buf)
   if (!canContinue) {
     const drainResult = await new Promise<'ok' | 'cancelled'>((resolve, reject) => {
@@ -5775,7 +5903,13 @@ ipcMain.handle('export:finish', async () => {
       }
       return { ok: false, cancelled: true }
     }
-    return { ok: true, cancelled: false, outputPath: result.outputPath, folder: result.folder }
+    return {
+      ok: true,
+      cancelled: false,
+      outputPath: result.outputPath,
+      folder: result.folder,
+      sizeBytes: result.sizeBytes,
+    }
   } finally {
     if (activeExport === session) {
       activeExport = null
@@ -5783,8 +5917,241 @@ ipcMain.handle('export:finish', async () => {
   }
 })
 
+interface SequentialExportDecoder {
+  id: string
+  proc: ChildProcess
+  width: number
+  height: number
+  frameByteLength: number
+  nextFrameIndex: number
+  lastSentIndex: number
+  ended: boolean
+  errored: string | null
+  accChunks: Buffer[]
+  accBytes: number
+  readyFrames: Array<{ index: number; buf: Buffer }>
+  pending: {
+    targetIndex: number
+    resolve: (res: { ok: boolean; frameIndex?: number; data?: Buffer; reuseLast?: boolean; eof?: boolean; error?: string }) => void
+  } | null
+}
+
+const activeExportDecoders = new Map<string, SequentialExportDecoder>()
+
+function closeAllExportDecoders() {
+  for (const [, dec] of activeExportDecoders) {
+    try {
+      if (dec.pending) {
+        const p = dec.pending
+        dec.pending = null
+        p.resolve({ ok: false, eof: true })
+      }
+      terminateChildProcess(dec.proc, true)
+    } catch {
+      // ignore
+    }
+  }
+  activeExportDecoders.clear()
+}
+
+ipcMain.handle(
+  'export:decoderOpen',
+  async (
+    _e,
+    {
+      filePath,
+      width,
+      height,
+      fps,
+    }: { filePath: string; width: number; height: number; fps: number }
+  ) => {
+    try {
+      if (!filePath || !fs.existsSync(filePath)) {
+        return { ok: false, error: 'Source file not found' }
+      }
+      const ffmpegBin = getFfmpegBinary()
+      const outW = Math.max(2, Math.floor(width / 2) * 2)
+      const outH = Math.max(2, Math.floor(height / 2) * 2)
+      const safeFps = Math.max(1, Math.min(120, Math.round(fps || 30)))
+      // Always include scale so byteLength is guaranteed exact (FFmpeg treats matching dims as a no-op)
+      const vf = `fps=${safeFps},scale=${outW}:${outH}:flags=fast_bilinear`
+      const frameByteLength = (outW * outH * 3) >> 1
+      const id = `dec_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+
+      const proc = spawn(
+        ffmpegBin,
+        [
+          '-v', 'error',
+          '-threads', '0',
+          '-i', filePath,
+          '-an', '-sn', '-dn',
+          '-vf', vf,
+          '-f', 'rawvideo',
+          '-pix_fmt', 'yuv420p',
+          'pipe:1',
+        ],
+        { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }
+      )
+      trackChildProcess(proc)
+
+      const session: SequentialExportDecoder = {
+        id,
+        proc,
+        width: outW,
+        height: outH,
+        frameByteLength,
+        nextFrameIndex: 0,
+        lastSentIndex: -1,
+        ended: false,
+        errored: null,
+        accChunks: [],
+        accBytes: 0,
+        readyFrames: [],
+        pending: null,
+      }
+      activeExportDecoders.set(id, session)
+
+      const MAX_BUFFERED = 4
+
+      const extractOneFrameBuffer = (): Buffer => {
+        const frame = Buffer.allocUnsafe(frameByteLength)
+        let offset = 0
+        while (offset < frameByteLength && session.accChunks.length > 0) {
+          const head = session.accChunks[0]
+          const need = frameByteLength - offset
+          if (head.length <= need) {
+            head.copy(frame, offset, 0, head.length)
+            offset += head.length
+            session.accChunks.shift()
+          } else {
+            head.copy(frame, offset, 0, need)
+            session.accChunks[0] = head.subarray(need)
+            offset += need
+          }
+        }
+        session.accBytes -= frameByteLength
+        return frame
+      }
+
+      const discardOneFrame = () => {
+        let remaining = frameByteLength
+        while (remaining > 0 && session.accChunks.length > 0) {
+          const head = session.accChunks[0]
+          if (head.length <= remaining) {
+            remaining -= head.length
+            session.accChunks.shift()
+          } else {
+            session.accChunks[0] = head.subarray(remaining)
+            remaining = 0
+          }
+        }
+        session.accBytes -= frameByteLength
+      }
+
+      proc.stdout?.on('data', (chunk: Buffer) => {
+        if (!activeExportDecoders.has(id)) return
+        session.accChunks.push(chunk)
+        session.accBytes += chunk.length
+
+        while (session.accBytes >= frameByteLength) {
+          const idx = session.nextFrameIndex++
+          if (session.pending) {
+            if (idx < session.pending.targetIndex) {
+              discardOneFrame()
+              continue
+            }
+            if (idx >= session.pending.targetIndex) {
+              const frameBuf = extractOneFrameBuffer()
+              const req = session.pending
+              session.pending = null
+              session.lastSentIndex = idx
+              req.resolve({ ok: true, frameIndex: idx, data: frameBuf })
+              continue
+            }
+          }
+          const frameBuf = extractOneFrameBuffer()
+          session.readyFrames.push({ index: idx, buf: frameBuf })
+          if (session.readyFrames.length >= MAX_BUFFERED && !session.pending) {
+            proc.stdout?.pause()
+          }
+        }
+      })
+
+      proc.stderr?.on('data', (d: Buffer) => {
+        session.errored = (session.errored || '') + d.toString().slice(-400)
+      })
+
+      const handleDone = () => {
+        session.ended = true
+        if (session.pending) {
+          const req = session.pending
+          session.pending = null
+          req.resolve({ ok: true, eof: true })
+        }
+      }
+      proc.on('close', handleDone)
+      proc.on('error', handleDone)
+
+      return { ok: true, decoderId: id, width: outW, height: outH, fps: safeFps }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Failed to open decoder' }
+    }
+  }
+)
+
+ipcMain.handle(
+  'export:decoderReadFrame',
+  async (_e, { decoderId, targetIndex }: { decoderId: string; targetIndex: number }) => {
+    const session = activeExportDecoders.get(decoderId)
+    if (!session) return { ok: false, eof: true }
+
+    const wanted = Math.max(0, Math.floor(targetIndex))
+    if (wanted <= session.lastSentIndex) {
+      return { ok: true, reuseLast: true, frameIndex: session.lastSentIndex }
+    }
+
+    while (session.readyFrames.length > 0) {
+      const item = session.readyFrames.shift()!
+      if (item.index < wanted) continue
+      session.lastSentIndex = item.index
+      if (session.readyFrames.length < 4 && !session.ended) {
+        session.proc.stdout?.resume()
+      }
+      return { ok: true, frameIndex: item.index, data: item.buf }
+    }
+
+    if (session.ended) {
+      return { ok: true, eof: true }
+    }
+
+    return new Promise((resolve) => {
+      session.pending = { targetIndex: wanted, resolve }
+      session.proc.stdout?.resume()
+    })
+  }
+)
+
+ipcMain.handle('export:decoderClose', (_e, decoderId?: string) => {
+  if (!decoderId) {
+    closeAllExportDecoders()
+    return { ok: true }
+  }
+  const session = activeExportDecoders.get(decoderId)
+  if (session) {
+    activeExportDecoders.delete(decoderId)
+    if (session.pending) {
+      const req = session.pending
+      session.pending = null
+      req.resolve({ ok: false, eof: true })
+    }
+    terminateChildProcess(session.proc, true)
+  }
+  return { ok: true }
+})
+
 ipcMain.handle('export:cancel', async () => {
   isExportCancelled = true
+  closeAllExportDecoders()
   const session = activeExport
   if (!session) return { ok: true, cancelled: true }
   session.cancelled = true

@@ -141,6 +141,7 @@ interface TimelineScrubberProps {
   onRemoveMusic?: () => void
   onRegisterDeleteAction?: (fn: (() => boolean) | null) => void
   subscribePlayhead?: (cb: (timeMs: number) => void) => () => void
+  performanceMode?: 'normal' | 'advanced'
 }
 
 function formatMs(ms: number): string {
@@ -305,7 +306,9 @@ function TimelineScrubber({
   onRemoveMusic,
   onRegisterDeleteAction,
   subscribePlayhead,
+  performanceMode = 'advanced',
 }: TimelineScrubberProps) {
+  const isNormalMode = performanceMode === 'normal'
   const lanesRef = useRef<HTMLDivElement | null>(null)
   const addMenuRef = useRef<HTMLDivElement | null>(null)
   const playheadNeedleRef = useRef<HTMLDivElement | null>(null)
@@ -1067,7 +1070,7 @@ function TimelineScrubber({
             Split
           </button>
 
-          {onAddFreezeFrame && (
+          {!isNormalMode && onAddFreezeFrame && (
             <button
               type="button"
               onClick={() => onAddFreezeFrame(livePlayheadMsRef.current)}
@@ -1079,7 +1082,8 @@ function TimelineScrubber({
             </button>
           )}
 
-          {/* + Add Dropdown Menu (Zoom, Callouts, Privacy Blur, Split) */}
+          {/* + Add Dropdown Menu (Zoom, Callouts, Privacy Blur, Full Cam, Split — Advanced Mode only) */}
+          {!isNormalMode && (
           <div className="relative" ref={addMenuRef}>
             <button
               type="button"
@@ -1211,6 +1215,7 @@ function TimelineScrubber({
               </div>
             )}
           </div>
+          )}
 
           {/* Selected Split Clip Action */}
           {selectedClip && (
@@ -1247,7 +1252,7 @@ function TimelineScrubber({
           )}
 
           {/* Selected Freeze Frame Inspector */}
-          {selectedFreeze && onUpdateFreezeFrame && onDeleteFreezeFrame && (
+          {!isNormalMode && selectedFreeze && onUpdateFreezeFrame && onDeleteFreezeFrame && (
             <div className="flex flex-wrap items-center gap-2 bg-[#1C1C1E] px-2.5 py-1 rounded-[8px] border border-[#22D3EE]/45">
               <Snowflake className="w-3 h-3 text-[#22D3EE] shrink-0" />
               <span className="text-[10px] font-mono tabular-nums text-[#22D3EE]">
@@ -1300,7 +1305,7 @@ function TimelineScrubber({
           )}
 
           {/* Selected Zoom Block Inspector Popover */}
-          {selectedZoomSeg && (() => {
+          {!isNormalMode && selectedZoomSeg && (() => {
             const val = selectedZoomSeg.strength ?? globalZoomStrength
             const zPct = Math.max(0, Math.min(100, ((val - 1.4) / 1.4) * 100))
             const durSec = Math.max(1.0, Math.min(3.5, clickZoomDurationMs / 1000))
@@ -1378,7 +1383,7 @@ function TimelineScrubber({
           })()}
 
           {/* Selected Overlay / Annotation Pill Quick Bar */}
-          {selectedOverlayItem && (() => {
+          {!isNormalMode && selectedOverlayItem && (() => {
             const isBlur = selectedOverlayItem.kind === 'blur'
             const isAutoScanning = isBlur && autoDetectingBlurId === selectedOverlayItem.id
             const isAutoConfirmed = isBlur && autoDetectConfirmedBlurId === selectedOverlayItem.id
@@ -1641,30 +1646,34 @@ function TimelineScrubber({
             <Film className="w-3 h-3 text-[#EBEBF5]/60 shrink-0" strokeWidth={1.5} />
             <span className="truncate">Video</span>
           </div>
-          <div className="h-7 flex items-center justify-between gap-1 text-[#EBEBF5]/75 mt-1 pr-1">
-            <span className="flex items-center gap-1.5 min-w-0">
-              <Sparkles
-                className={`w-3 h-3 shrink-0 ${autoZoomEnabled ? 'text-[#0A84FF]' : 'text-[#EBEBF5]/35'}`}
-                strokeWidth={1.5}
-              />
-              <span className="truncate">Zoom</span>
-            </span>
-            {!autoZoomEnabled && (
-              <span
-                title="Auto-Zoom disabled in inspector"
-                className="text-[8.5px] font-mono px-1 rounded bg-white/[0.07] text-[#EBEBF5]/45 shrink-0"
+          {!isNormalMode && (
+            <>
+              <div className="h-7 flex items-center justify-between gap-1 text-[#EBEBF5]/75 mt-1 pr-1">
+                <span className="flex items-center gap-1.5 min-w-0">
+                  <Sparkles
+                    className={`w-3 h-3 shrink-0 ${autoZoomEnabled ? 'text-[#0A84FF]' : 'text-[#EBEBF5]/35'}`}
+                    strokeWidth={1.5}
+                  />
+                  <span className="truncate">Zoom</span>
+                </span>
+                {!autoZoomEnabled && (
+                  <span
+                    title="Auto-Zoom disabled in inspector"
+                    className="text-[8.5px] font-mono px-1 rounded bg-white/[0.07] text-[#EBEBF5]/45 shrink-0"
+                  >
+                    Off
+                  </span>
+                )}
+              </div>
+              <div
+                style={{ height: `${overlaysTrackHeightPx}px` }}
+                className="flex items-center gap-1.5 text-[#EBEBF5]/75 mt-1"
               >
-                Off
-              </span>
-            )}
-          </div>
-          <div
-            style={{ height: `${overlaysTrackHeightPx}px` }}
-            className="flex items-center gap-1.5 text-[#EBEBF5]/75 mt-1"
-          >
-            <Layers className="w-3 h-3 text-[#A855F7] shrink-0" strokeWidth={1.5} />
-            <span className="truncate">Overlays</span>
-          </div>
+                <Layers className="w-3 h-3 text-[#A855F7] shrink-0" strokeWidth={1.5} />
+                <span className="truncate">Overlays</span>
+              </div>
+            </>
+          )}
           {safeCaptions.length > 0 && (
             <div className="h-7 flex items-center gap-1.5 text-[#EBEBF5]/75 mt-1">
               <MessageSquareText className="w-3 h-3 text-[#22D3EE] shrink-0" strokeWidth={1.5} />
@@ -1818,8 +1827,8 @@ function TimelineScrubber({
                 )
               })}
 
-              {/* Freeze Frame Ice-Cyan Pills on Track 1 */}
-              {safeFreezes.map((frz, fIdx) => {
+              {/* Freeze Frame Ice-Cyan Pills on Track 1 (Advanced Mode only) */}
+              {!isNormalMode && safeFreezes.map((frz, fIdx) => {
                 const priorDur = safeFreezes
                   .slice(0, fIdx)
                   .reduce((acc, x) => acc + x.durationMs, 0)
@@ -1886,6 +1895,7 @@ function TimelineScrubber({
             </div>
 
             {/* TRACK 2: Bright Blue Zoom Pill Blocks (+ subtle connector bridges when Connect Zooms is ON) */}
+            {!isNormalMode && (
             <div className="relative h-7 bg-[#070709] rounded-lg border border-white/[0.06] overflow-hidden mt-1">
               {safeSegments.length === 0 && !autoZoomEnabled && (
                 <div className="absolute inset-0 flex items-center justify-center text-[10px] text-[#EBEBF5]/30 pointer-events-none">
@@ -1974,8 +1984,10 @@ function TimelineScrubber({
                   )
                 })}
             </div>
+            )}
 
             {/* TRACK 3: Unified Overlays & Live Annotations Track (with dedicated non-overlapping Privacy Blur lane) */}
+            {!isNormalMode && (
             <div
               style={{ height: `${overlaysTrackHeightPx}px` }}
               className="relative bg-[#070709] rounded-lg border border-white/[0.06] overflow-hidden mt-1 flex flex-col justify-center gap-[2px] py-[2px]"
@@ -2043,6 +2055,7 @@ function TimelineScrubber({
                 </div>
               ))}
             </div>
+            )}
 
             {/* TRACK 3.5: Synced Captions Track (shown when captions exist) */}
             {safeCaptions.length > 0 && (

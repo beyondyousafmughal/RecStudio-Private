@@ -145,6 +145,7 @@ export interface EditorCommandBridge {
 interface EditorViewProps {
   videoPath: string
   eventsPath: string
+  performanceMode?: 'normal' | 'advanced'
   onBack: () => void
   onNewRecording?: () => void
   onRegisterCommands?: (cmds: EditorCommandBridge | null) => void
@@ -287,6 +288,76 @@ function canvasToJpegBytes(canvas: HTMLCanvasElement, quality = 0.92): Promise<U
   })
 }
 
+type AnnexBVideoEncoderConfig = VideoEncoderConfig & {
+  avc?: { format: 'annexb' | 'avc' }
+}
+
+async function selectWebCodecsH264Config(
+  width: number,
+  height: number,
+  fps: number,
+  preferHardware: boolean
+): Promise<AnnexBVideoEncoderConfig | null> {
+  if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') {
+    return null
+  }
+  if (width <= 0 || height <= 0 || width % 2 !== 0 || height % 2 !== 0) {
+    return null
+  }
+  const pixels = width * height
+  const bitrate =
+    pixels >= 3840 * 2160
+      ? fps >= 50
+        ? 20_000_000
+        : 14_000_000
+      : pixels >= 1920 * 1080
+      ? fps >= 50
+        ? 10_000_000
+        : 7_000_000
+      : 5_000_000
+
+  const codecs =
+    pixels > 2_100_000
+      ? ['avc1.640034', 'avc1.640033', 'avc1.4d4033', 'avc1.42e033']
+      : ['avc1.4d402a', 'avc1.64002a', 'avc1.640028', 'avc1.42e02a']
+
+  for (const codec of codecs) {
+    const cfg: AnnexBVideoEncoderConfig = {
+      codec,
+      width,
+      height,
+      framerate: fps,
+      bitrate,
+      bitrateMode: 'variable',
+      latencyMode: 'quality',
+      hardwareAcceleration: preferHardware ? 'prefer-hardware' : 'prefer-software',
+      avc: { format: 'annexb' },
+    }
+    try {
+      const support = await VideoEncoder.isConfigSupported(cfg)
+      if (support?.supported) {
+        return cfg
+      }
+    } catch {
+      // try next profile/level
+    }
+  }
+  return null
+}
+
+function concatUint8Arrays(chunks: Uint8Array[]): Uint8Array {
+  if (chunks.length === 1) return chunks[0]
+  let total = 0
+  for (let i = 0; i < chunks.length; i++) total += chunks[i].byteLength
+  const out = new Uint8Array(total)
+  let offset = 0
+  for (let i = 0; i < chunks.length; i++) {
+    out.set(chunks[i], offset)
+    offset += chunks[i].byteLength
+  }
+  return out
+}
+
 async function resolveVideoDurationMs(
   video: HTMLVideoElement,
   fallbackDurationMs: number
@@ -359,6 +430,7 @@ async function resolveVideoDurationMs(
 export default function EditorView({
   videoPath,
   eventsPath,
+  performanceMode = 'advanced',
   onBack,
   onNewRecording,
   onRegisterCommands,
@@ -367,6 +439,9 @@ export default function EditorView({
   onOpenSettings,
   onActiveMotionChange,
 }: EditorViewProps) {
+  const isNormalMode = performanceMode === 'normal'
+  const performanceModeRef = useRef(performanceMode)
+  performanceModeRef.current = performanceMode
   const [activeAspectRatio, setActiveAspectRatio] = useState<AspectRatioMode>('16:9')
   const [desktopSettings, setDesktopSettings] = useState<EditorSettings>(DEFAULT_EDITOR_SETTINGS)
   const [mobileSettings, setMobileSettings] = useState<EditorSettings>(
@@ -377,16 +452,24 @@ export default function EditorView({
     const base = isMobileAspectRatio(activeAspectRatio) ? mobileSettings : desktopSettings
     return { width: base.customWidth, height: base.customHeight }
   }, [activeAspectRatio, desktopSettings, mobileSettings])
-  const canvasDims = useMemo(
-    () =>
-      resolveCanvasDimensions(
-        activeAspectRatio,
-        videoDims,
-        activeCustomDims.width,
-        activeCustomDims.height
-      ),
-    [activeAspectRatio, videoDims, activeCustomDims.width, activeCustomDims.height]
-  )
+  const canvasDims = useMemo(() => {
+    const raw = resolveCanvasDimensions(
+      activeAspectRatio,
+      videoDims,
+      activeCustomDims.width,
+      activeCustomDims.height
+    )
+    if (!isNormalMode) return raw
+    // Normal Mode (Low-End PC): cap live preview canvas DPR at 1.0 & max 1280px longest edge
+    const maxEdge = Math.max(raw.width, raw.height)
+    if (maxEdge <= 1280) return raw
+    const scale = 1280 / maxEdge
+    return {
+      ...raw,
+      width: Math.max(2, Math.floor((raw.width * scale) / 2) * 2),
+      height: Math.max(2, Math.floor((raw.height * scale) / 2) * 2),
+    }
+  }, [activeAspectRatio, videoDims, activeCustomDims.width, activeCustomDims.height, isNormalMode])
   const isMobileMode = isMobileAspectRatio(activeAspectRatio, canvasDims)
   const settings: EditorSettings = useMemo(
     () => ({
@@ -593,6 +676,7 @@ export default function EditorView({
   const [selection, setSelection] = useState<SelectionRange | null>(null)
 
   const [exportPreset, setExportPreset] = useState<ExportPresetId>(() => {
+    if (performanceMode === 'normal') return '1080p-30'
     const p = loadStudioPreferences()
     if (p.defaultExportResolution === '4k') return '4k-60'
     return p.defaultExportFps === 30 ? '1080p-30' : '1080p-60'
@@ -607,6 +691,7 @@ export default function EditorView({
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const camVideoRef = useRef<HTMLVideoElement | null>(null)
+  const camFilePathRef = useRef<string | null>(null)
   const customBgImageRef = useRef<HTMLImageElement | null>(null)
   const bgImageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map())
   const cameraRef = useRef<CameraState>({ scale: 1, focusX: 0.5, focusY: 0.5 })
@@ -1016,16 +1101,19 @@ export default function EditorView({
     const vMs = currentTimeMsRef.current
     const mapped = mapTimelineToSourceTime(vMs, freezeFramesRef.current)
     const tMs = mapped.srcMs
-    const baseCam = evaluateCameraAtTime(
-      tMs,
-      segmentsRef.current,
-      s.zoomStrength,
-      s.autoZoom,
-      s.aspectRatio,
-      cursorSamplesRef.current,
-      s.connectZooms,
-      s.motionEaseStyle
-    )
+    const baseCam =
+      performanceModeRef.current === 'normal'
+        ? { scale: 1, focusX: 0.5, focusY: 0.5 }
+        : evaluateCameraAtTime(
+            tMs,
+            segmentsRef.current,
+            s.zoomStrength,
+            s.autoZoom,
+            s.aspectRatio,
+            cursorSamplesRef.current,
+            s.connectZooms,
+            s.motionEaseStyle
+          )
     const driftMul =
       mapped.isFreeze && mapped.activeFreeze?.slowZoomDrift
         ? 1 + 0.06 * (mapped.freezeProgress * mapped.freezeProgress * (3 - 2 * mapped.freezeProgress))
@@ -1081,6 +1169,7 @@ export default function EditorView({
       outputDims: canvasDimsRef.current,
       audioEnergy: mapped.isFreeze ? 0 : getAudioEnergyAtTime(rmsWindowsRef.current, tMs),
       durationMs: totalTimelineDurationMsRef.current,
+      performanceMode: performanceModeRef.current,
     })
   }, [computeWebcamTarget])
 
@@ -1167,18 +1256,41 @@ export default function EditorView({
     [cancelWebcamGlide, drawStaticFrame, setSettings]
   )
 
-  // Probe hardware GPU encoder availability once on mount
+  // Fetch cached hardware GPU encoder info once on mount & keep toggle synced with Settings
   useEffect(() => {
-    window.electronAPI
-      .probeGpu()
+    let active = true
+    const fetchHw =
+      window.electronAPI?.getHardwareEncoderInfo ?? window.electronAPI?.probeGpu
+    if (!fetchHw) {
+      setGpuInfo({ available: false, encoder: 'libx264', label: 'CPU (x264)' })
+      setUseGpuExport(false)
+      return
+    }
+    fetchHw()
       .then((res) => {
+        if (!active) return
         setGpuInfo(res)
-        setUseGpuExport(res.available && loadStudioPreferences().defaultGpuExport)
+        setUseGpuExport(res.available && loadStudioPreferences().hardwareAcceleration)
       })
       .catch(() => {
-        setGpuInfo({ available: false, encoder: 'libx264', label: 'CPU (libx264)' })
+        if (!active) return
+        setGpuInfo({ available: false, encoder: 'libx264', label: 'CPU (x264)' })
         setUseGpuExport(false)
       })
+    const onPrefsUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<{ hardwareAcceleration?: boolean }>).detail
+      if (typeof detail?.hardwareAcceleration === 'boolean') {
+        setUseGpuExport((prev) => {
+          void prev
+          return detail.hardwareAcceleration!
+        })
+      }
+    }
+    window.addEventListener('recstudio:prefs-updated', onPrefsUpdated)
+    return () => {
+      active = false
+      window.removeEventListener('recstudio:prefs-updated', onPrefsUpdated)
+    }
   }, [])
 
   // Resolve preferred/default export folder on mount, recording change & when Export modal opens
@@ -1460,6 +1572,9 @@ export default function EditorView({
 
         // Load optional webcam track via local-media://
         if (session.camUrl) {
+          camFilePathRef.current =
+            (typeof safeTelemetry.camPath === 'string' && safeTelemetry.camPath.trim()) ||
+            videoPath.replace(/\.(webm|mp4)$/i, '_cam.webm')
           const camVid = document.createElement('video')
           camVid.src = session.camUrl
           camVid.preload = 'auto'
@@ -1504,6 +1619,7 @@ export default function EditorView({
           }
         } else {
           camVideoRef.current = null
+          camFilePathRef.current = null
           setHasWebcam(false)
         }
 
@@ -1679,14 +1795,27 @@ export default function EditorView({
         const hydratedAdv = normalizeAdvancedEnabled(savedAdvRaw)
         const normalizeDeviceFrame = (df: unknown) =>
           df === 'iphone-pro' || df === 'iphone' ? 'monitor' : df
+        const normalizeLegacyHandle = (val: string | undefined): string => {
+          const t = (val || '').trim()
+          if (!t || t.toLowerCase() === '@recodely' || t.toLowerCase() === 'recodely') {
+            return globalPrefs.defaultHandle
+          }
+          return val as string
+        }
         hydratedDesktop.advancedEnabled = hydratedAdv
         hydratedMobile.advancedEnabled = hydratedAdv
         hydratedDesktop.deviceFrame = normalizeDeviceFrame(hydratedDesktop.deviceFrame) as EditorSettings['deviceFrame']
         hydratedMobile.deviceFrame = normalizeDeviceFrame(hydratedMobile.deviceFrame) as EditorSettings['deviceFrame']
+        hydratedDesktop.watermarkText = normalizeLegacyHandle(hydratedDesktop.watermarkText)
+        hydratedMobile.watermarkText = normalizeLegacyHandle(hydratedMobile.watermarkText)
+        hydratedDesktop.mobileHandleTag = normalizeLegacyHandle(hydratedDesktop.mobileHandleTag)
+        hydratedMobile.mobileHandleTag = normalizeLegacyHandle(hydratedMobile.mobileHandleTag)
         const hydratedSettings = {
           ...hydratedSettingsBase,
           advancedEnabled: hydratedAdv,
           deviceFrame: normalizeDeviceFrame(hydratedSettingsBase.deviceFrame) as EditorSettings['deviceFrame'],
+          watermarkText: normalizeLegacyHandle(hydratedSettingsBase.watermarkText),
+          mobileHandleTag: normalizeLegacyHandle(hydratedSettingsBase.mobileHandleTag),
         }
 
         const savedZoomSchema =
@@ -2310,6 +2439,7 @@ export default function EditorView({
         outputDims: canvasDimsRef.current,
         audioEnergy: liveEnergy,
         durationMs: totalTimelineDurationMsRef.current,
+        performanceMode: performanceModeRef.current,
       })
 
       if (playTimelineMs >= totalTimelineDurationMsRef.current - 10) {
@@ -3323,20 +3453,18 @@ export default function EditorView({
       musicConfig: effectiveExportMusic,
     } = getEffectiveProjectSettings(rawExportSettings, musicConfigRef.current, false, silenceRemoved)
 
-    const fps = exportPreset === '1080p-30' ? 30 : 60
+    const fps = isNormalMode || exportPreset === '1080p-30' ? 30 : 60
     const outputDims =
-      exportPreset === '4k-60' && effectiveBaseDims.width < 2560
+      !isNormalMode && exportPreset === '4k-60' && effectiveBaseDims.width < 2560
         ? { width: effectiveBaseDims.width * 2, height: effectiveBaseDims.height * 2 }
         : { width: effectiveBaseDims.width, height: effectiveBaseDims.height }
 
     const presetLabel =
-      exportPreset === '4k-60'
+      !isNormalMode && exportPreset === '4k-60'
         ? `4K (${outputDims.width}×${outputDims.height}) · 60fps`
         : exportPreset === 'shorts-hd'
-        ? `Shorts HD (${outputDims.width}×${outputDims.height}) · 60fps`
-        : exportPreset === '1080p-30'
-        ? `${outputDims.width}×${outputDims.height} · 30fps`
-        : `${outputDims.width}×${outputDims.height} · 60fps`
+        ? `Shorts HD (${outputDims.width}×${outputDims.height}) · ${fps}fps`
+        : `${outputDims.width}×${outputDims.height} · ${fps}fps`
 
     const dt = 1 / fps
     const { segments: timelineSegs, editedDurationMs } = editedTimeline
@@ -3400,49 +3528,94 @@ export default function EditorView({
         return
       }
 
-      const pcmAudio = await window.electronAPI.extractAudioPcm(videoPath).catch(() => null)
-      if (isExportAborted()) {
-        showCancelledToast()
-        return
-      }
-      const [audioWav, sfxWav] = await Promise.all([
-        buildEditedAudioWav({
-          pcmAudio,
-          segments: timelineSegs,
-          editedDurationMs,
-        }),
-        buildSfxTrackWav({
-          segments: timelineSegs,
-          editedDurationMs,
-          clicks: clicksRef.current,
-          zoomSegments: segmentsRef.current,
-          scrollNavEvents: scrollNavRef.current,
-          clickSoundEnabled: effectiveSettings.clickSoundEnabled,
-          clickSoundId: effectiveSettings.clickSoundId,
-          clickSoundVolume: effectiveSettings.clickSoundVolume,
-          swooshSoundEnabled: effectiveSettings.swooshSoundEnabled,
-          musicConfig: effectiveExportMusic,
-          musicBuffer: musicBufferRef.current,
-          duckCurve: duckCurveRef.current,
-        }),
-      ])
-      if (isExportAborted()) {
-        showCancelledToast()
-        return
+      const isAudioUnmodified =
+        timelineSegs.length === 1 &&
+        !timelineSegs[0].isFreeze &&
+        Math.abs(timelineSegs[0].speed - 1) < 0.001 &&
+        timelineSegs[0].srcStartMs <= 15 &&
+        Math.abs(timelineSegs[0].srcEndMs - durationMsRef.current) <= 80 &&
+        !effectiveSettings.voiceEnhancerEnabled &&
+        !effectiveSettings.clickSoundEnabled &&
+        !effectiveSettings.swooshSoundEnabled &&
+        !effectiveExportMusic
+
+      let audioWav: Uint8Array | null | undefined = undefined
+      let sfxWav: Uint8Array | null = null
+      if (!isAudioUnmodified) {
+        const pcmAudio = await window.electronAPI.extractAudioPcm(videoPath).catch(() => null)
+        if (isExportAborted()) {
+          showCancelledToast()
+          return
+        }
+        const built = await Promise.all([
+          buildEditedAudioWav({
+            pcmAudio,
+            segments: timelineSegs,
+            editedDurationMs,
+          }),
+          buildSfxTrackWav({
+            segments: timelineSegs,
+            editedDurationMs,
+            clicks: clicksRef.current,
+            zoomSegments: segmentsRef.current,
+            scrollNavEvents: scrollNavRef.current,
+            clickSoundEnabled: effectiveSettings.clickSoundEnabled,
+            clickSoundId: effectiveSettings.clickSoundId,
+            clickSoundVolume: effectiveSettings.clickSoundVolume,
+            swooshSoundEnabled: effectiveSettings.swooshSoundEnabled,
+            musicConfig: effectiveExportMusic,
+            musicBuffer: musicBufferRef.current,
+            duckCurve: duckCurveRef.current,
+          }),
+        ])
+        audioWav = built[0]
+        sfxWav = built[1]
+        if (isExportAborted()) {
+          showCancelledToast()
+          return
+        }
       }
 
+      const editedDurationSec = Math.max(0.05, editedDurationMs / 1000)
+      const fetchHwEncoder =
+        window.electronAPI?.getHardwareEncoderInfo ?? window.electronAPI?.probeGpu
+      const gpuProbeRes = fetchHwEncoder
+        ? await fetchHwEncoder().catch(() => ({
+            available: gpuInfo.available,
+            encoder: gpuInfo.encoder,
+            label: gpuInfo.label,
+          }))
+        : { available: false, encoder: 'libx264', label: 'CPU (x264)' }
+      const effectiveHwEnabled = useGpuExport && gpuProbeRes.available
+
+      type ExportPassMode = 'webcodecs' | 'ffmpeg-gpu' | 'ffmpeg-cpu'
+
       const runExportPass = async (
-        allowGpu: boolean
-      ): Promise<{ outputPath: string; folder: string } | null> => {
+        mode: ExportPassMode,
+        webCodecsConfig?: AnnexBVideoEncoderConfig | null
+      ): Promise<{ outputPath: string; folder: string; encoder: string } | null> => {
         if (isExportAborted()) return null
+        const passStartMs = performance.now()
+        const isWebCodecs = mode === 'webcodecs' && Boolean(webCodecsConfig)
+        const honestWebCodecsLabel =
+          webCodecsConfig?.hardwareAcceleration === 'prefer-hardware' && gpuProbeRes.available
+            ? `WebCodecs (${gpuProbeRes.label})`
+            : 'WebCodecs (CPU Software)'
+
         const startInfo = await window.electronAPI.exportStart(
           videoPath,
           fps,
           audioWav,
-          allowGpu,
+          mode === 'ffmpeg-gpu',
           effectiveSettings.voiceEnhancerEnabled,
           sfxWav,
-          exportOutputDirRef.current || undefined
+          exportOutputDirRef.current || undefined,
+          {
+            videoInputMode: isWebCodecs ? 'h264' : 'mjpeg',
+            copySourceAudio: isAudioUnmodified,
+            encoderLabelOverride: isWebCodecs ? honestWebCodecsLabel : undefined,
+            durationSec: editedDurationSec,
+          }
         )
         if (startInfo.exportsDir) {
           setExportOutputDir(startInfo.exportsDir)
@@ -3452,6 +3625,110 @@ export default function EditorView({
           return null
         }
         const encoderTag = startInfo.encoderLabel ? `${presetLabel} · ${startInfo.encoderLabel}` : presetLabel
+
+        // Open sequential FFmpeg I420 decoders (eliminates slow ~200ms/frame random <video> seeking!)
+        const canUseVideoFrameI420 =
+          typeof VideoFrame !== 'undefined' &&
+          typeof window.electronAPI?.exportDecoderOpen === 'function'
+        let mainDec: { id: string; width: number; height: number; fps: number } | null = null
+        let camDec: { id: string; width: number; height: number; fps: number } | null = null
+        const needsCamTrack = Boolean(
+          camVid &&
+            camFilePathRef.current &&
+            (effectiveSettings.webcamEnabled || fullCamSegmentsRef.current.length > 0)
+        )
+
+        if (canUseVideoFrameI420) {
+          const srcW = video.videoWidth || videoDimsRef.current.w || 1920
+          const srcH = video.videoHeight || videoDimsRef.current.h || 1080
+          const [mainOpen, camOpen] = await Promise.all([
+            window.electronAPI
+              .exportDecoderOpen({ filePath: videoPath, width: srcW, height: srcH, fps })
+              .catch(() => ({ ok: false as const })),
+            needsCamTrack && camFilePathRef.current && camVid
+              ? window.electronAPI
+                  .exportDecoderOpen({
+                    filePath: camFilePathRef.current,
+                    width: camVid.videoWidth || 1280,
+                    height: camVid.videoHeight || 720,
+                    fps,
+                  })
+                  .catch(() => ({ ok: false as const }))
+              : Promise.resolve({ ok: false as const }),
+          ])
+          if (mainOpen.ok && 'decoderId' in mainOpen && mainOpen.decoderId && mainOpen.width && mainOpen.height) {
+            mainDec = {
+              id: mainOpen.decoderId,
+              width: mainOpen.width,
+              height: mainOpen.height,
+              fps: mainOpen.fps || fps,
+            }
+          }
+          if (camOpen.ok && 'decoderId' in camOpen && camOpen.decoderId && camOpen.width && camOpen.height) {
+            camDec = {
+              id: camOpen.decoderId,
+              width: camOpen.width,
+              height: camOpen.height,
+              fps: camOpen.fps || fps,
+            }
+          }
+        }
+
+        let videoEncoder: VideoEncoder | null = null
+        let encoderFatalErr: Error | null = null
+        let pendingH264Chunks: Uint8Array[] = []
+        let pendingH264Bytes = 0
+        let h264WriteChain: Promise<void> = Promise.resolve()
+        let h264InFlightWrites = 0
+        let totalDecodeMs = 0
+        let totalDrawMs = 0
+        let totalEncodeMs = 0
+        let totalIpcMs = 0
+        let framesProcessed = 0
+
+        const flushH264Batch = () => {
+          if (pendingH264Chunks.length === 0) return
+          const batch = concatUint8Arrays(pendingH264Chunks)
+          pendingH264Chunks = []
+          pendingH264Bytes = 0
+          h264InFlightWrites += 1
+          h264WriteChain = h264WriteChain.then(async () => {
+            const tIpcStart = performance.now()
+            try {
+              if (isExportAborted() || encoderFatalErr) return
+              const writeRes = await window.electronAPI.exportWriteFrame(batch)
+              if (!writeRes?.ok || writeRes?.cancelled) {
+                if (!isExportAborted()) {
+                  encoderFatalErr = new Error('FFmpeg remux pipe closed during H.264 write')
+                }
+              }
+            } catch (err) {
+              encoderFatalErr = err instanceof Error ? err : new Error(String(err))
+            } finally {
+              totalIpcMs += performance.now() - tIpcStart
+              h264InFlightWrites -= 1
+            }
+          })
+        }
+
+        if (isWebCodecs && webCodecsConfig) {
+          videoEncoder = new VideoEncoder({
+            output: (chunk) => {
+              const bytes = new Uint8Array(chunk.byteLength)
+              chunk.copyTo(bytes)
+              pendingH264Chunks.push(bytes)
+              pendingH264Bytes += bytes.byteLength
+              // Batch every 48 chunks or ~1.5 MB to minimize IPC roundtrips
+              if (pendingH264Bytes >= 1536 * 1024 || pendingH264Chunks.length >= 48) {
+                flushH264Batch()
+              }
+            },
+            error: (err) => {
+              encoderFatalErr = err instanceof Error ? err : new Error(String(err))
+            },
+          })
+          videoEncoder.configure(webCodecsConfig)
+        }
 
         const firstSrc = outputTimeToSourceTime(0, timelineSegs)
         let exportCam = evaluateCameraAtTime(
@@ -3468,151 +3745,319 @@ export default function EditorView({
         let exportWebPos: { x: number; y: number } | null = null
         let exportTilt = { pitch: 0, yaw: 0 }
         let lastExportFreezeId: string | undefined
+        let lastUiProgressAt = 0
+        let inFlightMjpegWrite: Promise<{ ok: boolean; cancelled?: boolean }> | null = null
+        const decFrames: { main: VideoFrame | null; cam: VideoFrame | null } = {
+          main: null,
+          cam: null,
+        }
+        let lastMainDecIdx = -1
+        let lastCamDecIdx = -1
+        const frameDurationUs = Math.round(1_000_000 / fps)
+        const keyFrameInterval = Math.max(1, fps * 2)
 
-        for (let i = 0; i < totalFrames; i++) {
-          if (isExportAborted()) {
-            await window.electronAPI.exportCancel().catch(() => {})
-            return null
+        const readSequentialFrame = async (
+          dec: { id: string; width: number; height: number; fps: number },
+          targetIdx: number,
+          timestampUs: number
+        ): Promise<VideoFrame | null> => {
+          const res = await window.electronAPI.exportDecoderReadFrame({
+            decoderId: dec.id,
+            targetIndex: targetIdx,
+          })
+          if (res?.ok && res.data && res.data.byteLength >= ((dec.width * dec.height * 3) >> 1)) {
+            return new VideoFrame(res.data, {
+              format: 'I420',
+              codedWidth: dec.width,
+              codedHeight: dec.height,
+              timestamp: timestampUs,
+            })
           }
+          return null
+        }
 
-          const outMs = Math.min(editedDurationMs, i * dt * 1000)
-          const { srcMs, speed, isFreeze, freezeId, freezeProgress, slowZoomDrift } =
-            outputTimeToSourceTime(outMs, timelineSegs)
-          const srcSec = srcMs / 1000
-
-          if (!isFreeze || freezeId !== lastExportFreezeId || i === 0) {
-            await seekVideoSafely(video, srcSec)
+        try {
+          for (let i = 0; i < totalFrames; i++) {
             if (isExportAborted()) {
               await window.electronAPI.exportCancel().catch(() => {})
               return null
             }
-            if (camVid && effectiveSettings.webcamEnabled) {
-              const camDur = Number.isFinite(camVid.duration) ? camVid.duration : srcSec
-              await seekVideoSafely(camVid, Math.min(srcSec, camDur))
+            if (encoderFatalErr) {
+              throw encoderFatalErr
+            }
+
+            const outMs = Math.min(editedDurationMs, i * dt * 1000)
+            const { srcMs, speed, isFreeze, freezeId, freezeProgress, slowZoomDrift } =
+              outputTimeToSourceTime(outMs, timelineSegs)
+            const srcSec = srcMs / 1000
+            const tsUs = Math.round((i * 1_000_000) / fps)
+
+            const tDecodeStart = performance.now()
+            if (!isFreeze || freezeId !== lastExportFreezeId || i === 0) {
+              const targetMainIdx = mainDec ? Math.max(0, Math.round(srcSec * mainDec.fps)) : -1
+              const camDur = camVid && Number.isFinite(camVid.duration) ? camVid.duration : srcSec
+              const camTargetSec = Math.min(srcSec, camDur)
+              const targetCamIdx = camDec ? Math.max(0, Math.round(camTargetSec * camDec.fps)) : -1
+
+              const needMainStep = mainDec
+                ? targetMainIdx !== lastMainDecIdx || !decFrames.main
+                : true
+              const needCamStep = camDec
+                ? targetCamIdx !== lastCamDecIdx || !decFrames.cam
+                : Boolean(camVid && (effectiveSettings.webcamEnabled || fullCamSegmentsRef.current.length > 0))
+
+              const tasks: Promise<void>[] = []
+              if (mainDec) {
+                if (needMainStep) {
+                  tasks.push(
+                    readSequentialFrame(mainDec, targetMainIdx, tsUs).then((vf) => {
+                      if (vf) {
+                        decFrames.main?.close()
+                        decFrames.main = vf
+                        lastMainDecIdx = targetMainIdx
+                      }
+                    })
+                  )
+                }
+              } else {
+                tasks.push(seekVideoSafely(video, srcSec))
+              }
+
+              if (camDec) {
+                if (needCamStep) {
+                  tasks.push(
+                    readSequentialFrame(camDec, targetCamIdx, tsUs).then((vf) => {
+                      if (vf) {
+                        decFrames.cam?.close()
+                        decFrames.cam = vf
+                        lastCamDecIdx = targetCamIdx
+                      }
+                    })
+                  )
+                }
+              } else if (needCamStep && camVid) {
+                tasks.push(seekVideoSafely(camVid, camTargetSec))
+              }
+
+              if (tasks.length > 0) {
+                await Promise.all(tasks)
+              }
               if (isExportAborted()) {
                 await window.electronAPI.exportCancel().catch(() => {})
                 return null
               }
             }
-          }
-          lastExportFreezeId = isFreeze ? freezeId : undefined
+            lastExportFreezeId = isFreeze ? freezeId : undefined
+            totalDecodeMs += performance.now() - tDecodeStart
 
-          const targetCam = evaluateCameraAtTime(
-            srcMs,
-            segmentsRef.current,
-            effectiveSettings.zoomStrength,
-            effectiveSettings.autoZoom,
-            effectiveSettings.aspectRatio,
-            cursorSamplesRef.current,
-            effectiveSettings.connectZooms,
-            effectiveSettings.motionEaseStyle
-          )
-          const prevExpCam = exportCam
-          exportCam =
-            i === 0
-              ? targetCam
-              : stepSpringCamera(exportCam, targetCam, dt, effectiveSettings.zoomSmoothness)
+            const tDrawStart = performance.now()
+            const targetCam =
+              performanceModeRef.current === 'normal'
+                ? { scale: 1, focusX: 0.5, focusY: 0.5 }
+                : evaluateCameraAtTime(
+                    srcMs,
+                    segmentsRef.current,
+                    effectiveSettings.zoomStrength,
+                    effectiveSettings.autoZoom,
+                    effectiveSettings.aspectRatio,
+                    cursorSamplesRef.current,
+                    effectiveSettings.connectZooms,
+                    effectiveSettings.motionEaseStyle
+                  )
+            const prevExpCam = exportCam
+            exportCam =
+              performanceModeRef.current === 'normal'
+                ? targetCam
+                : i === 0
+                ? targetCam
+                : stepSpringCamera(exportCam, targetCam, dt, effectiveSettings.zoomSmoothness)
 
-          if (effectiveSettings.dynamicTiltEnabled && i > 0) {
-            const vx = (exportCam.focusX - prevExpCam.focusX) / dt
-            const vy = (exportCam.focusY - prevExpCam.focusY) / dt
-            const vs = (exportCam.scale - prevExpCam.scale) / dt
-            const tYaw = Math.max(-0.22, Math.min(0.22, -vx * 0.25))
-            const tPitch = Math.max(-0.22, Math.min(0.22, vy * 0.22 + vs * 0.05))
-            const damp = 1 - Math.exp(-9 * dt)
-            exportTilt = {
-              yaw: exportTilt.yaw + (tYaw - exportTilt.yaw) * damp,
-              pitch: exportTilt.pitch + (tPitch - exportTilt.pitch) * damp,
+            if (performanceModeRef.current !== 'normal' && effectiveSettings.dynamicTiltEnabled && i > 0) {
+              const vx = (exportCam.focusX - prevExpCam.focusX) / dt
+              const vy = (exportCam.focusY - prevExpCam.focusY) / dt
+              const vs = (exportCam.scale - prevExpCam.scale) / dt
+              const tYaw = Math.max(-0.22, Math.min(0.22, -vx * 0.25))
+              const tPitch = Math.max(-0.22, Math.min(0.22, vy * 0.22 + vs * 0.05))
+              const damp = 1 - Math.exp(-9 * dt)
+              exportTilt = {
+                yaw: exportTilt.yaw + (tYaw - exportTilt.yaw) * damp,
+                pitch: exportTilt.pitch + (tPitch - exportTilt.pitch) * damp,
+              }
+            }
+
+            const driftMul =
+              isFreeze && slowZoomDrift
+                ? 1 + 0.06 * (freezeProgress * freezeProgress * (3 - 2 * freezeProgress))
+                : 1
+            const renderCam = driftMul > 1 ? { ...exportCam, scale: exportCam.scale * driftMul } : exportCam
+
+            let overlayTimeMs = mapSourceToTimelineTime(srcMs, freezeFramesRef.current)
+            if (isFreeze && freezeId) {
+              const fItem = freezeFramesRef.current.find((f) => f.id === freezeId)
+              if (fItem) {
+                const baseTl = mapSourceToTimelineTime(
+                  fItem.sourceMs,
+                  freezeFramesRef.current.filter((f) => f.sourceMs < fItem.sourceMs)
+                )
+                overlayTimeMs = baseTl + freezeProgress * fItem.durationMs
+              }
+            }
+
+            const { corner, targetPx } = computeWebcamTarget(
+              srcMs,
+              renderCam,
+              effectiveSettings,
+              exportCorner
+            )
+            exportCorner = corner
+            exportWebPos =
+              exportWebPos === null ? targetPx : stepWebcamPosition(exportWebPos, targetPx, dt)
+
+            renderEditorFrame({
+              ctx,
+              video: decFrames.main ?? video,
+              camVideo: decFrames.cam ?? camVid,
+              camera: renderCam,
+              settings: effectiveSettings,
+              customBgImage: exportBgImage,
+              timeMs: srcMs,
+              overlayTimeMs,
+              clicks: clicksRef.current,
+              cursorSamples: cursorSamplesRef.current,
+              keystrokes: keystrokesRef.current,
+              blurRegions: blurRegionsRef.current,
+              draftBlurRect: null,
+              showBlurGuides: false,
+              spotlightRegions: spotlightRegionsRef.current,
+              draftSpotlightRect: null,
+              callouts: calloutsRef.current,
+              draftCallout: null,
+              liveAnnotations: liveAnnotationsRef.current,
+              captions: captionsRef.current,
+              playbackSpeed: isFreeze ? 1 : speed,
+              tilt: exportTilt,
+              webcamCenterPx: exportWebPos,
+              webcamCenterNorm: {
+                x: exportWebPos.x / Math.max(1, effectiveBaseDims.width),
+                y: exportWebPos.y / Math.max(1, effectiveBaseDims.height),
+              },
+              fullCamSegments: fullCamSegmentsRef.current,
+              outputDims,
+              audioEnergy: isFreeze ? 0 : getAudioEnergyAtTime(rmsWindowsRef.current, srcMs),
+              durationMs: totalTimelineDurationMsRef.current,
+              isExport: true,
+              performanceMode: performanceModeRef.current,
+            })
+            totalDrawMs += performance.now() - tDrawStart
+
+            if (isExportAborted()) {
+              await window.electronAPI.exportCancel().catch(() => {})
+              return null
+            }
+
+            const tEncStart = performance.now()
+            if (videoEncoder) {
+              while (
+                (videoEncoder.encodeQueueSize > 8 || h264InFlightWrites > 4) &&
+                !encoderFatalErr &&
+                !isExportAborted()
+              ) {
+                await new Promise((r) => setTimeout(r, 2))
+              }
+              if (isExportAborted()) {
+                await window.electronAPI.exportCancel().catch(() => {})
+                return null
+              }
+              if (encoderFatalErr) {
+                throw encoderFatalErr
+              }
+              const frame = new VideoFrame(offscreen, {
+                timestamp: tsUs,
+                duration: frameDurationUs,
+              })
+              try {
+                videoEncoder.encode(frame, { keyFrame: i % keyFrameInterval === 0 })
+              } finally {
+                frame.close()
+              }
+              totalEncodeMs += performance.now() - tEncStart
+            } else {
+              const jpegBytes = await canvasToJpegBytes(offscreen, 0.9)
+              totalEncodeMs += performance.now() - tEncStart
+              if (isExportAborted()) {
+                await window.electronAPI.exportCancel().catch(() => {})
+                return null
+              }
+              if (inFlightMjpegWrite) {
+                const tIpcWait = performance.now()
+                const prevWrite = await inFlightMjpegWrite
+                totalIpcMs += performance.now() - tIpcWait
+                inFlightMjpegWrite = null
+                if (isExportAborted() || !prevWrite?.ok || prevWrite?.cancelled) {
+                  await window.electronAPI.exportCancel().catch(() => {})
+                  return null
+                }
+              }
+              inFlightMjpegWrite = window.electronAPI.exportWriteFrame(jpegBytes)
+            }
+            framesProcessed += 1
+
+            const nowPerf = performance.now()
+            if (i === 0 || i === totalFrames - 1 || nowPerf - lastUiProgressAt >= 80) {
+              lastUiProgressAt = nowPerf
+              const pct = Math.round(((i + 1) / totalFrames) * 95)
+              setExportState({
+                status: 'rendering',
+                frame: i + 1,
+                totalFrames,
+                pct,
+                label: encoderTag,
+              })
+            }
+
+            // Brief cooperative yield every 12 frames (never wait on requestAnimationFrame)
+            if (i > 0 && i % 12 === 0) {
+              await new Promise((r) => setTimeout(r, 0))
             }
           }
 
-          const driftMul =
-            isFreeze && slowZoomDrift
-              ? 1 + 0.06 * (freezeProgress * freezeProgress * (3 - 2 * freezeProgress))
-              : 1
-          const renderCam = driftMul > 1 ? { ...exportCam, scale: exportCam.scale * driftMul } : exportCam
-
-          let overlayTimeMs = mapSourceToTimelineTime(srcMs, freezeFramesRef.current)
-          if (isFreeze && freezeId) {
-            const fItem = freezeFramesRef.current.find((f) => f.id === freezeId)
-            if (fItem) {
-              const baseTl = mapSourceToTimelineTime(
-                fItem.sourceMs,
-                freezeFramesRef.current.filter((f) => f.sourceMs < fItem.sourceMs)
-              )
-              overlayTimeMs = baseTl + freezeProgress * fItem.durationMs
+          if (inFlightMjpegWrite) {
+            const tIpcWait = performance.now()
+            const lastWrite = await inFlightMjpegWrite
+            totalIpcMs += performance.now() - tIpcWait
+            inFlightMjpegWrite = null
+            if (isExportAborted() || !lastWrite?.ok || lastWrite?.cancelled) {
+              await window.electronAPI.exportCancel().catch(() => {})
+              return null
             }
           }
 
-          const { corner, targetPx } = computeWebcamTarget(
-            srcMs,
-            renderCam,
-            effectiveSettings,
-            exportCorner
-          )
-          exportCorner = corner
-          exportWebPos =
-            exportWebPos === null ? targetPx : stepWebcamPosition(exportWebPos, targetPx, dt)
-
-          renderEditorFrame({
-            ctx,
-            video,
-            camVideo: camVid,
-            camera: renderCam,
-            settings: effectiveSettings,
-            customBgImage: exportBgImage,
-            timeMs: srcMs,
-            overlayTimeMs,
-            clicks: clicksRef.current,
-            cursorSamples: cursorSamplesRef.current,
-            keystrokes: keystrokesRef.current,
-            blurRegions: blurRegionsRef.current,
-            draftBlurRect: null,
-            showBlurGuides: false,
-            spotlightRegions: spotlightRegionsRef.current,
-            draftSpotlightRect: null,
-            callouts: calloutsRef.current,
-            draftCallout: null,
-            liveAnnotations: liveAnnotationsRef.current,
-            captions: captionsRef.current,
-            playbackSpeed: isFreeze ? 1 : speed,
-            tilt: exportTilt,
-            webcamCenterPx: exportWebPos,
-            webcamCenterNorm: {
-              x: exportWebPos.x / Math.max(1, effectiveBaseDims.width),
-              y: exportWebPos.y / Math.max(1, effectiveBaseDims.height),
-            },
-            fullCamSegments: fullCamSegmentsRef.current,
-            outputDims,
-            audioEnergy: isFreeze ? 0 : getAudioEnergyAtTime(rmsWindowsRef.current, srcMs),
-            durationMs: totalTimelineDurationMsRef.current,
-          })
-
-          if (isExportAborted()) {
-            await window.electronAPI.exportCancel().catch(() => {})
-            return null
+          if (videoEncoder) {
+            const tFlush = performance.now()
+            await videoEncoder.flush()
+            totalEncodeMs += performance.now() - tFlush
+            flushH264Batch()
+            await h264WriteChain
+            if (encoderFatalErr) {
+              throw encoderFatalErr
+            }
           }
-
-          const jpegBytes = await canvasToJpegBytes(offscreen, 0.92)
-          if (isExportAborted()) {
-            await window.electronAPI.exportCancel().catch(() => {})
-            return null
+        } finally {
+          decFrames.main?.close()
+          decFrames.cam?.close()
+          if (mainDec) {
+            window.electronAPI?.exportDecoderClose?.(mainDec.id).catch(() => {})
           }
-
-          const writeRes = await window.electronAPI.exportWriteFrame(jpegBytes)
-          if (isExportAborted() || !writeRes?.ok || writeRes?.cancelled) {
-            await window.electronAPI.exportCancel().catch(() => {})
-            return null
+          if (camDec) {
+            window.electronAPI?.exportDecoderClose?.(camDec.id).catch(() => {})
           }
-
-          const pct = Math.round(((i + 1) / totalFrames) * 95)
-          setExportState({
-            status: 'rendering',
-            frame: i + 1,
-            totalFrames,
-            pct,
-            label: encoderTag,
-          })
+          if (videoEncoder && videoEncoder.state !== 'closed') {
+            try {
+              videoEncoder.close()
+            } catch {
+              // ignore
+            }
+          }
         }
 
         if (isExportAborted()) {
@@ -3631,35 +4076,81 @@ export default function EditorView({
         ) {
           return null
         }
-        return { outputPath: finRes.outputPath, folder: finRes.folder }
+        const totalSec = Math.max(0.01, (performance.now() - passStartMs) / 1000)
+        const n = Math.max(1, framesProcessed)
+        const avgFps = n / totalSec
+        const sizeBytes = typeof finRes.sizeBytes === 'number' ? finRes.sizeBytes : 0
+        const sizeMB = sizeBytes / (1024 * 1024)
+        const bitrateMbps =
+          editedDurationSec > 0 && sizeBytes > 0
+            ? (sizeBytes * 8) / (editedDurationSec * 1_000_000)
+            : 0
+        console.log(
+          `[ExportSummary] encoder=${startInfo.encoderLabel} frames=${n} expectedDurationSec=${editedDurationSec.toFixed(
+            2
+          )} sizeMB=${sizeMB.toFixed(2)} bitrateMbps=${bitrateMbps.toFixed(2)} exportTimeSec=${totalSec.toFixed(
+            2
+          )} | fps=${avgFps.toFixed(1)} avgMs(decode=${(totalDecodeMs / n).toFixed(2)} draw=${(
+            totalDrawMs / n
+          ).toFixed(2)} encode=${(totalEncodeMs / n).toFixed(2)} ipc=${(totalIpcMs / n).toFixed(2)})`
+        )
+        return { outputPath: finRes.outputPath, folder: finRes.folder, encoder: startInfo.encoder }
       }
 
-      let res: { outputPath: string; folder: string } | null = null
-      if (useGpuExport) {
-        try {
-          res = await runExportPass(true)
-        } catch (gpuErr) {
-          if (isExportAborted()) {
-            showCancelledToast()
-            return
-          }
-          console.warn('[Export] Hardware GPU encoder failed; falling back to CPU libx264:', gpuErr)
-          await window.electronAPI.exportCancel().catch(() => {})
-          if (isExportAborted()) {
-            showCancelledToast()
-            return
-          }
-          setExportState({
-            status: 'rendering',
-            frame: 0,
-            totalFrames,
-            pct: 0,
-            label: `${presetLabel} · Fallback to CPU (libx264)`,
-          })
-          res = await runExportPass(false)
-        }
+      let res: { outputPath: string; folder: string; encoder: string } | null = null
+      if (isNormalMode) {
+        // Normal Mode: use thread-capped FFmpeg CPU x264 so low-end laptops stay cool and responsive
+        res = await runExportPass('ffmpeg-cpu')
       } else {
-        res = await runExportPass(false)
+        const webCodecsCfg = await selectWebCodecsH264Config(
+          outputDims.width,
+          outputDims.height,
+          fps,
+          effectiveHwEnabled
+        )
+        if (webCodecsCfg) {
+          try {
+            res = await runExportPass('webcodecs', webCodecsCfg)
+          } catch (wcErr) {
+            if (isExportAborted()) {
+              showCancelledToast()
+              return
+            }
+            console.warn(
+              `[Export] WebCodecs (${effectiveHwEnabled ? 'hardware' : 'software'}) pass failed; falling back to FFmpeg:`,
+              wcErr
+            )
+            await window.electronAPI.exportCancel().catch(() => {})
+          }
+        }
+        if (!res && !isExportAborted()) {
+          if (effectiveHwEnabled) {
+            try {
+              res = await runExportPass('ffmpeg-gpu')
+            } catch (gpuErr) {
+              if (isExportAborted()) {
+                showCancelledToast()
+                return
+              }
+              console.warn('[Export] Hardware GPU encoder failed; falling back to CPU x264:', gpuErr)
+              await window.electronAPI.exportCancel().catch(() => {})
+              if (isExportAborted()) {
+                showCancelledToast()
+                return
+              }
+              setExportState({
+                status: 'rendering',
+                frame: 0,
+                totalFrames,
+                pct: 0,
+                label: `${presetLabel} · Fallback to CPU (x264)`,
+              })
+              res = await runExportPass('ffmpeg-cpu')
+            }
+          } else {
+            res = await runExportPass('ffmpeg-cpu')
+          }
+        }
       }
 
       if (isExportAborted() || !res) {
@@ -5078,18 +5569,20 @@ export default function EditorView({
             </button>
           )}
 
-          <span
-            ref={zoomBadgeRef}
-            data-zoomed={activeZoomDisplay > 1.03 ? 'true' : 'false'}
-            className={`text-[11px] font-mono tabular-nums px-2 py-1 rounded-lg border transition-colors ${
-              activeZoomDisplay > 1.03
-                ? 'bg-[#163159] text-[#60A5FA] border-[#3B82F6]/45'
-                : 'bg-[#141416] text-[#EBEBF5]/55 border-white/[0.07]'
-            }`}
-            title="Live camera zoom factor"
-          >
-            {activeZoomDisplay.toFixed(2)}x
-          </span>
+          {!isNormalMode && (
+            <span
+              ref={zoomBadgeRef}
+              data-zoomed={activeZoomDisplay > 1.03 ? 'true' : 'false'}
+              className={`text-[11px] font-mono tabular-nums px-2 py-1 rounded-lg border transition-colors ${
+                activeZoomDisplay > 1.03
+                  ? 'bg-[#163159] text-[#60A5FA] border-[#3B82F6]/45'
+                  : 'bg-[#141416] text-[#EBEBF5]/55 border-white/[0.07]'
+              }`}
+              title="Live camera zoom factor"
+            >
+              {activeZoomDisplay.toFixed(2)}x
+            </span>
+          )}
 
           <button
             type="button"
@@ -5139,6 +5632,7 @@ export default function EditorView({
       <div className="flex-1 flex min-h-0 overflow-hidden bg-[#000000]">
         <EditorSidebar
           settings={settings}
+          performanceMode={performanceMode}
           onChange={setSettings}
           clickCount={clicks.length}
           segmentCount={segments.length}
@@ -5267,7 +5761,7 @@ export default function EditorView({
                 )}
               </div>
 
-              {isMobileMode && (
+              {isMobileMode && !isNormalMode && (
                 <button
                   type="button"
                   onClick={() =>
@@ -5458,16 +5952,17 @@ export default function EditorView({
           </div>
 
           <TimelineScrubber
+            performanceMode={performanceMode}
             isPlaying={isPlaying}
             currentTimeMs={currentTimeMs}
             durationMs={totalTimelineDurationMs}
             sourceDurationMs={durationMs}
             editedDurationMs={editedTimeline.editedDurationMs}
-            clicks={clicks}
-            keystrokes={keystrokes}
+            clicks={isNormalMode ? [] : clicks}
+            keystrokes={isNormalMode ? [] : keystrokes}
             markers={markers}
-            segments={segments}
-            autoZoomEnabled={effectiveSettings.autoZoom && effectiveSettings.autoZoomOnClicks}
+            segments={isNormalMode ? [] : segments}
+            autoZoomEnabled={!isNormalMode && effectiveSettings.autoZoom && effectiveSettings.autoZoomOnClicks}
             connectZooms={effectiveSettings.connectZooms}
             globalZoomStrength={effectiveSettings.zoomStrength}
             clickZoomDurationMs={effectiveSettings.clickZoomDurationMs}
@@ -5489,7 +5984,7 @@ export default function EditorView({
             onRegisterDeleteAction={handleRegisterTimelineDeleteAction}
             subscribePlayhead={subscribePlayhead}
             selection={selection}
-            overlays={timelineOverlays}
+            overlays={isNormalMode ? [] : timelineOverlays}
             selectedOverlay={selectedOverlay}
             onSelectOverlay={setSelectedOverlay}
             onUpdateOverlayTiming={handleUpdateOverlayTiming}
@@ -5563,12 +6058,17 @@ export default function EditorView({
                 {/* Preset Picker */}
                 <div className="grid grid-cols-2 gap-2">
                   {(
-                    [
-                      { id: '1080p-60', title: '1080p 60fps', sub: 'Fluid Studio HD' },
-                      { id: '4k-60', title: '4K 60fps', sub: 'Ultra HD Master' },
-                      { id: 'shorts-hd', title: '9:16 Shorts HD', sub: '1080×1920 · 60fps' },
-                      { id: '1080p-30', title: '1080p 30fps', sub: 'Fastest Balanced' },
-                    ] as Array<{ id: ExportPresetId; title: string; sub: string }>
+                    (isNormalMode
+                      ? [
+                          { id: '1080p-30', title: '1080p 30fps', sub: 'Lightweight HD · Cool CPU' },
+                          { id: 'shorts-hd', title: '9:16 Vertical', sub: '1080×1920 · 30fps' },
+                        ]
+                      : [
+                          { id: '1080p-60', title: '1080p 60fps', sub: 'Fluid Studio HD' },
+                          { id: '4k-60', title: '4K 60fps', sub: 'Ultra HD Master' },
+                          { id: 'shorts-hd', title: '9:16 Shorts HD', sub: '1080×1920 · 60fps' },
+                          { id: '1080p-30', title: '1080p 30fps', sub: 'Fastest Balanced' },
+                        ]) as Array<{ id: ExportPresetId; title: string; sub: string }>
                   ).map((p) => {
                     const active = exportPreset === p.id
                     const est = estimateExportPresetMetrics(
@@ -5580,7 +6080,7 @@ export default function EditorView({
                       <button
                         key={p.id}
                         onClick={() => setExportPreset(p.id)}
-                        className={`p-3 rounded-[10px] border text-left active:scale-[0.98] transition-all ${
+                        className={`p-3 rounded-[10px] border text-left active:scale-[0.98] transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
                           active
                             ? 'bg-[#0A84FF]/15 border-[#0A84FF] text-white'
                             : 'bg-[#1C1C1E] border-white/[0.07] text-[#EBEBF5]/85 hover:border-white/20'
@@ -5600,36 +6100,49 @@ export default function EditorView({
                   })}
                 </div>
 
-                {/* Hardware Acceleration Toggle */}
-                <div className="flex items-center justify-between apple-inset-group px-3.5 py-2.5">
-                  <div>
-                    <div className="text-[12px] font-medium text-[#F5F5F7] flex items-center gap-2">
-                      Hardware Acceleration
-                      <span
-                        className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
-                          gpuInfo.available
-                            ? 'bg-[#30D158]/15 text-[#30D158]'
-                            : 'bg-[#2C2C2E] text-[#EBEBF5]/60'
-                        }`}
-                      >
-                        {gpuInfo.label}
-                      </span>
+                {/* Hardware Acceleration Toggle (Advanced Mode only) */}
+                {!isNormalMode && (
+                  <div className="flex items-center justify-between apple-inset-group px-3.5 py-2.5">
+                    <div>
+                      <div className="text-[12px] font-medium text-[#F5F5F7] flex items-center gap-2">
+                        Hardware Acceleration
+                        <span
+                          className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
+                            gpuInfo.available
+                              ? 'bg-[#30D158]/15 text-[#30D158]'
+                              : 'bg-[#2C2C2E] text-[#EBEBF5]/60'
+                          }`}
+                        >
+                          {gpuInfo.label}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#EBEBF5]/45 mt-0.5">
+                        {gpuInfo.available
+                          ? `Uses ${gpuInfo.label} hardware H.264 encoder`
+                          : 'No supported GPU encoder detected — using CPU (x264)'}
+                      </p>
                     </div>
-                    <p className="text-[11px] text-[#EBEBF5]/45 mt-0.5">
-                      {gpuInfo.available
-                        ? 'Uses NVENC / QuickSync hardware H.264 encoder'
-                        : 'Automatically uses CPU libx264 encoder'}
-                    </p>
+                    <button
+                      role="switch"
+                      aria-checked={useGpuExport && gpuInfo.available}
+                      disabled={!gpuInfo.available}
+                      onClick={() => setUseGpuExport((v) => !v)}
+                      className={`toggle focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
+                        !gpuInfo.available
+                          ? 'bg-[#2C2C2E] opacity-45 cursor-not-allowed'
+                          : useGpuExport
+                          ? 'bg-[#0A84FF]'
+                          : 'bg-[#3A3A3C]'
+                      }`}
+                    >
+                      <span
+                        className={`toggle-thumb ${
+                          useGpuExport && gpuInfo.available ? 'translate-x-4' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
                   </div>
-                  <button
-                    role="switch"
-                    aria-checked={useGpuExport}
-                    onClick={() => setUseGpuExport((v) => !v)}
-                    className={`toggle ${useGpuExport ? 'bg-[#0A84FF]' : 'bg-[#3A3A3C]'}`}
-                  >
-                    <span className={`toggle-thumb ${useGpuExport ? 'translate-x-4' : 'translate-x-0'}`} />
-                  </button>
-                </div>
+                )}
 
                 {/* Export Folder Location ("Save to" + Change...) */}
                 <div className="flex items-center justify-between gap-2.5 apple-inset-group px-3.5 py-2">
@@ -5647,7 +6160,7 @@ export default function EditorView({
                   <button
                     type="button"
                     onClick={handleSelectExportFolder}
-                    className="shrink-0 px-2.5 py-1 rounded-[7px] text-[11px] font-medium bg-[#2C2C2E] hover:bg-[#3A3A3C] text-[#F5F5F7] border border-white/[0.08] active:scale-[0.98] transition-all"
+                    className="shrink-0 px-2.5 py-1 rounded-[7px] text-[11px] font-medium bg-[#2C2C2E] hover:bg-[#3A3A3C] text-[#F5F5F7] border border-white/[0.08] active:scale-[0.98] transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                   >
                     Change…
                   </button>
@@ -5656,13 +6169,13 @@ export default function EditorView({
                 <div className="flex items-center justify-end gap-2 pt-1">
                   <button
                     onClick={() => setExportState({ status: 'idle' })}
-                    className="px-3.5 py-1.5 rounded-[8px] text-xs font-medium text-[#EBEBF5]/75 hover:text-white bg-[#2C2C2E] hover:bg-[#3A3A3C] active:scale-[0.98] transition-all"
+                    className="px-3.5 py-1.5 rounded-[8px] text-xs font-medium text-[#EBEBF5]/75 hover:text-white bg-[#2C2C2E] hover:bg-[#3A3A3C] active:scale-[0.98] transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                   >
                     Cancel
                   </button>
                   <button
                     onClick={handleStartExport}
-                    className="px-4 py-1.5 rounded-[8px] bg-[#0A84FF] hover:bg-[#1E8EFF] active:scale-[0.98] text-white text-xs font-semibold shadow-sm transition-all"
+                    className="px-4 py-1.5 rounded-[8px] bg-[#0A84FF] hover:bg-[#1E8EFF] active:scale-[0.98] text-white text-xs font-semibold shadow-sm transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                   >
                     Start Export
                   </button>
@@ -5739,7 +6252,7 @@ export default function EditorView({
                       <button
                         type="button"
                         onClick={() => setConfirmingCancelExport(false)}
-                        className="px-3 py-1.5 rounded-[8px] text-xs font-medium text-[#EBEBF5]/85 hover:text-white bg-[#2C2C2E] hover:bg-[#3A3A3C] active:scale-[0.98] transition-all"
+                        className="px-3 py-1.5 rounded-[8px] text-xs font-medium text-[#EBEBF5]/85 hover:text-white bg-[#2C2C2E] hover:bg-[#3A3A3C] active:scale-[0.98] transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                       >
                         Keep Exporting
                       </button>
@@ -5749,7 +6262,7 @@ export default function EditorView({
                           setConfirmingCancelExport(false)
                           handleCancelExport()
                         }}
-                        className="px-3 py-1.5 rounded-[8px] text-xs font-semibold text-[#FF453A] hover:text-white bg-[#FF453A]/15 hover:bg-[#FF453A] border border-[#FF453A]/35 active:scale-[0.98] transition-all"
+                        className="px-3 py-1.5 rounded-[8px] text-xs font-semibold text-[#FF453A] hover:text-white bg-[#FF453A]/15 hover:bg-[#FF453A] border border-[#FF453A]/35 active:scale-[0.98] transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                       >
                         Yes, Cancel
                       </button>
@@ -5759,7 +6272,7 @@ export default function EditorView({
                       <button
                         type="button"
                         onClick={() => setConfirmingCancelExport(true)}
-                        className="px-3.5 py-1.5 rounded-[8px] text-xs font-medium text-[#EBEBF5]/75 hover:text-white bg-[#2C2C2E] hover:bg-[#3A3A3C] active:scale-[0.98] transition-all"
+                        className="px-3.5 py-1.5 rounded-[8px] text-xs font-medium text-[#EBEBF5]/75 hover:text-white bg-[#2C2C2E] hover:bg-[#3A3A3C] active:scale-[0.98] transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                       >
                         Cancel
                       </button>
@@ -5786,13 +6299,13 @@ export default function EditorView({
                 <div className="flex items-center justify-end gap-2 pt-2">
                   <button
                     onClick={() => setExportState({ status: 'idle' })}
-                    className="px-3.5 py-1.5 rounded-[8px] text-xs font-medium text-[#EBEBF5]/75 hover:text-white bg-[#2C2C2E] hover:bg-[#3A3A3C] transition-all"
+                    className="px-3.5 py-1.5 rounded-[8px] text-xs font-medium text-[#EBEBF5]/75 hover:text-white bg-[#2C2C2E] hover:bg-[#3A3A3C] transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                   >
                     Done
                   </button>
                   <button
                     onClick={() => window.electronAPI.openInFolder(exportState.outputPath)}
-                    className="px-3.5 py-1.5 rounded-[8px] bg-[#0A84FF] hover:bg-[#1E8EFF] text-white text-xs font-semibold flex items-center gap-1.5 transition-all"
+                    className="px-3.5 py-1.5 rounded-[8px] bg-[#0A84FF] hover:bg-[#1E8EFF] text-white text-xs font-semibold flex items-center gap-1.5 transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                   >
                     <FolderOpen className="w-3.5 h-3.5" />
                     Open Folder
@@ -5810,7 +6323,7 @@ export default function EditorView({
                 <div className="flex justify-end">
                   <button
                     onClick={() => setExportState({ status: 'idle' })}
-                    className="px-3.5 py-1.5 rounded-[8px] bg-[#2C2C2E] hover:bg-[#3A3A3C] text-white text-xs font-medium"
+                    className="px-3.5 py-1.5 rounded-[8px] bg-[#2C2C2E] hover:bg-[#3A3A3C] text-white text-xs font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                   >
                     Dismiss
                   </button>

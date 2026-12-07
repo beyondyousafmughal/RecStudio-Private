@@ -286,9 +286,37 @@ declare global {
     onTranscribeProgress: (
       callback: (payload: { pct: number; stage: string }) => void
     ) => () => void
+    getHardwareEncoderInfo: () => Promise<{
+      available: boolean
+      encoder: 'h264_nvenc' | 'h264_qsv' | 'h264_amf' | 'h264_mf' | 'libx264'
+      label: string
+    }>
+    getPerformanceMode: () => Promise<{
+      mode: 'normal' | 'advanced'
+      savedMode: 'normal' | 'advanced' | null
+      needsOnboarding: boolean
+      recommendedMode: 'normal' | 'advanced'
+      specs: {
+        ramGB: number
+        cpuCores: number
+        gpuLabel: string
+      }
+    }>
+    setPerformanceMode: (
+      mode: 'normal' | 'advanced',
+      shouldRestart?: boolean
+    ) => Promise<{
+      ok: boolean
+      mode: 'normal' | 'advanced'
+      restarted?: boolean
+      devReloaded?: boolean
+    }>
+    onPerformanceModeChanged: (
+      callback: (payload: { mode: 'normal' | 'advanced' }) => void
+    ) => () => void
     probeGpu: () => Promise<{
       available: boolean
-      encoder: 'h264_nvenc' | 'h264_qsv' | 'h264_amf' | 'libx264'
+      encoder: 'h264_nvenc' | 'h264_qsv' | 'h264_amf' | 'h264_mf' | 'libx264'
       label: string
     }>
     getDefaultExportFolder: (videoPath?: string) => Promise<string>
@@ -301,7 +329,13 @@ declare global {
       useGpu?: boolean,
       voiceEnhancerEnabled?: boolean,
       sfxWav?: Uint8Array | null,
-      outputDir?: string
+      outputDir?: string,
+      exportOpts?: {
+        videoInputMode?: 'mjpeg' | 'h264'
+        copySourceAudio?: boolean
+        encoderLabelOverride?: string
+        durationSec?: number
+      }
     ) => Promise<{ outputPath: string; exportsDir: string; encoder: string; encoderLabel: string }>
     exportWriteFrame: (
       frameBytes: Uint8Array
@@ -311,8 +345,34 @@ declare global {
       cancelled?: boolean
       outputPath?: string
       folder?: string
+      sizeBytes?: number
     }>
     exportCancel: () => Promise<{ ok: boolean; cancelled: boolean }>
+    exportDecoderOpen: (payload: {
+      filePath: string
+      width: number
+      height: number
+      fps: number
+    }) => Promise<{
+      ok: boolean
+      decoderId?: string
+      width?: number
+      height?: number
+      fps?: number
+      error?: string
+    }>
+    exportDecoderReadFrame: (payload: {
+      decoderId: string
+      targetIndex: number
+    }) => Promise<{
+      ok: boolean
+      frameIndex?: number
+      data?: Uint8Array
+      reuseLast?: boolean
+      eof?: boolean
+      error?: string
+    }>
+    exportDecoderClose: (decoderId?: string) => Promise<{ ok: boolean }>
     // Shell & App paths & global settings
     openFolder: (folderPath: string) => Promise<void>
     getRecordingsPath: () => Promise<string>

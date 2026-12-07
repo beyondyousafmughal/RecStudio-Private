@@ -162,6 +162,7 @@ interface EditorSidebarProps {
   onSelectWebcamPreset?: (preset: WebcamPositionPreset) => void
   fullCamCount?: number
   onAddFullCamAtPlayhead?: () => void
+  performanceMode?: 'normal' | 'advanced'
 }
 
 // Offline SVG mesh wallpapers encoded cleanly as data URIs (10 curated swatches for 5-column grid)
@@ -497,35 +498,39 @@ function InspectorTabHeader({
   title,
   advanced,
   onToggleAdvanced,
+  hideAdvancedToggle = false,
 }: {
   title: string
   advanced: boolean
   onToggleAdvanced: () => void
+  hideAdvancedToggle?: boolean
 }) {
   return (
     <div className="flex items-center justify-between gap-2">
       <h2 className="text-[15px] font-semibold text-white tracking-[-0.015em]">{title}</h2>
-      <div className="flex items-center gap-1.5 shrink-0">
-        <button
-          type="button"
-          onClick={onToggleAdvanced}
-          className="flex items-center gap-1.5 text-[11px] font-medium text-[#EBEBF5]/60 hover:text-white transition-colors"
-        >
-          <span>Advanced</span>
-        </button>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={advanced}
-          aria-label={`Toggle Advanced ${title} controls`}
-          onClick={onToggleAdvanced}
-          className={`toggle scale-[0.84] origin-right shrink-0 ${
-            advanced ? 'bg-[#2580FF]' : 'bg-[#2C2C2E]'
-          }`}
-        >
-          <span className={`toggle-thumb ${advanced ? 'translate-x-4' : 'translate-x-0'}`} />
-        </button>
-      </div>
+      {!hideAdvancedToggle && (
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={onToggleAdvanced}
+            className="flex items-center gap-1.5 text-[11px] font-medium text-[#EBEBF5]/60 hover:text-white transition-colors"
+          >
+            <span>Advanced</span>
+          </button>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={advanced}
+            aria-label={`Toggle Advanced ${title} controls`}
+            onClick={onToggleAdvanced}
+            className={`toggle scale-[0.84] origin-right shrink-0 ${
+              advanced ? 'bg-[#2580FF]' : 'bg-[#2C2C2E]'
+            }`}
+          >
+            <span className={`toggle-thumb ${advanced ? 'translate-x-4' : 'translate-x-0'}`} />
+          </button>
+        </div>
+      )}
     </div>
   )
 }
@@ -621,8 +626,21 @@ function EditorSidebar({
   onSelectWebcamPreset,
   fullCamCount = 0,
   onAddFullCamAtPlayhead,
+  performanceMode = 'advanced',
 }: EditorSidebarProps) {
-  const [activeTab, setActiveTab] = useState<InspectorTab>('scene')
+  const isNormalMode = performanceMode === 'normal'
+  const [activeTab, setActiveTab] = useState<InspectorTab>(() =>
+    performanceMode === 'normal' ? 'camera' : 'scene'
+  )
+
+  useEffect(() => {
+    if (
+      isNormalMode &&
+      (activeTab === 'scene' || activeTab === 'cursor' || activeTab === 'mobile')
+    ) {
+      setActiveTab('camera')
+    }
+  }, [isNormalMode, activeTab])
   const advancedTabs = normalizeAdvancedEnabled(settings.advancedEnabled)
   const toggleAdvancedTab = (tab: AdvancedTabKey) => {
     onChange({
@@ -864,15 +882,19 @@ function EditorSidebar({
     icon: typeof ImageIcon
     badgeDot?: boolean
   }> = [
-    { id: 'scene', label: 'Scene', icon: ImageIcon },
-    { id: 'cursor', label: 'Cursor', icon: MousePointer2 },
+    ...(!isNormalMode ? [{ id: 'scene' as const, label: 'Scene', icon: ImageIcon }] : []),
+    ...(!isNormalMode ? [{ id: 'cursor' as const, label: 'Cursor', icon: MousePointer2 }] : []),
     { id: 'camera', label: 'Camera', icon: Video },
-    {
-      id: 'mobile',
-      label: 'Mobile Studio',
-      icon: Smartphone,
-      badgeDot: isMobileMode,
-    },
+    ...(!isNormalMode
+      ? [
+          {
+            id: 'mobile' as const,
+            label: 'Mobile Studio',
+            icon: Smartphone,
+            badgeDot: isMobileMode,
+          },
+        ]
+      : []),
     {
       id: 'captions',
       label: 'Captions & Transcribe',
@@ -1204,7 +1226,7 @@ function EditorSidebar({
         })()}
 
         {/* ───────── TAB 1: SCENE ───────── */}
-        {activeTab === 'scene' && (
+        {activeTab === 'scene' && !isNormalMode && (
           <>
             <InspectorTabHeader
               title="Scene"
@@ -1521,108 +1543,112 @@ function EditorSidebar({
               </div>
             </div>
 
-            <div className="h-px bg-white/[0.06]" />
+            {!isNormalMode && (
+              <>
+                <div className="h-px bg-white/[0.06]" />
 
-            {/* Overlays & Privacy Quick Actions (Main) */}
-            <div className="space-y-2">
-              <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#EBEBF5]/45">
-                Overlays &amp; Privacy
-              </div>
-              <div className="grid grid-cols-2 gap-1.5">
-                {onToggleBlurTool && (
-                  <button
-                    type="button"
-                    onClick={onToggleBlurTool}
-                    className={`py-1.5 px-2 rounded-lg text-[11px] font-medium border flex items-center justify-center gap-1.5 transition-colors ${
-                      blurToolActive
-                        ? 'bg-[#2580FF]/20 border-[#3B82F6] text-white'
-                        : 'bg-[#1C1C1F] border-white/[0.08] text-[#EBEBF5]/80 hover:text-white'
-                    }`}
-                  >
-                    <Lock className="w-3 h-3" />
-                    Blur Box
-                  </button>
-                )}
-                {onSelectCalloutTool && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onSelectCalloutTool(calloutToolKind === 'arrow' ? null : 'arrow')
-                    }
-                    className={`py-1.5 px-2 rounded-lg text-[11px] font-medium border flex items-center justify-center gap-1.5 transition-colors ${
-                      calloutToolKind === 'arrow'
-                        ? 'bg-[#2580FF]/20 border-[#3B82F6] text-white'
-                        : 'bg-[#1C1C1F] border-white/[0.08] text-[#EBEBF5]/80 hover:text-white'
-                    }`}
-                  >
-                    <ArrowUpRight className="w-3 h-3" />
-                    Arrow
-                  </button>
-                )}
-                {onSelectCalloutTool && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onSelectCalloutTool(calloutToolKind === 'ring' ? null : 'ring')
-                    }
-                    className={`py-1.5 px-2 rounded-lg text-[11px] font-medium border flex items-center justify-center gap-1.5 transition-colors ${
-                      calloutToolKind === 'ring'
-                        ? 'bg-[#2580FF]/20 border-[#3B82F6] text-white'
-                        : 'bg-[#1C1C1F] border-white/[0.08] text-[#EBEBF5]/80 hover:text-white'
-                    }`}
-                  >
-                    <CircleDot className="w-3 h-3" />
-                    Ring
-                  </button>
-                )}
-                {onSelectCalloutTool && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onSelectCalloutTool(calloutToolKind === 'badge' ? null : 'badge')
-                    }
-                    className={`py-1.5 px-2 rounded-lg text-[11px] font-medium border flex items-center justify-center gap-1.5 transition-colors ${
-                      calloutToolKind === 'badge'
-                        ? 'bg-[#2580FF]/20 border-[#3B82F6] text-white'
-                        : 'bg-[#1C1C1F] border-white/[0.08] text-[#EBEBF5]/80 hover:text-white'
-                    }`}
-                  >
-                    <Type className="w-3 h-3" />
-                    Badge
-                  </button>
-                )}
-                {onToggleSpotlightTool && (
-                  <button
-                    type="button"
-                    onClick={onToggleSpotlightTool}
-                    className={`col-span-2 py-1.5 px-2 rounded-lg text-[11px] font-medium border flex items-center justify-center gap-1.5 transition-colors ${
-                      spotlightToolActive
-                        ? 'bg-[#FACC15]/20 border-[#FACC15] text-white'
-                        : 'bg-[#1C1C1F] border-white/[0.08] text-[#EBEBF5]/85 hover:text-white'
-                    }`}
-                  >
-                    <Sun className="w-3 h-3 text-[#FACC15]" />
-                    Spotlight Focus{spotlightRegions.length > 0 ? ` (${spotlightRegions.length})` : ''}
-                  </button>
-                )}
-                {onAddFullCamAtPlayhead && (
-                  <button
-                    type="button"
-                    onClick={onAddFullCamAtPlayhead}
-                    disabled={!hasWebcam}
-                    title={hasWebcam ? 'Add Full Cam segment at playhead (~4s)' : 'No camera recorded in this clip'}
-                    className={`col-span-2 py-1.5 px-2 rounded-lg text-[11px] font-medium border flex items-center justify-center gap-1.5 transition-colors ${
-                      !hasWebcam
-                        ? 'bg-[#1C1C1F]/60 border-white/[0.05] text-[#EBEBF5]/35 cursor-not-allowed'
-                        : 'bg-[#1C1C1F] border-white/[0.08] text-[#EBEBF5]/85 hover:text-white hover:border-[#3B82F6]/50'
-                    }`}
-                  >
-                    <Video className={`w-3 h-3 ${hasWebcam ? 'text-[#3B82F6]' : 'text-[#EBEBF5]/35'}`} />
-                    Full Cam{fullCamCount > 0 ? ` (${fullCamCount})` : ''}
-                  </button>
-                )}
-              </div>
-            </div>
+                {/* Overlays & Privacy Quick Actions (Main) */}
+                <div className="space-y-2">
+                  <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#EBEBF5]/45">
+                    Overlays &amp; Privacy
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {onToggleBlurTool && (
+                      <button
+                        type="button"
+                        onClick={onToggleBlurTool}
+                        className={`py-1.5 px-2 rounded-lg text-[11px] font-medium border flex items-center justify-center gap-1.5 transition-colors ${
+                          blurToolActive
+                            ? 'bg-[#2580FF]/20 border-[#3B82F6] text-white'
+                            : 'bg-[#1C1C1F] border-white/[0.08] text-[#EBEBF5]/80 hover:text-white'
+                        }`}
+                      >
+                        <Lock className="w-3 h-3" />
+                        Blur Box
+                      </button>
+                    )}
+                    {onSelectCalloutTool && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onSelectCalloutTool(calloutToolKind === 'arrow' ? null : 'arrow')
+                        }
+                        className={`py-1.5 px-2 rounded-lg text-[11px] font-medium border flex items-center justify-center gap-1.5 transition-colors ${
+                          calloutToolKind === 'arrow'
+                            ? 'bg-[#2580FF]/20 border-[#3B82F6] text-white'
+                            : 'bg-[#1C1C1F] border-white/[0.08] text-[#EBEBF5]/80 hover:text-white'
+                        }`}
+                      >
+                        <ArrowUpRight className="w-3 h-3" />
+                        Arrow
+                      </button>
+                    )}
+                    {onSelectCalloutTool && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onSelectCalloutTool(calloutToolKind === 'ring' ? null : 'ring')
+                        }
+                        className={`py-1.5 px-2 rounded-lg text-[11px] font-medium border flex items-center justify-center gap-1.5 transition-colors ${
+                          calloutToolKind === 'ring'
+                            ? 'bg-[#2580FF]/20 border-[#3B82F6] text-white'
+                            : 'bg-[#1C1C1F] border-white/[0.08] text-[#EBEBF5]/80 hover:text-white'
+                        }`}
+                      >
+                        <CircleDot className="w-3 h-3" />
+                        Ring
+                      </button>
+                    )}
+                    {onSelectCalloutTool && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onSelectCalloutTool(calloutToolKind === 'badge' ? null : 'badge')
+                        }
+                        className={`py-1.5 px-2 rounded-lg text-[11px] font-medium border flex items-center justify-center gap-1.5 transition-colors ${
+                          calloutToolKind === 'badge'
+                            ? 'bg-[#2580FF]/20 border-[#3B82F6] text-white'
+                            : 'bg-[#1C1C1F] border-white/[0.08] text-[#EBEBF5]/80 hover:text-white'
+                        }`}
+                      >
+                        <Type className="w-3 h-3" />
+                        Badge
+                      </button>
+                    )}
+                    {onToggleSpotlightTool && (
+                      <button
+                        type="button"
+                        onClick={onToggleSpotlightTool}
+                        className={`col-span-2 py-1.5 px-2 rounded-lg text-[11px] font-medium border flex items-center justify-center gap-1.5 transition-colors ${
+                          spotlightToolActive
+                            ? 'bg-[#FACC15]/20 border-[#FACC15] text-white'
+                            : 'bg-[#1C1C1F] border-white/[0.08] text-[#EBEBF5]/85 hover:text-white'
+                        }`}
+                      >
+                        <Sun className="w-3 h-3 text-[#FACC15]" />
+                        Spotlight Focus{spotlightRegions.length > 0 ? ` (${spotlightRegions.length})` : ''}
+                      </button>
+                    )}
+                    {onAddFullCamAtPlayhead && (
+                      <button
+                        type="button"
+                        onClick={onAddFullCamAtPlayhead}
+                        disabled={!hasWebcam}
+                        title={hasWebcam ? 'Add Full Cam segment at playhead (~4s)' : 'No camera recorded in this clip'}
+                        className={`col-span-2 py-1.5 px-2 rounded-lg text-[11px] font-medium border flex items-center justify-center gap-1.5 transition-colors ${
+                          !hasWebcam
+                            ? 'bg-[#1C1C1F]/60 border-white/[0.05] text-[#EBEBF5]/35 cursor-not-allowed'
+                            : 'bg-[#1C1C1F] border-white/[0.08] text-[#EBEBF5]/85 hover:text-white hover:border-[#3B82F6]/50'
+                        }`}
+                      >
+                        <Video className={`w-3 h-3 ${hasWebcam ? 'text-[#3B82F6]' : 'text-[#EBEBF5]/35'}`} />
+                        Full Cam{fullCamCount > 0 ? ` (${fullCamCount})` : ''}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
 
             {/* Advanced Scene Section */}
             <AdvancedSection open={advancedTabs.scene}>
@@ -2424,6 +2450,7 @@ function EditorSidebar({
               title="Camera"
               advanced={advancedTabs.camera}
               onToggleAdvanced={() => toggleAdvancedTab('camera')}
+              hideAdvancedToggle={isNormalMode}
             />
 
             {!hasWebcam && (
@@ -2506,86 +2533,91 @@ function EditorSidebar({
                     )
                   })}
                 </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {SIDE_PRESETS.map((p) => {
-                    const active = activeWebcamAnchor === p.id
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => handleSelectPreset(p.id)}
-                        className={`py-1.5 rounded-lg text-[11px] font-medium border transition-colors ${
-                          active
-                            ? 'bg-[#163159] border-[#3B82F6]/60 text-[#3B82F6] font-semibold'
-                            : 'bg-[#0D0D0F] border-white/[0.07] text-[#EBEBF5]/60 hover:text-white'
-                        }`}
-                      >
-                        {p.label}
-                      </button>
-                    )
-                  })}
-                </div>
+                {!isNormalMode && (
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {SIDE_PRESETS.map((p) => {
+                      const active = activeWebcamAnchor === p.id
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => handleSelectPreset(p.id)}
+                          className={`py-1.5 rounded-lg text-[11px] font-medium border transition-colors ${
+                            active
+                              ? 'bg-[#163159] border-[#3B82F6]/60 text-[#3B82F6] font-semibold'
+                              : 'bg-[#0D0D0F] border-white/[0.07] text-[#EBEBF5]/60 hover:text-white'
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
               </div>
 
-              <div className="space-y-2 pt-1 border-t border-white/[0.06]">
-                <div className="flex items-center justify-between">
-                  <span className="text-[12px] text-[#EBEBF5]/75">Camera Framing</span>
-                  <button
-                    type="button"
-                    disabled={!isFramingModified}
-                    onClick={() =>
-                      onChange({
-                        ...settings,
-                        camZoom: 1.0,
-                        camPanX: 0,
-                        camPanY: 0,
-                      })
-                    }
-                    title="Reset camera framing to 1.0x centered"
-                    className={`inline-flex items-center gap-1 text-[10.5px] font-medium transition-colors ${
-                      isFramingModified
-                        ? 'text-[#3B82F6] hover:text-[#60A5FA] cursor-pointer'
-                        : 'text-[#EBEBF5]/25 cursor-default'
-                    }`}
-                  >
-                    <RotateCcw className="w-3 h-3" strokeWidth={1.75} />
-                    Reset
-                  </button>
+              {!isNormalMode && (
+                <div className="space-y-2 pt-1 border-t border-white/[0.06]">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[12px] text-[#EBEBF5]/75">Camera Framing</span>
+                    <button
+                      type="button"
+                      disabled={!isFramingModified}
+                      onClick={() =>
+                        onChange({
+                          ...settings,
+                          camZoom: 1.0,
+                          camPanX: 0,
+                          camPanY: 0,
+                        })
+                      }
+                      title="Reset camera framing to 1.0x centered"
+                      className={`inline-flex items-center gap-1 text-[10.5px] font-medium transition-colors ${
+                        isFramingModified
+                          ? 'text-[#3B82F6] hover:text-[#60A5FA] cursor-pointer'
+                          : 'text-[#EBEBF5]/25 cursor-default'
+                      }`}
+                    >
+                      <RotateCcw className="w-3 h-3" strokeWidth={1.75} />
+                      Reset
+                    </button>
+                  </div>
+                  <SliderControl
+                    label="Zoom"
+                    valueLabel={`${camZoomVal.toFixed(2)}x`}
+                    min={1.0}
+                    max={2.5}
+                    step={0.05}
+                    value={camZoomVal}
+                    onChange={(val) => update('camZoom', val)}
+                  />
+                  <SliderControl
+                    label="Pan X"
+                    valueLabel={`${camPanXVal > 0 ? `+${Math.round(camPanXVal)}` : Math.round(camPanXVal)}%`}
+                    min={-100}
+                    max={100}
+                    step={1}
+                    value={camPanXVal}
+                    centered
+                    onChange={(val) => update('camPanX', val)}
+                  />
+                  <SliderControl
+                    label="Pan Y"
+                    valueLabel={`${camPanYVal > 0 ? `+${Math.round(camPanYVal)}` : Math.round(camPanYVal)}%`}
+                    min={-100}
+                    max={100}
+                    step={1}
+                    value={camPanYVal}
+                    centered
+                    onChange={(val) => update('camPanY', val)}
+                  />
                 </div>
-                <SliderControl
-                  label="Zoom"
-                  valueLabel={`${camZoomVal.toFixed(2)}x`}
-                  min={1.0}
-                  max={2.5}
-                  step={0.05}
-                  value={camZoomVal}
-                  onChange={(val) => update('camZoom', val)}
-                />
-                <SliderControl
-                  label="Pan X"
-                  valueLabel={`${camPanXVal > 0 ? `+${Math.round(camPanXVal)}` : Math.round(camPanXVal)}%`}
-                  min={-100}
-                  max={100}
-                  step={1}
-                  value={camPanXVal}
-                  centered
-                  onChange={(val) => update('camPanX', val)}
-                />
-                <SliderControl
-                  label="Pan Y"
-                  valueLabel={`${camPanYVal > 0 ? `+${Math.round(camPanYVal)}` : Math.round(camPanYVal)}%`}
-                  min={-100}
-                  max={100}
-                  step={1}
-                  value={camPanYVal}
-                  centered
-                  onChange={(val) => update('camPanY', val)}
-                />
-              </div>
+              )}
             </div>
 
             {/* Advanced Camera Controls */}
-            <AdvancedSection open={advancedTabs.camera}>
+            {!isNormalMode && (
+              <AdvancedSection open={advancedTabs.camera}>
               <div className="space-y-3">
                 <ToggleRow
                   label="Smart Dodge"
@@ -2632,6 +2664,7 @@ function EditorSidebar({
                 )}
               </div>
             </AdvancedSection>
+            )}
           </>
         )}
 

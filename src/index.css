@@ -114,12 +114,14 @@ html[data-theme="light"] {
   }
 
   .apple-dock-capsule {
-    background: rgba(28, 28, 32, 0.84);
-    backdrop-filter: blur(32px) saturate(190%);
-    -webkit-backdrop-filter: blur(32px) saturate(190%);
+    background: rgba(20, 20, 23, 0.88);
+    backdrop-filter: blur(24px) saturate(180%);
+    -webkit-backdrop-filter: blur(24px) saturate(180%);
     border: 1px solid rgba(255, 255, 255, 0.10);
     box-shadow:
-      0 20px 50px rgba(0, 0, 0, 0.55),
+      0 1px 2px rgba(0, 0, 0, 0.35),
+      0 10px 26px -6px rgba(0, 0, 0, 0.48),
+      0 0 0 0.5px rgba(0, 0, 0, 0.55),
       inset 0 1px 0 rgba(255, 255, 255, 0.08);
   }
 
@@ -163,7 +165,14 @@ html[data-theme="light"] {
   /* Compact authentic macOS pill switch */
   .toggle {
     @apply relative inline-flex h-[22px] w-[38px] shrink-0 cursor-pointer rounded-full
-           border border-white/10 p-[2px] transition-colors duration-200 ease-out focus:outline-none;
+           border border-white/10 p-[2px] transition-colors duration-200 ease-out focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60;
+  }
+
+  .settings-modal-shell button,
+  .settings-modal-shell [role="radio"],
+  .settings-modal-shell [role="switch"],
+  .settings-modal-shell select {
+    @apply focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60;
   }
 
   .toggle-thumb {
@@ -320,11 +329,12 @@ html[data-theme="light"] .theme-teleprompter-card {
 }
 
 html[data-theme="light"] .studio-light-root .apple-dock-capsule {
-  background: rgba(248, 249, 252, 0.92) !important;
+  background: rgba(250, 250, 252, 0.92) !important;
   border-color: rgba(15, 23, 42, 0.12) !important;
   color: var(--text-primary) !important;
   box-shadow:
-    0 20px 50px rgba(15, 23, 42, 0.16),
+    0 1px 2px rgba(15, 23, 42, 0.08),
+    0 10px 26px -6px rgba(15, 23, 42, 0.16),
     inset 0 1px 0 rgba(255, 255, 255, 0.85) !important;
 }
 
@@ -552,6 +562,8 @@ html[data-theme="light"] .studio-light-root .bg-\[\#0A84FF\],
 html[data-theme="light"] .studio-light-root .bg-\[\#0A84FF\] *,
 html[data-theme="light"] .studio-light-root .bg-\[\#FF453A\],
 html[data-theme="light"] .studio-light-root .bg-\[\#FF453A\] *,
+html[data-theme="light"] .studio-light-root .bg-\[\#EF4444\],
+html[data-theme="light"] .studio-light-root .bg-\[\#EF4444\] *,
 html[data-theme="light"] .studio-light-root .bg-brand-600,
 html[data-theme="light"] .studio-light-root .bg-brand-600 *,
 html[data-theme="light"] .studio-light-root .keep-white-text,
@@ -655,4 +667,216 @@ html[data-theme="light"] .studio-light-root .theme-media-dark {
 html[data-theme="light"] input[type="range"].apple-slider::-webkit-slider-thumb {
   border: 1px solid rgba(15, 23, 42, 0.25);
   box-shadow: 0 1px 4px rgba(15, 23, 42, 0.28);
+}
+
+/* ── Live Screen Annotation Floating Studio Capsule (explicit CSS, immune to theme/Tailwind purges) ── */
+.annotate-studio-bar {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  height: 46px;
+  padding: 0 10px;
+  max-width: calc(100vw - 32px);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  border-radius: 9999px;
+  background: rgba(18, 20, 24, 0.94);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  color: #f5f5f7;
+  user-select: none;
+  box-sizing: border-box;
+}
+
+.annotate-studio-divider {
+  width: 1px;
+  height: 20px;
+  background: rgba(255, 255, 255, 0.12);
+  flex-shrink: 0;
+}
+
+.annotate-studio-group {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.annotate-studio-tool-btn {
+  height: 32px;
+  min-width: 32px;
+  padding: 0 6px;
+  border-radius: 9999px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.72);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  flex-shrink: 0;
+  cursor: pointer;
+  outline: none;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.annotate-studio-tool-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.annotate-studio-tool-btn.is-active {
+  background: #2563eb;
+  color: #ffffff;
+  box-shadow: none;
+}
+
+.annotate-studio-tool-btn:focus-visible,
+.annotate-studio-ghost-btn:focus-visible,
+.annotate-studio-seg-btn:focus-visible,
+.annotate-studio-done-btn:focus-visible,
+.annotate-studio-swatch:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px #121418, 0 0 0 3.5px rgba(37, 99, 235, 0.85);
+}
+
+.annotate-studio-swatch {
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  min-height: 18px;
+  padding: 0;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  flex-shrink: 0;
+  cursor: pointer;
+  outline: none;
+  box-sizing: border-box;
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+.annotate-studio-swatch:hover {
+  transform: scale(1.08);
+}
+
+.annotate-studio-swatch.is-selected {
+  border: none;
+  box-shadow: 0 0 0 2px #121418, 0 0 0 3.5px #ffffff;
+}
+
+.annotate-studio-ghost-btn {
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 9999px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex-shrink: 0;
+  cursor: pointer;
+  outline: none;
+  text-shadow: none;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.annotate-studio-ghost-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.annotate-studio-ghost-btn.is-icon-only {
+  width: 30px;
+  min-width: 30px;
+  padding: 0;
+}
+
+.annotate-studio-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.06);
+  flex-shrink: 0;
+}
+
+.annotate-studio-seg-btn {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 9999px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  outline: none;
+  text-shadow: none;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.annotate-studio-seg-btn:hover {
+  color: #ffffff;
+}
+
+.annotate-studio-seg-btn.is-active {
+  background: #2563eb;
+  color: #ffffff;
+  box-shadow: none;
+}
+
+.annotate-studio-done-btn {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  border: none;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex-shrink: 0;
+  cursor: pointer;
+  outline: none;
+  text-shadow: none;
+  box-shadow: none;
+  transition: background-color 120ms ease;
+}
+
+.annotate-studio-done-btn:hover {
+  background: #1d4ed8;
+}
+
+/* ── Normal Performance Mode (Low-End PC): disable heavy GPU backdrop-blur & animated glow layers ── */
+html[data-perf-mode="normal"] .backdrop-blur,
+html[data-perf-mode="normal"] .backdrop-blur-sm,
+html[data-perf-mode="normal"] .backdrop-blur-md,
+html[data-perf-mode="normal"] .backdrop-blur-lg,
+html[data-perf-mode="normal"] .backdrop-blur-xl,
+html[data-perf-mode="normal"] .backdrop-blur-2xl,
+html[data-perf-mode="normal"] .glass,
+html[data-perf-mode="normal"] .glass-elevated,
+html[data-perf-mode="normal"] .apple-dock-capsule {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
