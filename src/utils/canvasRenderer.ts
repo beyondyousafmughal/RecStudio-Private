@@ -88,17 +88,37 @@ let lastValidFrameSrc = ''
 let lastValidCamFrameCanvas: HTMLCanvasElement | null = null
 let lastValidCamFrameSrc = ''
 
+function zeroOffscreenCanvas(c: HTMLCanvasElement | null): void {
+  if (c) {
+    c.width = 0
+    c.height = 0
+  }
+}
+
 export function resetLastValidFrameCache() {
   lastValidFrameSrc = ''
   lastValidCamFrameSrc = ''
-  if (lastValidFrameCanvas) {
-    lastValidFrameCanvas.width = 0
-    lastValidFrameCanvas.height = 0
-  }
-  if (lastValidCamFrameCanvas) {
-    lastValidCamFrameCanvas.width = 0
-    lastValidCamFrameCanvas.height = 0
-  }
+  zeroOffscreenCanvas(lastValidFrameCanvas)
+  zeroOffscreenCanvas(lastValidCamFrameCanvas)
+}
+
+export function releaseRendererCaches() {
+  resetLastValidFrameCache()
+  cachedBgKey = ''
+  cachedDevShellKey = ''
+  cachedDevShellMargin = 0
+  cachedFrameShadowKey = ''
+  cachedWindowHeaderKey = ''
+  cachedWebcamShadowKey = ''
+  zeroOffscreenCanvas(cachedBgCanvas)
+  zeroOffscreenCanvas(cachedDevShellCanvas)
+  zeroOffscreenCanvas(cachedFrameShadowCanvas)
+  zeroOffscreenCanvas(cachedWindowHeaderCanvas)
+  zeroOffscreenCanvas(cachedBlurRoiCanvas)
+  zeroOffscreenCanvas(cachedWebcamShadowCanvas)
+  zeroOffscreenCanvas(cachedPerspectiveComposite)
+  zeroOffscreenCanvas(cachedCinematicBackdropCanvas)
+  zeroOffscreenCanvas(cachedPerspShadowCanvas)
 }
 
 interface ResolvedVideoSource {
@@ -290,6 +310,8 @@ let cachedWindowHeaderKey = ''
 let cachedBlurRoiCanvas: HTMLCanvasElement | null = null
 let cachedWebcamShadowCanvas: HTMLCanvasElement | null = null
 let cachedWebcamShadowKey = ''
+let cachedCinematicBackdropCanvas: HTMLCanvasElement | null = null
+let cachedPerspShadowCanvas: HTMLCanvasElement | null = null
 
 function drawCachedWebcamBubbleShadow(
   ctx: CanvasRenderingContext2D,
@@ -2527,14 +2549,46 @@ function drawMobileCinematicBackdrop(
   ctx.fillStyle = '#060608'
   ctx.fillRect(0, 0, canvasW, canvasH)
   if (videoSource && vw > 0 && vh > 0) {
-    const scale = Math.max(canvasW / vw, canvasH / vh) * 1.08
+    // Downscale into a small offscreen canvas before blurring so 4K/60fps never pays full-canvas filter cost
+    const maxDim = 320
+    const downScale = Math.min(1, maxDim / Math.max(1, Math.max(canvasW, canvasH)))
+    const smallW = Math.max(64, Math.round(canvasW * downScale))
+    const smallH = Math.max(64, Math.round(canvasH * downScale))
+    if (!cachedCinematicBackdropCanvas) {
+      cachedCinematicBackdropCanvas = document.createElement('canvas')
+    }
+    if (
+      cachedCinematicBackdropCanvas.width !== smallW ||
+      cachedCinematicBackdropCanvas.height !== smallH
+    ) {
+      cachedCinematicBackdropCanvas.width = smallW
+      cachedCinematicBackdropCanvas.height = smallH
+    }
+    const bCtx = cachedCinematicBackdropCanvas.getContext('2d')
+    const scale = Math.max(smallW / vw, smallH / vh) * 1.08
     const dw = vw * scale
     const dh = vh * scale
-    const dx = (canvasW - dw) / 2
-    const dy = (canvasH - dh) / 2
-    ctx.filter = `blur(${Math.max(8, blurPx)}px) brightness(0.45) saturate(1.15)`
-    ctx.drawImage(videoSource, dx, dy, dw, dh)
-    ctx.filter = 'none'
+    const dx = (smallW - dw) / 2
+    const dy = (smallH - dh) / 2
+    if (bCtx) {
+      bCtx.save()
+      bCtx.clearRect(0, 0, smallW, smallH)
+      const scaledBlur = Math.max(3, Math.max(8, blurPx) * downScale)
+      bCtx.filter = `blur(${scaledBlur.toFixed(1)}px) brightness(0.45) saturate(1.15)`
+      bCtx.drawImage(videoSource, dx, dy, dw, dh)
+      bCtx.filter = 'none'
+      bCtx.restore()
+      ctx.imageSmoothingEnabled = true
+      ctx.imageSmoothingQuality = 'high'
+      ctx.drawImage(cachedCinematicBackdropCanvas, 0, 0, smallW, smallH, 0, 0, canvasW, canvasH)
+    } else {
+      const fullScale = Math.max(canvasW / vw, canvasH / vh) * 1.08
+      const fdw = vw * fullScale
+      const fdh = vh * fullScale
+      ctx.filter = `blur(${Math.max(8, blurPx)}px) brightness(0.45) saturate(1.15)`
+      ctx.drawImage(videoSource, (canvasW - fdw) / 2, (canvasH - fdh) / 2, fdw, fdh)
+      ctx.filter = 'none'
+    }
   }
   const vig = ctx.createLinearGradient(0, 0, 0, canvasH)
   vig.addColorStop(0, 'rgba(5, 5, 8, 0.72)')
@@ -3502,8 +3556,15 @@ export function renderEditorFrame({
       if (!cachedBlurRoiCanvas) {
         cachedBlurRoiCanvas = document.createElement('canvas')
       }
-      if (cachedBlurRoiCanvas.width < roiW) cachedBlurRoiCanvas.width = roiW
-      if (cachedBlurRoiCanvas.height < roiH) cachedBlurRoiCanvas.height = roiH
+      if (
+        cachedBlurRoiCanvas.width < roiW ||
+        cachedBlurRoiCanvas.height < roiH ||
+        cachedBlurRoiCanvas.width > roiW * 2 ||
+        cachedBlurRoiCanvas.height > roiH * 2
+      ) {
+        cachedBlurRoiCanvas.width = roiW
+        cachedBlurRoiCanvas.height = roiH
+      }
       const roiCtx = cachedBlurRoiCanvas.getContext('2d')
 
       ctx.save()
@@ -4494,7 +4555,7 @@ function renderPerspectiveProjectedComposite(
   yaw: number,
   pitch: number
 ) {
-  const sliceW = 2
+  const sliceW = Math.max(2, Math.round(canvasW / 320))
   const cx = canvasW / 2
   const cy = canvasH / 2
   const maxWidth = canvasW
@@ -4506,17 +4567,48 @@ function renderPerspectiveProjectedComposite(
   targetCtx.imageSmoothingEnabled = true
   targetCtx.imageSmoothingQuality = 'high'
 
-  // Subtle directional studio shadow shifted toward receded edge
+  // Subtle directional studio shadow shifted toward receded edge (downscaled for fast 4K rendering)
+  const shScale = Math.min(1, 320 / Math.max(1, canvasW))
+  const shW = Math.max(32, Math.round(canvasW * shScale))
+  const shH = Math.max(32, Math.round(canvasH * shScale))
+  if (!cachedPerspShadowCanvas) {
+    cachedPerspShadowCanvas = document.createElement('canvas')
+  }
+  if (cachedPerspShadowCanvas.width !== shW || cachedPerspShadowCanvas.height !== shH) {
+    cachedPerspShadowCanvas.width = shW
+    cachedPerspShadowCanvas.height = shH
+  }
+  const shCtx = cachedPerspShadowCanvas.getContext('2d')
   targetCtx.save()
   targetCtx.globalAlpha = 0.24
-  targetCtx.filter = 'blur(18px)'
-  targetCtx.drawImage(
-    srcCanvas,
-    cx - (maxWidth * foreshortenX) / 2 + yaw * 65,
-    18 + Math.abs(pitch) * 30,
-    maxWidth * foreshortenX,
-    canvasH * 0.98
-  )
+  if (shCtx) {
+    shCtx.save()
+    shCtx.clearRect(0, 0, shW, shH)
+    shCtx.filter = `blur(${Math.max(2, 18 * shScale).toFixed(1)}px)`
+    shCtx.drawImage(srcCanvas, 0, 0, canvasW, canvasH, 0, 0, shW, shH)
+    shCtx.filter = 'none'
+    shCtx.restore()
+    targetCtx.drawImage(
+      cachedPerspShadowCanvas,
+      0,
+      0,
+      shW,
+      shH,
+      cx - (maxWidth * foreshortenX) / 2 + yaw * 65,
+      18 + Math.abs(pitch) * 30,
+      maxWidth * foreshortenX,
+      canvasH * 0.98
+    )
+  } else {
+    targetCtx.filter = 'blur(18px)'
+    targetCtx.drawImage(
+      srcCanvas,
+      cx - (maxWidth * foreshortenX) / 2 + yaw * 65,
+      18 + Math.abs(pitch) * 30,
+      maxWidth * foreshortenX,
+      canvasH * 0.98
+    )
+  }
   targetCtx.restore()
 
   for (let x = 0; x < maxWidth; x += sliceW) {

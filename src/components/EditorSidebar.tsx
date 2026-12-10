@@ -492,7 +492,7 @@ function ToggleRow({
   )
 }
 
-type AdvancedTabKey = 'scene' | 'cursor' | 'camera' | 'mobile' | 'audio'
+type AdvancedTabKey = 'scene' | 'cursor' | 'camera' | 'mobile' | 'captions' | 'audio'
 
 function InspectorTabHeader({
   title,
@@ -3207,8 +3207,9 @@ function EditorSidebar({
           <>
             <InspectorTabHeader
               title="Captions"
-              advanced={advancedTabs.mobile}
-              onToggleAdvanced={() => toggleAdvancedTab('mobile')}
+              advanced={advancedTabs.captions}
+              onToggleAdvanced={() => toggleAdvancedTab('captions')}
+              hideAdvancedToggle={isNormalMode}
             />
 
             {!groqConfigured ? (
@@ -3588,7 +3589,8 @@ function EditorSidebar({
             </div>
 
             {/* Advanced Captions Styling & Inline Editor */}
-            <AdvancedSection open={advancedTabs.mobile}>
+            {!isNormalMode && (
+            <AdvancedSection open={advancedTabs.captions}>
               <div className="space-y-2.5">
                 <div className="grid grid-cols-2 gap-1.5">
                   <input
@@ -3804,6 +3806,7 @@ function EditorSidebar({
                 )}
               </div>
             </AdvancedSection>
+            )}
           </>
         )}
 
@@ -3814,6 +3817,7 @@ function EditorSidebar({
               title="Audio"
               advanced={advancedTabs.audio}
               onToggleAdvanced={() => toggleAdvancedTab('audio')}
+              hideAdvancedToggle={isNormalMode}
             />
 
             {/* Voice Enhancer (Main) */}
@@ -3921,6 +3925,7 @@ function EditorSidebar({
             </div>
 
             {/* Advanced Audio Controls (Ducking, Loop, Fades, Silence Trim) */}
+            {!isNormalMode && (
             <AdvancedSection open={advancedTabs.audio}>
               {musicConfig && onUpdateMusicConfig && (
                 <div className="space-y-2.5">
@@ -3999,6 +4004,7 @@ function EditorSidebar({
                 </div>
               )}
             </AdvancedSection>
+            )}
           </>
         )}
 

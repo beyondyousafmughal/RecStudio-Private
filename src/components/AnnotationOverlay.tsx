@@ -165,6 +165,13 @@ export default function AnnotationOverlay() {
       .catch(() => {})
 
     const unsubMode = window.electronAPI?.onAnnotationMode?.((payload) => {
+      if (payload.reset) {
+        itemsRef.current = []
+        activeItemRef.current = null
+        nextStepRef.current = 1
+        setNextStepNum(1)
+        wakeRenderRef.current?.()
+      }
       setActive(Boolean(payload.active))
       if (!payload.active) {
         activeItemRef.current = null
@@ -208,6 +215,7 @@ export default function AnnotationOverlay() {
       canvas.width = Math.max(1, Math.floor(window.innerWidth * dpr))
       canvas.height = Math.max(1, Math.floor(window.innerHeight * dpr))
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      wakeRenderRef.current?.()
     }
     resize()
     window.addEventListener('resize', resize)
@@ -386,7 +394,8 @@ export default function AnnotationOverlay() {
         drawShape(activeItemRef.current, 1)
       }
 
-      if (remaining.length > 0 || activeItemRef.current) {
+      const hasFading = remaining.some((s) => s.mode === 'fade')
+      if (hasFading || activeItemRef.current) {
         rafId = requestAnimationFrame(render)
       } else {
         rafRunning = false

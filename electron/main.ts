@@ -248,8 +248,10 @@ interface FfmpegCaptureSession {
   currentProc: ChildProcess | null
   currentSegPath: string | null
   segIndex: number
+  pendingTransition?: Promise<void> | null
 }
 let ffmpegCapture: FfmpegCaptureSession | null = null
+let recordingSessionToken = 0
 
 function getAppSettingsFilePath(): string {
   return path.join(app.getPath('userData'), 'settings.json')
@@ -726,6 +728,8 @@ let activeExport: {
   exportsDir: string
   stderr: string
   cancelled: boolean
+  exited?: boolean
+  spawnError?: Error | null
   startedAtMs: number
   encoderName: string
   durationSec: number
@@ -1092,6 +1096,7 @@ function lockTelemetryFrameZero(frameZeroAt = Date.now()) {
 }
 
 function startMouseTracker(fromDock = false): Promise<void> {
+  stopMouseTracker()
   mouseEvents = []
   pendingRawTelemetry = []
   liveAnnotations = []
@@ -1465,8 +1470,8 @@ function closeTeleprompterWindow(destroy = false) {
 }
 
 // ── Live Screen Laser Pen / Annotation Overlay (hidden toolbar/strokes via contentProtection) ──
-function broadcastAnnotateMode(active: boolean) {
-  safeSend(annotateWindow, 'annotate:mode', { active })
+function broadcastAnnotateMode(active: boolean, reset = false) {
+  safeSend(annotateWindow, 'annotate:mode', reset ? { active, reset: true } : { active })
   safeSend(dockWindow, 'annotate:mode', { active })
   safeSend(hudWindow, 'annotate:mode', { active })
 }
@@ -1955,6 +1960,23 @@ function createWindow() {
 
   mainWindow.webContents.on('render-process-gone', (_event, details) => {
     writeCrashLog('render-process-gone', `${details.reason} (exitCode=${details.exitCode})`)
+    closeAllExportDecoders()
+    if (activeExport) {
+      const staleExport = activeExport
+      activeExport = null
+      staleExport.cancelled = true
+      isExportCancelled = true
+      terminateChildProcess(staleExport.proc, true)
+      if (staleExport.tempAudioPath) {
+        safeUnlinkWithRetry(staleExport.tempAudioPath).catch(() => {})
+      }
+      if (staleExport.tempSfxPath) {
+        safeUnlinkWithRetry(staleExport.tempSfxPath).catch(() => {})
+      }
+      if (staleExport.outputPath) {
+        safeUnlinkWithRetry(staleExport.outputPath).catch(() => {})
+      }
+    }
     if (isQuitting) return
     if (details.reason !== 'clean-exit') {
       try {
@@ -2170,10 +2192,73 @@ if (gotSingleInstanceLock) {
   })
 }
 
-app.on('before-quit', () => {
+let didCleanupBeforeExit = false
+
+function cleanupBeforeExit(): void {
+  if (didCleanupBeforeExit) return
+  didCleanupBeforeExit = true
   isQuitting = true
-  stopMouseTracker()
-  killAllChildProcesses()
+  isExportCancelled = true
+  try { stopMouseTracker() } catch { /* ignore */ }
+  try { unregisterRecordingAnnotateShortcut() } catch { /* ignore */ }
+  try { unregisterRecordingFullCamShortcut() } catch { /* ignore */ }
+  try { globalShortcut.unregisterAll() } catch { /* ignore */ }
+  try { closeAllExportDecoders() } catch { /* ignore */ }
+  if (activeExport) {
+    const exp = activeExport
+    activeExport = null
+    exp.cancelled = true
+    try { terminateChildProcess(exp.proc, true) } catch { /* ignore */ }
+    for (const p of [exp.tempAudioPath, exp.tempSfxPath, !exp.exited ? exp.outputPath : null]) {
+      try {
+        if (p && fs.existsSync(p)) fs.unlinkSync(p)
+      } catch {
+        // ignore
+      }
+    }
+  }
+  if (ffmpegCapture) {
+    const cap = ffmpegCapture
+    ffmpegCapture = null
+    if (cap.currentProc) {
+      try { terminateChildProcess(cap.currentProc, true) } catch { /* ignore */ }
+    }
+    const toDelete = [...cap.segments]
+    if (cap.currentSegPath) toDelete.push(cap.currentSegPath)
+    for (const p of toDelete) {
+      try {
+        if (p && fs.existsSync(p)) fs.unlinkSync(p)
+      } catch {
+        // ignore
+      }
+    }
+  }
+  closeHudWindow(true)
+  closeTeleprompterWindow(true)
+  closeAnnotateWindow(true)
+  try {
+    if (pickerWindow && !pickerWindow.isDestroyed()) pickerWindow.close()
+  } catch {
+    // ignore
+  }
+  try {
+    if (dockWindow && !dockWindow.isDestroyed()) dockWindow.close()
+  } catch {
+    // ignore
+  }
+  try { killAllChildProcesses() } catch { /* ignore */ }
+  if (tray) {
+    try {
+      tray.destroy()
+    } catch {
+      // ignore
+    }
+    tray = null
+  }
+}
+
+app.on('before-quit', () => {
+  cleanupBeforeExit()
 })
 
 app.on('will-quit', () => {
@@ -2183,31 +2268,10 @@ app.on('will-quit', () => {
 })
 
 app.on('window-all-closed', () => {
-  // Never quit during recording, stop/finalization transitions, or tray/dock lifecycle unless explicit quit
-  if (!isQuitting || isRecordingActive || isStoppingRecording) {
+  if (!isQuitting) {
     return
   }
-  stopMouseTracker()
-  if (ffmpegCapture) {
-    cleanupFfmpegTempFiles(ffmpegCapture)
-    ffmpegCapture = null
-  }
-  closeHudWindow(true)
-  closeTeleprompterWindow(true)
-  closeAnnotateWindow(true)
-  unregisterRecordingAnnotateShortcut()
-  unregisterRecordingFullCamShortcut()
-  if (pickerWindow && !pickerWindow.isDestroyed()) pickerWindow.close()
-  if (dockWindow && !dockWindow.isDestroyed()) dockWindow.close()
-  if (activeExport) {
-    terminateChildProcess(activeExport.proc, true)
-    activeExport = null
-  }
-  killAllChildProcesses()
-  if (tray) {
-    tray.destroy()
-    tray = null
-  }
+  cleanupBeforeExit()
   if (process.platform !== 'darwin') app.quit()
 })
 
@@ -3130,11 +3194,19 @@ ipcMain.handle(
           webcamEnabled?: boolean
         }
   ) => {
+    if (isRecordingActive || isStoppingRecording) {
+      return { ok: false, mode: 'fallback' as const, nativeCursorHidden: false }
+    }
+    const sessionToken = ++recordingSessionToken
+
     const outputDir = typeof payload === 'string' ? payload : payload.outputDir
     const fromDock = typeof payload === 'object' && Boolean(payload?.fromDock)
     const metaObj = typeof payload === 'object' ? payload : undefined
 
     const basePhysRect = await resolveCapturePhysicalRect(metaObj?.sourceId, metaObj?.displayId)
+    if (sessionToken !== recordingSessionToken) {
+      return { ok: false, mode: 'fallback' as const, nativeCursorHidden: false }
+    }
     const capRect = normalizeCaptureRectForGdi(basePhysRect, metaObj?.cropRect ?? null)
 
     if (!fs.existsSync(outputDir)) {
@@ -3144,6 +3216,9 @@ ipcMain.handle(
     if (ffmpegCapture) {
       await cleanupFfmpegTempFiles(ffmpegCapture)
       ffmpegCapture = null
+    }
+    if (sessionToken !== recordingSessionToken) {
+      return { ok: false, mode: 'fallback' as const, nativeCursorHidden: false }
     }
 
     let mode: 'ffmpeg' | 'fallback' = 'fallback'
@@ -3165,10 +3240,15 @@ ipcMain.handle(
     applyAppBehaviorSettings()
     // Pre-start & confirm mouse hook is ready BEFORE FFmpeg begins capturing Frame-0
     await startMouseTracker(fromDock)
+    if (sessionToken !== recordingSessionToken || !isRecordingActive) {
+      stopMouseTracker()
+      return { ok: false, mode: 'fallback' as const, nativeCursorHidden: false }
+    }
     registerRecordingAnnotateShortcut()
     if (metaObj?.webcamEnabled) {
       registerRecordingFullCamShortcut()
     }
+    broadcastAnnotateMode(false, true)
     broadcastAnnotationTransform()
     broadcastFullCamState()
 
@@ -3178,6 +3258,13 @@ ipcMain.handle(
     if (shouldTryFfmpeg) {
       const stamp = `${Date.now()}`
       const segRes = await spawnFfmpegGdiSegment(outputDir, stamp, 0, capRect, true, requestedFps)
+      if (sessionToken !== recordingSessionToken || !isRecordingActive) {
+        if (segRes.proc) terminateChildProcess(segRes.proc, true)
+        if (segRes.segPath) {
+          try { if (fs.existsSync(segRes.segPath)) fs.unlinkSync(segRes.segPath) } catch { /* ignore */ }
+        }
+        return { ok: false, mode: 'fallback' as const, nativeCursorHidden: false }
+      }
       if (segRes.ok && segRes.proc) {
         ffmpegCapture = {
           active: true,
@@ -3189,6 +3276,7 @@ ipcMain.handle(
           currentProc: segRes.proc,
           currentSegPath: segRes.segPath,
           segIndex: 0,
+          pendingTransition: null,
         }
         mode = 'ffmpeg'
         nativeCursorHidden = true
@@ -3302,34 +3390,73 @@ ipcMain.handle('annotate:clearHeld', () => {
 
 // Pause/Resume telemetry timestamp tracking + FFmpeg segment lifecycle
 ipcMain.handle('recorder:setPaused', async (_e, paused: boolean) => {
+  const session = ffmpegCapture
+  if (session?.pendingTransition) {
+    await session.pendingTransition.catch(() => {})
+  }
+  const activeSession = ffmpegCapture
+  const sessionToken = recordingSessionToken
+
   if (paused && !isRecordingPaused) {
     isRecordingPaused = true
     pauseStartedAt = Date.now()
-    if (ffmpegCapture?.active && ffmpegCapture.currentProc) {
-      const proc = ffmpegCapture.currentProc
-      const segPath = ffmpegCapture.currentSegPath
-      ffmpegCapture.currentProc = null
-      ffmpegCapture.currentSegPath = null
-      await gracefulStopFfmpegSegment(proc)
-      if (segPath) ffmpegCapture.segments.push(segPath)
+    if (activeSession?.active && activeSession.currentProc) {
+      const proc = activeSession.currentProc
+      const segPath = activeSession.currentSegPath
+      activeSession.currentProc = null
+      activeSession.currentSegPath = null
+      const transition = (async () => {
+        await gracefulStopFfmpegSegment(proc)
+        if (segPath) activeSession.segments.push(segPath)
+      })()
+      activeSession.pendingTransition = transition
+      try {
+        await transition
+      } finally {
+        if (activeSession.pendingTransition === transition) {
+          activeSession.pendingTransition = null
+        }
+      }
     }
   } else if (!paused && isRecordingPaused) {
     totalPausedMs += Math.max(0, Date.now() - pauseStartedAt)
     isRecordingPaused = false
     pauseStartedAt = 0
-    if (ffmpegCapture?.active) {
-      ffmpegCapture.segIndex += 1
-      const res = await spawnFfmpegGdiSegment(
-        ffmpegCapture.outputDir,
-        ffmpegCapture.stamp,
-        ffmpegCapture.segIndex,
-        ffmpegCapture.capRect,
-        false,
-        ffmpegCapture.captureFps
-      )
-      if (res.ok && res.proc) {
-        ffmpegCapture.currentProc = res.proc
-        ffmpegCapture.currentSegPath = res.segPath
+    if (activeSession?.active) {
+      activeSession.segIndex += 1
+      const transition = (async () => {
+        const res = await spawnFfmpegGdiSegment(
+          activeSession.outputDir,
+          activeSession.stamp,
+          activeSession.segIndex,
+          activeSession.capRect,
+          false,
+          activeSession.captureFps
+        )
+        if (
+          ffmpegCapture === activeSession &&
+          sessionToken === recordingSessionToken &&
+          isRecordingActive &&
+          !isRecordingPaused
+        ) {
+          if (res.ok && res.proc) {
+            activeSession.currentProc = res.proc
+            activeSession.currentSegPath = res.segPath
+          }
+        } else {
+          if (res.proc) terminateChildProcess(res.proc, true)
+          if (res.segPath) {
+            try { if (fs.existsSync(res.segPath)) fs.unlinkSync(res.segPath) } catch { /* ignore */ }
+          }
+        }
+      })()
+      activeSession.pendingTransition = transition
+      try {
+        await transition
+      } finally {
+        if (activeSession.pendingTransition === transition) {
+          activeSession.pendingTransition = null
+        }
       }
     }
   }
@@ -3427,11 +3554,13 @@ ipcMain.handle(
     }
 
     isStoppingRecording = true
+    recordingSessionToken += 1
     activeStopPromise = (async () => {
       try {
         try { stopMouseTracker() } catch (e) { console.warn('[Stop] stopMouseTracker error:', e) }
         try { unregisterRecordingAnnotateShortcut() } catch (e) { console.warn('[Stop] unregisterShortcut error:', e) }
         try { unregisterRecordingFullCamShortcut() } catch (e) { console.warn('[Stop] unregisterFullCamShortcut error:', e) }
+        broadcastAnnotateMode(false, true)
         if (annotateWindow && !annotateWindow.isDestroyed()) {
           try {
             annotateWindow.setIgnoreMouseEvents(true, { forward: true })
@@ -3440,6 +3569,9 @@ ipcMain.handle(
           }
         }
 
+        if (ffmpegCapture?.pendingTransition) {
+          await ffmpegCapture.pendingTransition.catch(() => {})
+        }
         const activeFfmpeg = ffmpegCapture
         ffmpegCapture = null
 
@@ -3558,30 +3690,35 @@ ipcMain.handle(
           JSON.stringify(finalizedFullCamSegments)
         )
 
-        fs.writeFileSync(
+        await fs.promises.writeFile(
           eventsPath,
-          JSON.stringify(
-            {
-              recordingStart: recordingStartTime,
-              durationMs,
-              screenWidth: capW || primary.bounds.width,
-              screenHeight: capH || primary.bounds.height,
-              nativeCursorHidden: cursorHiddenFlag,
-              camPath,
-              events: mouseEvents,
-              liveAnnotations: finalizedLiveAnnotations,
-              fullCamSegments: finalizedFullCamSegments,
-            },
-            null,
-            2
-          )
+          JSON.stringify({
+            recordingStart: recordingStartTime,
+            durationMs,
+            screenWidth: capW || primary.bounds.width,
+            screenHeight: capH || primary.bounds.height,
+            nativeCursorHidden: cursorHiddenFlag,
+            camPath,
+            events: mouseEvents,
+            liveAnnotations: finalizedLiveAnnotations,
+            fullCamSegments: finalizedFullCamSegments,
+          }),
+          'utf-8'
         )
+        mouseEvents = []
+        liveAnnotations = []
+        pendingRawTelemetry = []
+        recordingStartTime = 0
 
         // Ensure & show Main Studio Window FIRST before hiding overlays, then open Editor
         openRecordingInEditor({ videoPath, eventsPath, camPath })
 
         return { videoPath, eventsPath, camPath, fromDock: Boolean(fromDock) }
       } catch (stopErr) {
+        mouseEvents = []
+        liveAnnotations = []
+        pendingRawTelemetry = []
+        recordingStartTime = 0
         writeCrashLog('recorder:stop', stopErr)
         if (mainWindow && !mainWindow.isDestroyed()) {
           showAndFocusWindow()
@@ -3604,14 +3741,23 @@ ipcMain.handle(
 
 // Ensure state & window recover cleanly if recording fails before stop
 ipcMain.handle('recorder:abort', async (_e, fromDock = false) => {
+  recordingSessionToken += 1
   isStoppingRecording = false
   try { stopMouseTracker() } catch { /* ignore */ }
+  if (ffmpegCapture?.pendingTransition) {
+    try { await ffmpegCapture.pendingTransition } catch { /* ignore */ }
+  }
   if (ffmpegCapture) {
     try { await cleanupFfmpegTempFiles(ffmpegCapture) } catch { /* ignore */ }
     ffmpegCapture = null
   }
+  mouseEvents = []
+  liveAnnotations = []
+  pendingRawTelemetry = []
+  recordingStartTime = 0
   try { unregisterRecordingAnnotateShortcut() } catch { /* ignore */ }
   try { unregisterRecordingFullCamShortcut() } catch { /* ignore */ }
+  broadcastAnnotateMode(false, true)
   isRecordingActive = false
   isRecordingPaused = false
   recordingStartTimeMs = 0
@@ -4085,6 +4231,59 @@ ipcMain.handle('settings:checkUpdates', async (_e, channel: 'stable' | 'beta' = 
   }
 })
 
+async function readEventsHeaderFast(eventsPath: string): Promise<{
+  durationMs?: number
+  camPath?: string | null
+  displayName?: string | null
+}> {
+  let fh: fs.promises.FileHandle | null = null
+  try {
+    fh = await fs.promises.open(eventsPath, 'r')
+    const stat = await fh.stat()
+    if (stat.size <= 64 * 1024) {
+      const full = await fh.readFile('utf-8')
+      const parsed = JSON.parse(full)
+      return {
+        durationMs: typeof parsed?.durationMs === 'number' && Number.isFinite(parsed.durationMs) ? parsed.durationMs : undefined,
+        camPath: typeof parsed?.camPath === 'string' ? parsed.camPath : null,
+        displayName: typeof parsed?.displayName === 'string' ? parsed.displayName : null,
+      }
+    }
+    const headerSize = Math.min(8192, stat.size)
+    const buf = Buffer.allocUnsafe(headerSize)
+    const { bytesRead } = await fh.read(buf, 0, headerSize, 0)
+    const head = buf.toString('utf-8', 0, bytesRead)
+    const durMatch = /"durationMs"\s*:\s*([0-9]+(?:\.[0-9]+)?)/.exec(head)
+    const camMatch = /"camPath"\s*:\s*("(?:\\.|[^"\\])*")/.exec(head)
+    const nameMatch = /"displayName"\s*:\s*("(?:\\.|[^"\\])*")/.exec(head)
+    let durationMs = durMatch ? Number(durMatch[1]) : undefined
+    let camPath: string | null | undefined = undefined
+    let displayName: string | null | undefined = undefined
+    if (camMatch) {
+      try { camPath = JSON.parse(camMatch[1]) } catch { camPath = null }
+    }
+    if (nameMatch) {
+      try { displayName = JSON.parse(nameMatch[1]) } catch { displayName = null }
+    }
+    if (durationMs === undefined && stat.size < 12 * 1024 * 1024) {
+      const full = await fh.readFile('utf-8')
+      const parsed = JSON.parse(full)
+      durationMs = typeof parsed?.durationMs === 'number' && Number.isFinite(parsed.durationMs) ? parsed.durationMs : undefined
+      if (camPath === undefined) camPath = typeof parsed?.camPath === 'string' ? parsed.camPath : null
+      if (displayName === undefined) displayName = typeof parsed?.displayName === 'string' ? parsed.displayName : null
+    }
+    return {
+      durationMs: typeof durationMs === 'number' && Number.isFinite(durationMs) ? durationMs : undefined,
+      camPath: camPath ?? null,
+      displayName: displayName ?? null,
+    }
+  } catch {
+    return {}
+  } finally {
+    await fh?.close().catch(() => {})
+  }
+}
+
 // List saved & imported projects in active, fallback, and legacy recordings folders for the Studio Library
 ipcMain.handle('recordings:list', async () => {
   const primaryDir = getDefaultRecordingsDir()
@@ -4114,9 +4313,13 @@ ipcMain.handle('recordings:list', async () => {
   }> = []
 
   for (const dir of scanDirs) {
-    if (!fs.existsSync(dir)) continue
+    let entries: fs.Dirent[]
+    try {
+      entries = await fs.promises.readdir(dir, { withFileTypes: true })
+    } catch {
+      continue
+    }
     const thumbsDir = path.join(dir, '.thumbs')
-    const entries = fs.readdirSync(dir, { withFileTypes: true })
 
     for (const entry of entries) {
       if (!entry.isFile()) continue
@@ -4138,46 +4341,63 @@ ipcMain.handle('recordings:list', async () => {
 
       let stat: fs.Stats
       try {
-        stat = fs.statSync(videoPath)
+        stat = await fs.promises.stat(videoPath)
       } catch {
         continue
       }
 
       let durationMs = 0
-      let camPath: string | null = fs.existsSync(defaultCamPath) ? defaultCamPath : null
+      let camPath: string | null = null
+      try {
+        await fs.promises.access(defaultCamPath)
+        camPath = defaultCamPath
+      } catch {
+        camPath = null
+      }
       let displayTitle: string | null = null
       let lastEditedMs = stat.mtimeMs
 
-      if (fs.existsSync(eventsPath)) {
-        try {
-          const parsed = JSON.parse(fs.readFileSync(eventsPath, 'utf-8'))
-          if (typeof parsed?.durationMs === 'number' && Number.isFinite(parsed.durationMs)) {
-            durationMs = parsed.durationMs
-          }
-          if (typeof parsed?.camPath === 'string' && fs.existsSync(parsed.camPath)) {
-            camPath = parsed.camPath
-          }
-          if (typeof parsed?.displayName === 'string' && parsed.displayName.trim()) {
-            displayTitle = parsed.displayName.trim()
-          }
-          const evStat = fs.statSync(eventsPath)
-          lastEditedMs = Math.max(lastEditedMs, evStat.mtimeMs)
-        } catch {
-          // ignore malformed json
+      try {
+        const evStat = await fs.promises.stat(eventsPath)
+        lastEditedMs = Math.max(lastEditedMs, evStat.mtimeMs)
+        const parsed = await readEventsHeaderFast(eventsPath)
+        if (typeof parsed.durationMs === 'number' && Number.isFinite(parsed.durationMs)) {
+          durationMs = parsed.durationMs
         }
+        if (typeof parsed.camPath === 'string' && parsed.camPath) {
+          try {
+            await fs.promises.access(parsed.camPath)
+            camPath = parsed.camPath
+          } catch {
+            // ignore missing camPath
+          }
+        }
+        if (typeof parsed.displayName === 'string' && parsed.displayName.trim()) {
+          displayTitle = parsed.displayName.trim()
+        }
+      } catch {
+        // ignore missing or malformed events json
       }
 
-      if (fs.existsSync(projectPath)) {
-        try {
-          const proj = JSON.parse(fs.readFileSync(projectPath, 'utf-8'))
+      try {
+        const pStat = await fs.promises.stat(projectPath)
+        lastEditedMs = Math.max(lastEditedMs, pStat.mtimeMs)
+        if (pStat.size < 4 * 1024 * 1024) {
+          const proj = JSON.parse(await fs.promises.readFile(projectPath, 'utf-8'))
           if (typeof proj?.projectTitle === 'string' && proj.projectTitle.trim()) {
             displayTitle = proj.projectTitle.trim()
           }
-          const pStat = fs.statSync(projectPath)
-          lastEditedMs = Math.max(lastEditedMs, pStat.mtimeMs)
-        } catch {
-          // ignore malformed project json
         }
+      } catch {
+        // ignore missing or malformed project json
+      }
+
+      let hasThumb = false
+      try {
+        await fs.promises.access(thumbPath)
+        hasThumb = true
+      } catch {
+        hasThumb = false
       }
 
       items.push({
@@ -4187,13 +4407,13 @@ ipcMain.handle('recordings:list', async () => {
         eventsPath,
         camPath,
         videoUrl: toMediaUrl(videoPath),
-        thumbnailUrl: fs.existsSync(thumbPath) ? toMediaUrl(thumbPath) : null,
+        thumbnailUrl: hasThumb ? toMediaUrl(thumbPath) : null,
         folder: dir,
         createdAtMs: stat.birthtimeMs || stat.mtimeMs,
         lastEditedMs,
         durationMs,
         sizeBytes: stat.size,
-        hasWebcam: Boolean(camPath && fs.existsSync(camPath)),
+        hasWebcam: Boolean(camPath),
         displayTitle,
       })
     }
@@ -5445,7 +5665,7 @@ ipcMain.handle(
     if (shouldRestart) {
       if (app.isPackaged) {
         setTimeout(() => {
-          isQuitting = true
+          cleanupBeforeExit()
           app.relaunch()
           app.exit(0)
         }, 120)
@@ -5587,30 +5807,19 @@ ipcMain.handle(
   ) => {
     isExportCancelled = false
     if (activeExport) {
-      activeExport.cancelled = true
-      terminateChildProcess(activeExport.proc, true)
-      if (activeExport.outputPath && fs.existsSync(activeExport.outputPath)) {
-        try {
-          fs.unlinkSync(activeExport.outputPath)
-        } catch {
-          // ignore
-        }
-      }
-      if (activeExport.tempAudioPath && fs.existsSync(activeExport.tempAudioPath)) {
-        try {
-          fs.unlinkSync(activeExport.tempAudioPath)
-        } catch {
-          // ignore
-        }
-      }
-      if (activeExport.tempSfxPath && fs.existsSync(activeExport.tempSfxPath)) {
-        try {
-          fs.unlinkSync(activeExport.tempSfxPath)
-        } catch {
-          // ignore
-        }
-      }
+      const prevExport = activeExport
       activeExport = null
+      prevExport.cancelled = true
+      terminateChildProcess(prevExport.proc, true)
+      if (prevExport.outputPath) {
+        await safeUnlinkWithRetry(prevExport.outputPath).catch(() => {})
+      }
+      if (prevExport.tempAudioPath) {
+        await safeUnlinkWithRetry(prevExport.tempAudioPath).catch(() => {})
+      }
+      if (prevExport.tempSfxPath) {
+        await safeUnlinkWithRetry(prevExport.tempSfxPath).catch(() => {})
+      }
     }
 
     const ffmpegBin = getFfmpegBinary()
@@ -5634,149 +5843,155 @@ ipcMain.handle(
     }
 
     let tempAudioPath: string | null = null
-    if (audioWav && audioWav.byteLength > 0) {
-      tempAudioPath = path.join(exportsDir, `.tmp_audio_${tempStamp}.wav`)
-      fs.writeFileSync(tempAudioPath, Buffer.from(audioWav))
-    }
-
     let tempSfxPath: string | null = null
-    if (sfxWav && sfxWav.byteLength > 0) {
-      tempSfxPath = path.join(exportsDir, `.tmp_sfx_${tempStamp}.wav`)
-      fs.writeFileSync(tempSfxPath, Buffer.from(sfxWav))
-    }
-
-    const normalMode = isNormalPerformanceMode()
-    const safeFps = Math.max(1, Math.min(normalMode ? 30 : 120, Math.round(fps || 30)))
-    const isPreEncodedH264 = videoInputMode === 'h264'
-    const shouldUseGpu = normalMode
-      ? false
-      : typeof useGpu === 'boolean'
-      ? useGpu
-      : isHardwareAccelerationEnabled()
-    const normalCpuArgs = getExportEncoderArgs('libx264', getSafeNormalCpuThreads())
-    const probe = isPreEncodedH264
-      ? {
-          available: true,
-          encoder: 'webcodecs_h264',
-          label: encoderLabelOverride || 'WebCodecs (H.264)',
-          encoderArgs: [
-            '-c:v', 'copy',
-            '-bsf:v', `setts=dts=N/(${safeFps}*TB):pts=N/(${safeFps}*TB)`,
-            '-video_track_timescale', '90000',
-          ],
-        }
-      : shouldUseGpu
-      ? await probeGpuEncoder(ffmpegBin)
-      : {
-          available: false,
-          encoder: 'libx264' as const,
-          label: normalMode ? `CPU (x264 · ${getSafeNormalCpuThreads()}t)` : 'CPU (x264)',
-          encoderArgs: normalMode ? normalCpuArgs : CPU_ENCODER_ARGS,
-        }
-
-    const sourceAudioInfo =
-      !tempAudioPath && (audioWav === undefined || copySourceAudio)
-        ? await probeAudioStreamInfo(ffmpegBin, videoPath)
-        : { hasAudio: false, isAac: false }
-    const hasMainAudio = Boolean(tempAudioPath) || sourceAudioInfo.hasAudio
-    const hasSfxAudio = Boolean(tempSfxPath)
-    const canCopyAudioDirectly =
-      Boolean(copySourceAudio) &&
-      !tempAudioPath &&
-      !hasSfxAudio &&
-      !voiceEnhancerEnabled &&
-      sourceAudioInfo.hasAudio &&
-      sourceAudioInfo.isAac
-
-    const args: string[] = isPreEncodedH264
-      ? [
-          '-y',
-          '-r', String(safeFps),
-          '-f', 'h264',
-          '-i', 'pipe:0',
-        ]
-      : [
-          '-y',
-          '-f', 'image2pipe',
-          '-vcodec', 'mjpeg',
-          '-framerate', String(safeFps),
-          '-i', 'pipe:0',
-        ]
-
-    if (hasMainAudio && hasSfxAudio && tempSfxPath) {
-      const mainSrc = tempAudioPath ?? videoPath
-      args.push('-i', mainSrc, '-i', tempSfxPath)
-      const enhanceFilter = voiceEnhancerEnabled
-        ? 'highpass=f=80,afftdn=nf=-25,acompressor=threshold=-18dB:ratio=3:attack=5:release=50'
-        : 'anull'
-      args.push(
-        '-filter_complex',
-        `[1:a]${enhanceFilter}[a1];[2:a]anull[a2];[a1][a2]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0[aout]`,
-        '-map', '0:v:0',
-        '-map', '[aout]'
-      )
-    } else if (hasMainAudio) {
-      if (tempAudioPath) {
-        args.push('-i', tempAudioPath, '-map', '0:v:0', '-map', '1:a:0')
-      } else {
-        args.push('-i', videoPath, '-map', '0:v:0', '-map', '1:a?')
-      }
-      if (voiceEnhancerEnabled) {
-        args.push(
-          '-af',
-          'highpass=f=80,afftdn=nf=-25,acompressor=threshold=-18dB:ratio=3:attack=5:release=50'
-        )
-      }
-    } else if (hasSfxAudio && tempSfxPath) {
-      args.push('-i', tempSfxPath, '-map', '0:v:0', '-map', '1:a:0')
-    } else {
-      args.push('-map', '0:v:0')
-    }
-
-    const chosenEncoderArgs = probe.encoderArgs ?? CPU_ENCODER_ARGS
-    args.push(...chosenEncoderArgs)
-    if (!isPreEncodedH264) {
-      args.push('-r', String(safeFps), '-vsync', 'cfr', '-video_track_timescale', '90000')
-    }
-
-    if (hasMainAudio || hasSfxAudio) {
-      if (canCopyAudioDirectly) {
-        args.push('-c:a', 'copy')
-      } else {
-        args.push('-c:a', 'aac', '-b:a', '192k')
-      }
-    }
-
-    args.push('-movflags', '+faststart', '-shortest', outputPath)
-
     const cleanupTempAudio = () => {
       if (tempAudioPath && fs.existsSync(tempAudioPath)) {
         try {
           fs.unlinkSync(tempAudioPath)
         } catch {
-          // ignore
+          safeUnlinkWithRetry(tempAudioPath).catch(() => {})
         }
       }
       if (tempSfxPath && fs.existsSync(tempSfxPath)) {
         try {
           fs.unlinkSync(tempSfxPath)
         } catch {
-          // ignore
+          safeUnlinkWithRetry(tempSfxPath).catch(() => {})
         }
       }
     }
 
-    const startedAtMs = Date.now()
-    const proc = spawn(ffmpegBin, args, { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true })
-    trackChildProcess(proc)
-    let stderrBuf = ''
-    proc.stderr?.on('data', (chunk: Buffer) => {
-      stderrBuf += chunk.toString()
-      if (stderrBuf.length > 8000) {
-        stderrBuf = stderrBuf.slice(-8000)
+    let proc: ChildProcess
+    let probe: {
+      available: boolean
+      encoder: string
+      label: string
+      encoderArgs?: string[]
+    }
+    try {
+      if (audioWav && audioWav.byteLength > 0) {
+        tempAudioPath = path.join(exportsDir, `.tmp_audio_${tempStamp}.wav`)
+        fs.writeFileSync(tempAudioPath, Buffer.from(audioWav))
       }
-    })
 
+      if (sfxWav && sfxWav.byteLength > 0) {
+        tempSfxPath = path.join(exportsDir, `.tmp_sfx_${tempStamp}.wav`)
+        fs.writeFileSync(tempSfxPath, Buffer.from(sfxWav))
+      }
+
+      const normalMode = isNormalPerformanceMode()
+      const safeFps = Math.max(1, Math.min(normalMode ? 30 : 120, Math.round(fps || 30)))
+      const isPreEncodedH264 = videoInputMode === 'h264'
+      const shouldUseGpu = normalMode
+        ? false
+        : typeof useGpu === 'boolean'
+        ? useGpu
+        : isHardwareAccelerationEnabled()
+      const normalCpuArgs = getExportEncoderArgs('libx264', getSafeNormalCpuThreads())
+      probe = isPreEncodedH264
+        ? {
+            available: true,
+            encoder: 'webcodecs_h264',
+            label: encoderLabelOverride || 'WebCodecs (H.264)',
+            encoderArgs: [
+              '-c:v', 'copy',
+              '-bsf:v', `setts=dts=N/(${safeFps}*TB):pts=N/(${safeFps}*TB)`,
+              '-video_track_timescale', '90000',
+            ],
+          }
+        : shouldUseGpu
+        ? await probeGpuEncoder(ffmpegBin)
+        : {
+            available: false,
+            encoder: 'libx264' as const,
+            label: normalMode ? `CPU (x264 · ${getSafeNormalCpuThreads()}t)` : 'CPU (x264)',
+            encoderArgs: normalMode ? normalCpuArgs : CPU_ENCODER_ARGS,
+          }
+
+      const sourceAudioInfo =
+        !tempAudioPath && (audioWav === undefined || copySourceAudio)
+          ? await probeAudioStreamInfo(ffmpegBin, videoPath)
+          : { hasAudio: false, isAac: false }
+      const hasMainAudio = Boolean(tempAudioPath) || sourceAudioInfo.hasAudio
+      const hasSfxAudio = Boolean(tempSfxPath)
+      const canCopyAudioDirectly =
+        Boolean(copySourceAudio) &&
+        !tempAudioPath &&
+        !hasSfxAudio &&
+        !voiceEnhancerEnabled &&
+        sourceAudioInfo.hasAudio &&
+        sourceAudioInfo.isAac
+
+      const args: string[] = isPreEncodedH264
+        ? [
+            '-y',
+            '-r', String(safeFps),
+            '-f', 'h264',
+            '-i', 'pipe:0',
+          ]
+        : [
+            '-y',
+            '-f', 'image2pipe',
+            '-vcodec', 'mjpeg',
+            '-framerate', String(safeFps),
+            '-i', 'pipe:0',
+          ]
+
+      if (hasMainAudio && hasSfxAudio && tempSfxPath) {
+        const mainSrc = tempAudioPath ?? videoPath
+        args.push('-i', mainSrc, '-i', tempSfxPath)
+        const enhanceFilter = voiceEnhancerEnabled
+          ? 'highpass=f=80,afftdn=nf=-25,acompressor=threshold=-18dB:ratio=3:attack=5:release=50'
+          : 'anull'
+        args.push(
+          '-filter_complex',
+          `[1:a]${enhanceFilter}[a1];[2:a]anull[a2];[a1][a2]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0[aout]`,
+          '-map', '0:v:0',
+          '-map', '[aout]'
+        )
+      } else if (hasMainAudio) {
+        if (tempAudioPath) {
+          args.push('-i', tempAudioPath, '-map', '0:v:0', '-map', '1:a:0')
+        } else {
+          args.push('-i', videoPath, '-map', '0:v:0', '-map', '1:a?')
+        }
+        if (voiceEnhancerEnabled) {
+          args.push(
+            '-af',
+            'highpass=f=80,afftdn=nf=-25,acompressor=threshold=-18dB:ratio=3:attack=5:release=50'
+          )
+        }
+      } else if (hasSfxAudio && tempSfxPath) {
+        args.push('-i', tempSfxPath, '-map', '0:v:0', '-map', '1:a:0')
+      } else {
+        args.push('-map', '0:v:0')
+      }
+
+      const chosenEncoderArgs = probe.encoderArgs ?? CPU_ENCODER_ARGS
+      args.push(...chosenEncoderArgs)
+      if (!isPreEncodedH264) {
+        args.push('-r', String(safeFps), '-vsync', 'cfr', '-video_track_timescale', '90000')
+      }
+
+      if (hasMainAudio || hasSfxAudio) {
+        if (canCopyAudioDirectly) {
+          args.push('-c:a', 'copy')
+        } else {
+          args.push('-c:a', 'aac', '-b:a', '192k')
+        }
+      }
+
+      args.push('-movflags', '+faststart', '-shortest', outputPath)
+
+      proc = spawn(ffmpegBin, args, { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true })
+      trackChildProcess(proc)
+    } catch (setupErr) {
+      cleanupTempAudio()
+      throw setupErr
+    }
+
+    const startedAtMs = Date.now()
+    let stderrBuf = ''
     const sessionRef = {
       proc,
       outputPath,
@@ -5785,15 +6000,31 @@ ipcMain.handle(
       exportsDir,
       stderr: stderrBuf,
       cancelled: false,
+      exited: false,
+      spawnError: null as Error | null,
       startedAtMs,
       encoderName: probe.label || probe.encoder,
       durationSec: typeof durationSec === 'number' && durationSec > 0 ? durationSec : 0,
       donePromise: null as unknown as Promise<{ outputPath: string; folder: string; sizeBytes?: number }>,
     }
 
+    proc.stderr?.on('data', (chunk: Buffer) => {
+      stderrBuf += chunk.toString()
+      if (stderrBuf.length > 8000) {
+        stderrBuf = stderrBuf.slice(-8000)
+      }
+      sessionRef.stderr = stderrBuf
+    })
+
     const donePromise = new Promise<{ outputPath: string; folder: string; sizeBytes?: number }>((resolve, reject) => {
       proc.on('error', (err) => {
+        sessionRef.exited = true
+        sessionRef.spawnError = err
         cleanupTempAudio()
+        if (activeExport === sessionRef) activeExport = null
+        if (fs.existsSync(outputPath)) {
+          safeUnlinkWithRetry(outputPath).catch(() => {})
+        }
         if (sessionRef.cancelled || isExportCancelled) {
           resolve({ outputPath: '', folder: exportsDir })
           return
@@ -5801,7 +6032,9 @@ ipcMain.handle(
         reject(err)
       })
       proc.on('close', (code) => {
+        sessionRef.exited = true
         cleanupTempAudio()
+        if (activeExport === sessionRef) activeExport = null
         if (sessionRef.cancelled || isExportCancelled) {
           if (fs.existsSync(outputPath)) {
             safeUnlinkWithRetry(outputPath).catch(() => {})
@@ -5826,10 +6059,14 @@ ipcMain.handle(
           )
           resolve({ outputPath, folder: exportsDir, sizeBytes })
         } else {
+          if (fs.existsSync(outputPath)) {
+            safeUnlinkWithRetry(outputPath).catch(() => {})
+          }
           reject(new Error(`FFmpeg exited with code ${code}: ${stderrBuf.slice(-600)}`))
         }
       })
     })
+    donePromise.catch(() => {})
 
     sessionRef.donePromise = donePromise
     activeExport = sessionRef
@@ -5846,13 +6083,13 @@ ipcMain.handle('export:writeFrame', async (_e, frameBytes: Uint8Array) => {
     if (isExportCancelled || session.cancelled) {
       return { ok: false, cancelled: true }
     }
-    throw new Error('No active export stream')
+    throw session.spawnError ?? new Error('No active export stream')
   }
-  if (session.proc.exitCode !== null) {
+  if (session.exited || session.proc.exitCode !== null) {
     if (isExportCancelled || session.cancelled) {
       return { ok: false, cancelled: true }
     }
-    throw new Error(`Export encoder exited unexpectedly (code ${session.proc.exitCode})`)
+    throw session.spawnError ?? new Error(`Export encoder exited unexpectedly (code ${session.proc.exitCode})`)
   }
   const buf = Buffer.from(frameBytes.buffer, frameBytes.byteOffset, frameBytes.byteLength)
   const canContinue = session.proc.stdin.write(buf)
@@ -5860,6 +6097,8 @@ ipcMain.handle('export:writeFrame', async (_e, frameBytes: Uint8Array) => {
     const drainResult = await new Promise<'ok' | 'cancelled'>((resolve, reject) => {
       const cleanup = () => {
         session.proc.stdin?.off('drain', onDrain)
+        session.proc.stdin?.off('close', onExit)
+        session.proc.stdin?.off('error', onExit)
         session.proc.off('close', onExit)
         session.proc.off('error', onExit)
       }
@@ -5873,9 +6112,11 @@ ipcMain.handle('export:writeFrame', async (_e, frameBytes: Uint8Array) => {
           resolve('cancelled')
           return
         }
-        reject(new Error('Export encoder terminated during frame write'))
+        reject(session.spawnError ?? new Error('Export encoder terminated during frame write'))
       }
       session.proc.stdin?.once('drain', onDrain)
+      session.proc.stdin?.once('close', onExit)
+      session.proc.stdin?.once('error', onExit)
       session.proc.once('close', onExit)
       session.proc.once('error', onExit)
     })
@@ -6078,19 +6319,33 @@ ipcMain.handle(
       })
 
       proc.stderr?.on('data', (d: Buffer) => {
-        session.errored = (session.errored || '') + d.toString().slice(-400)
+        session.errored = ((session.errored || '') + d.toString()).slice(-1000)
       })
 
-      const handleDone = () => {
+      const handleDone = (codeOrErr?: number | null | Error) => {
         session.ended = true
+        session.accChunks = []
+        session.accBytes = 0
+        const failed =
+          codeOrErr instanceof Error || (typeof codeOrErr === 'number' && codeOrErr !== 0)
+        if (failed && !session.errored) {
+          session.errored =
+            codeOrErr instanceof Error
+              ? codeOrErr.message
+              : `Export decoder exited with code ${codeOrErr}`
+        }
         if (session.pending) {
           const req = session.pending
           session.pending = null
-          req.resolve({ ok: true, eof: true })
+          if (failed && session.lastSentIndex < 0) {
+            req.resolve({ ok: false, eof: true, error: session.errored || 'Decoder failed' })
+          } else {
+            req.resolve({ ok: true, eof: true })
+          }
         }
       }
-      proc.on('close', handleDone)
-      proc.on('error', handleDone)
+      proc.on('close', (code) => handleDone(code))
+      proc.on('error', (err) => handleDone(err))
 
       return { ok: true, decoderId: id, width: outW, height: outH, fps: safeFps }
     } catch (err) {
@@ -6121,7 +6376,16 @@ ipcMain.handle(
     }
 
     if (session.ended) {
+      if (session.errored && session.lastSentIndex < 0) {
+        return { ok: false, eof: true, error: session.errored }
+      }
       return { ok: true, eof: true }
+    }
+
+    if (session.pending) {
+      const prev = session.pending
+      session.pending = null
+      prev.resolve({ ok: false, eof: true })
     }
 
     return new Promise((resolve) => {

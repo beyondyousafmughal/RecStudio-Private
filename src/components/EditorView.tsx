@@ -91,7 +91,7 @@ import {
   getOverlayCanvasBox,
   hitTestOverlaysInCanvas,
   renderEditorFrame,
-  resetLastValidFrameCache,
+  releaseRendererCaches,
 } from '../utils/canvasRenderer'
 import { autoDetectBlurRange } from '../utils/blurAutoDetect'
 import {
@@ -190,20 +190,30 @@ function getAudioEnergyAtTime(rms: number[], timeMs: number): number {
   return Number.isFinite(raw) ? Math.max(0, Math.min(1, raw * 4.5)) : 0
 }
 
+function getMusicConfigKey(cfg: BackgroundMusicConfig | null | undefined): string | null {
+  if (!cfg) return null
+  return `${cfg.sourceKind}:${cfg.presetId ?? ''}:${cfg.filePath ?? ''}`
+}
+
 type ExportPresetId = '1080p-60' | '4k-60' | 'shorts-hd' | '1080p-30'
 
 function estimateExportPresetMetrics(
   presetId: ExportPresetId,
   editedDurationMs: number,
-  usingGpu: boolean
+  usingGpu: boolean,
+  fpsCap?: number
 ): { sizeText: string; timeText: string } {
   const durationSec = Math.max(0.1, editedDurationMs / 1000)
-  const spec =
+  const rawSpec =
     presetId === '4k-60'
       ? { videoMbps: 35, fps: 60, pixelFactor: 3.5 }
       : presetId === '1080p-30'
       ? { videoMbps: 8, fps: 30, pixelFactor: 1.0 }
       : { videoMbps: 12, fps: 60, pixelFactor: 1.0 }
+  const spec = {
+    ...rawSpec,
+    fps: fpsCap ? Math.min(fpsCap, rawSpec.fps) : rawSpec.fps,
+  }
 
   // Target H.264 video bitrate + 192 kbps AAC audio
   const totalMbps = spec.videoMbps + 0.192
@@ -548,6 +558,7 @@ export default function EditorView({
         nextAdv.cursor !== prevAdv.cursor ||
         nextAdv.camera !== prevAdv.camera ||
         nextAdv.mobile !== prevAdv.mobile ||
+        nextAdv.captions !== prevAdv.captions ||
         nextAdv.audio !== prevAdv.audio
       const resolvedDims = resolveCanvasDimensions(
         resolved.aspectRatio,
@@ -642,6 +653,19 @@ export default function EditorView({
   const [musicConfig, setMusicConfig] = useState<BackgroundMusicConfig | null>(null)
   const [musicLoading, setMusicLoading] = useState(false)
   const musicBufferRef = useRef<AudioBuffer | null>(null)
+  const musicBufferKeyRef = useRef<string | null>(null)
+  const musicLoadNonceRef = useRef(0)
+  const activeVideoPathRef = useRef(videoPath)
+  activeVideoPathRef.current = videoPath
+  const transcribeSessionRef = useRef(0)
+  const transcribeOffRef = useRef<(() => void) | null>(null)
+  const isUnmountedRef = useRef(false)
+  useEffect(() => {
+    isUnmountedRef.current = false
+    return () => {
+      isUnmountedRef.current = true
+    }
+  }, [])
   const musicPlayNodeRef = useRef<{
     ctx: AudioContext
     source: AudioBufferSourceNode
@@ -681,6 +705,11 @@ export default function EditorView({
     if (p.defaultExportResolution === '4k') return '4k-60'
     return p.defaultExportFps === 30 ? '1080p-30' : '1080p-60'
   })
+  useEffect(() => {
+    if (isNormalMode && (exportPreset === '1080p-60' || exportPreset === '4k-60')) {
+      setExportPreset('1080p-30')
+    }
+  }, [isNormalMode, exportPreset])
   const [useGpuExport, setUseGpuExport] = useState(true)
   const [gpuInfo, setGpuInfo] = useState<{
     available: boolean
@@ -780,6 +809,8 @@ export default function EditorView({
   const selectedOverlayRef = useRef(selectedOverlay)
   const selectedCaptionIdRef = useRef(selectedCaptionId)
   const exportStateStatusRef = useRef(exportState.status)
+  const clipsMenuOpenRef = useRef(clipsMenuOpen)
+  const aspectPopoverOpenRef = useRef(aspectPopoverOpen)
   const inlineBadgeEditRef = useRef(inlineBadgeEdit)
   const timelineDeleteActionRef = useRef<(() => boolean) | null>(null)
   const captionsRef = useRef(captions)
@@ -807,6 +838,8 @@ export default function EditorView({
   selectedOverlayRef.current = selectedOverlay
   selectedCaptionIdRef.current = selectedCaptionId
   exportStateStatusRef.current = exportState.status
+  clipsMenuOpenRef.current = clipsMenuOpen
+  aspectPopoverOpenRef.current = aspectPopoverOpen
   inlineBadgeEditRef.current = inlineBadgeEdit
   captionsRef.current = captions
   showMobileSafeZoneRef.current = showMobileSafeZone
@@ -954,23 +987,26 @@ export default function EditorView({
     regenerateZoomSegments(settingsRef.current, true)
   }, [regenerateZoomSegments])
 
-  const computeWebcamTarget = useCallback(
+    const computeWebcamTarget = useCallback(
     (
       timeMs: number,
       camera: CameraState,
       s: EditorSettings,
-      prevCorner: WebcamCorner
+      prevCorner: WebcamCorner,
+      targetDims?: { width: number; height: number }
     ): {
       corner: WebcamCorner
       targetPx: { x: number; y: number }
       norm: { x: number; y: number }
     } => {
-      const dims = resolveCanvasDimensions(
-        s.aspectRatio,
-        videoDimsRef.current,
-        s.customWidth,
-        s.customHeight
-      )
+      const dims =
+        targetDims ??
+        resolveCanvasDimensions(
+          s.aspectRatio,
+          videoDimsRef.current,
+          s.customWidth,
+          s.customHeight
+        )
       const baseDims = ASPECT_RATIO_DIMENSIONS[s.aspectRatio] ?? ASPECT_RATIO_DIMENSIONS['16:9']
       const refWidth =
         s.aspectRatio === 'auto' || s.aspectRatio === 'custom'
@@ -1122,7 +1158,13 @@ export default function EditorView({
     cameraRef.current = targetCam
     setActiveZoomDisplay(targetCam.scale)
 
-    const { corner, targetPx, norm } = computeWebcamTarget(tMs, targetCam, s, s.webcamCorner)
+    const { corner, targetPx, norm } = computeWebcamTarget(
+      tMs,
+      targetCam,
+      s,
+      s.webcamCorner,
+      canvasDimsRef.current
+    )
     webcamCornerRef.current = corner
     const glidingPos = webcamGlideRef.current && webcamPosRef.current ? webcamPosRef.current : null
     if (!glidingPos) {
@@ -1404,7 +1446,7 @@ export default function EditorView({
   useEffect(() => {
     cancelWebcamGlide()
     webcamPosRef.current = null
-  }, [settings.aspectRatio, cancelWebcamGlide])
+  }, [settings.aspectRatio, canvasDims.width, canvasDims.height, cancelWebcamGlide])
 
   useEffect(() => {
     webcamCornerRef.current = settings.webcamCorner
@@ -1416,7 +1458,7 @@ export default function EditorView({
     let cleanupMediaListeners: (() => void) | null = null
 
     async function load() {
-      resetLastValidFrameCache()
+      releaseRendererCaches()
       isHydratingRef.current = true
       setLoading(true)
       setLoadError(null)
@@ -1428,8 +1470,32 @@ export default function EditorView({
       setDetectedSilences([])
       setClipsMenuOpen(false)
       setAspectPopoverOpen(false)
+      setExportState({ status: 'idle' })
+      setStageMode('auto')
+      setBlurToolActive(false)
+      setSpotlightToolActive(false)
+      setCalloutToolKind(null)
+      setDraftBlurRect(null)
+      setDraftSpotlightRect(null)
+      setDraftCallout(null)
+      setInlineBadgeEdit(null)
+      setSelection(null)
+      setEditingTitle(false)
+      setShowMobileSafeZone(false)
+      setRmsWindows([])
+      setTranscribing(false)
+      setTranscribeProgress(null)
+      setTranscribeStatus(null)
+      transcribeSessionRef.current += 1
+      transcribeOffRef.current?.()
+      transcribeOffRef.current = null
+      customBgImageRef.current = null
+      musicBufferRef.current = null
+      musicBufferKeyRef.current = null
       cameraRef.current = { scale: 1, focusX: 0.5, focusY: 0.5 }
       webcamPosRef.current = null
+
+      let resolvedMetaTitle: string | null = null
 
       try {
         // Resolve Library project metadata title & available clips list
@@ -1441,16 +1507,17 @@ export default function EditorView({
             const metaMap = loadProjectMetaMap()
             if (match) {
               setProjectMetaId(match.id)
-              setProjectTitle(
+              resolvedMetaTitle =
                 metaMap[match.id]?.title ??
-                  match.displayTitle ??
-                  match.name.replace(/\.(webm|mp4)$/i, '')
-              )
+                match.displayTitle ??
+                match.name.replace(/\.(webm|mp4)$/i, '')
+              setProjectTitle(resolvedMetaTitle)
             } else {
               const fallbackName =
                 (videoPath.split(/[\\/]/).pop() ?? 'Recording').replace(/\.(webm|mp4)$/i, '')
               setProjectMetaId(null)
-              setProjectTitle(metaMap[fallbackName]?.title ?? fallbackName)
+              resolvedMetaTitle = metaMap[fallbackName]?.title ?? fallbackName
+              setProjectTitle(resolvedMetaTitle)
             }
           }
         } catch {
@@ -1929,7 +1996,7 @@ export default function EditorView({
             ? (fileSaved as { projectTitle: string }).projectTitle.trim()
             : undefined
 
-        const effectiveTitle = savedTitle ?? defaultTitle
+        const effectiveTitle = savedTitle ?? resolvedMetaTitle ?? defaultTitle
         if (savedTitle) setProjectTitle(savedTitle)
 
         setActiveAspectRatio(initAspect)
@@ -1940,7 +2007,6 @@ export default function EditorView({
         setSpotlightRegions(hydratedSpotlights)
         setCallouts(hydratedCallouts)
         setLiveAnnotations(hydratedLiveAnnotations)
-        console.log('[FullCam] EditorView hydrated segments:', hydratedFullCamSegments)
         setFullCamSegments(hydratedFullCamSegments)
         setCaptions(hydratedCaptions)
         setSelectedCaptionId(null)
@@ -1953,9 +2019,13 @@ export default function EditorView({
         setSilenceRemoved(hydratedSilence)
         if (hydratedMusic) {
           const ctx = new AudioContext({ sampleRate: 48000 })
+          const targetKey = getMusicConfigKey(hydratedMusic)
           loadMusicBufferFromConfig(ctx, hydratedMusic)
             .then((buf) => {
-              if (!cancelled && buf) musicBufferRef.current = buf
+              if (!cancelled && buf) {
+                musicBufferRef.current = buf
+                musicBufferKeyRef.current = targetKey
+              }
             })
             .catch(() => {})
             .finally(() => {
@@ -1963,6 +2033,7 @@ export default function EditorView({
             })
         } else {
           musicBufferRef.current = null
+          musicBufferKeyRef.current = null
         }
 
         const initialSnap: EditorSnapshot = {
@@ -2039,10 +2110,17 @@ export default function EditorView({
         window.clearTimeout(exportCancelToastTimerRef.current)
         exportCancelToastTimerRef.current = null
       }
-      exportAbortRef.current?.abort()
+      if (exportAbortRef.current) {
+        exportCancelledRef.current = true
+        exportAbortRef.current.abort()
+        window.electronAPI?.exportCancel?.().catch(() => {})
+      }
+      transcribeSessionRef.current += 1
+      transcribeOffRef.current?.()
+      transcribeOffRef.current = null
       videoUrlRef.current = ''
       cleanupMediaListeners?.()
-      resetLastValidFrameCache()
+      releaseRendererCaches()
       if (musicPlayNodeRef.current) {
         try {
           musicPlayNodeRef.current.source.stop()
@@ -2331,20 +2409,25 @@ export default function EditorView({
       currentTimeMsRef.current = playTimelineMs
       playheadSubscribersRef.current.forEach((cb) => cb(playTimelineMs))
 
-      const targetCam = evaluateCameraAtTime(
-        tMs,
-        segmentsRef.current,
-        s.zoomStrength,
-        s.autoZoom,
-        s.aspectRatio,
-        cursorSamplesRef.current,
-        s.connectZooms,
-        s.motionEaseStyle
-      )
+      const isNormalTick = performanceModeRef.current === 'normal'
+      const targetCam = isNormalTick
+        ? { scale: 1, focusX: 0.5, focusY: 0.5 }
+        : evaluateCameraAtTime(
+            tMs,
+            segmentsRef.current,
+            s.zoomStrength,
+            s.autoZoom,
+            s.aspectRatio,
+            cursorSamplesRef.current,
+            s.connectZooms,
+            s.motionEaseStyle
+          )
       const prevCam = cameraRef.current
-      const steppedCam = stepSpringCamera(prevCam, targetCam, dt, s.zoomSmoothness)
+      const steppedCam = isNormalTick
+        ? targetCam
+        : stepSpringCamera(prevCam, targetCam, dt, s.zoomSmoothness)
       const driftMul =
-        mapped.isFreeze && mapped.activeFreeze?.slowZoomDrift
+        !isNormalTick && mapped.isFreeze && mapped.activeFreeze?.slowZoomDrift
           ? 1 + 0.06 * (mapped.freezeProgress * mapped.freezeProgress * (3 - 2 * mapped.freezeProgress))
           : 1
       const nextCam =
@@ -2361,7 +2444,7 @@ export default function EditorView({
       }
 
       // Smooth Dynamic 3D Tilt from camera pan & zoom velocity
-      if (s.dynamicTiltEnabled) {
+      if (!isNormalTick && s.dynamicTiltEnabled) {
         const vx = (nextCam.focusX - prevCam.focusX) / dt
         const vy = (nextCam.focusY - prevCam.focusY) / dt
         const vs = (nextCam.scale - prevCam.scale) / dt
@@ -2376,7 +2459,13 @@ export default function EditorView({
         tiltRef.current = { pitch: 0, yaw: 0 }
       }
 
-      const { corner, targetPx } = computeWebcamTarget(tMs, nextCam, s, webcamCornerRef.current)
+      const { corner, targetPx } = computeWebcamTarget(
+        tMs,
+        nextCam,
+        s,
+        webcamCornerRef.current,
+        canvasDimsRef.current
+      )
       webcamCornerRef.current = corner
       if (!webcamPosRef.current) {
         webcamPosRef.current = targetPx
@@ -2491,16 +2580,19 @@ export default function EditorView({
         setCurrentTimeMs(0)
         currentTimeMsRef.current = 0
         playheadSubscribersRef.current.forEach((cb) => cb(0))
-        cameraRef.current = evaluateCameraAtTime(
-          0,
-          segmentsRef.current,
-          effectiveSettingsRef.current.zoomStrength,
-          effectiveSettingsRef.current.autoZoom,
-          effectiveSettingsRef.current.aspectRatio,
-          cursorSamplesRef.current,
-          effectiveSettingsRef.current.connectZooms,
-          effectiveSettingsRef.current.motionEaseStyle
-        )
+        cameraRef.current =
+          performanceModeRef.current === 'normal'
+            ? { scale: 1, focusX: 0.5, focusY: 0.5 }
+            : evaluateCameraAtTime(
+                0,
+                segmentsRef.current,
+                effectiveSettingsRef.current.zoomStrength,
+                effectiveSettingsRef.current.autoZoom,
+                effectiveSettingsRef.current.aspectRatio,
+                cursorSamplesRef.current,
+                effectiveSettingsRef.current.connectZooms,
+                effectiveSettingsRef.current.motionEaseStyle
+              )
       } else {
         const mapped = mapTimelineToSourceTime(curMs, freezeFramesRef.current)
         video.currentTime = mapped.srcMs / 1000
@@ -2629,7 +2721,10 @@ export default function EditorView({
         : undefined
       const box = getFloatingWebcamBubbleBox(pt.layout, s, centerPx, centerNorm)
       if (!box) return null
-      if (computeFullCamBlend(currentTimeMsRef.current, fullCamSegmentsRef.current) > 0.05) {
+      if (
+        performanceModeRef.current !== 'normal' &&
+        computeFullCamBlend(currentTimeMsRef.current, fullCamSegmentsRef.current) > 0.05
+      ) {
         return null
       }
       const baseDims = ASPECT_RATIO_DIMENSIONS[s.aspectRatio] ?? ASPECT_RATIO_DIMENSIONS['16:9']
@@ -2705,7 +2800,8 @@ export default function EditorView({
       return
     }
 
-    // Direct On-Canvas Overlay Hit-Testing (click-to-select, drag-to-move, swipe-to-resize)
+    // Direct On-Canvas Overlay Hit-Testing (Advanced Mode only — hidden in Normal Mode)
+    if (performanceModeRef.current === 'normal') return
     const uiScale = pt.layout.canvasW / Math.max(1, canvasDimsRef.current.width)
     const hit = hitTestOverlaysInCanvas(
       pt.canvasX,
@@ -3142,6 +3238,7 @@ export default function EditorView({
   }
 
   const handleCanvasDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (performanceModeRef.current === 'normal') return
     if (blurToolActive || calloutToolKind) return
     const pt = pointerToSourceNorm(e.clientX, e.clientY)
     if (!pt) return
@@ -3311,10 +3408,7 @@ export default function EditorView({
       new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)()
     try {
       const buf = await loadBuiltInMusicLoop(tempCtx, presetId)
-      musicBufferRef.current = buf
-      const miniBars = extractMiniWaveformBars(buf, 48)
-      const dur = Math.max(2000, totalTimelineDurationMsRef.current)
-      setMusicConfig({
+      const nextCfg: BackgroundMusicConfig = {
         id: `music-${Date.now()}`,
         sourceKind: 'preset',
         presetId,
@@ -3326,10 +3420,14 @@ export default function EditorView({
         autoDuck: false,
         duckLevel: 28,
         startOffsetMs: 0,
-        endOffsetMs: dur,
+        endOffsetMs: Math.max(2000, totalTimelineDurationMsRef.current),
         sourceDurationMs: Math.round(buf.duration * 1000),
-        miniBars,
-      })
+        miniBars: extractMiniWaveformBars(buf, 48),
+      }
+      musicLoadNonceRef.current += 1
+      musicBufferRef.current = buf
+      musicBufferKeyRef.current = getMusicConfigKey(nextCfg)
+      setMusicConfig(nextCfg)
     } catch (err) {
       console.error('Failed to load built-in studio loop:', err)
     } finally {
@@ -3351,10 +3449,7 @@ export default function EditorView({
       if (!pcmRes || !pcmRes.pcm || pcmRes.pcm.byteLength < 4) return
       const buf = pcmBytesToAudioBuffer(tempCtx, pcmRes.pcm, pcmRes.sampleRate, pcmRes.channels)
       if (!buf) return
-      musicBufferRef.current = buf
-      const miniBars = extractMiniWaveformBars(buf, 48)
-      const dur = Math.max(2000, totalTimelineDurationMsRef.current)
-      setMusicConfig({
+      const nextCfg: BackgroundMusicConfig = {
         id: `music-${Date.now()}`,
         sourceKind: 'file',
         filePath: picked.filePath,
@@ -3366,10 +3461,14 @@ export default function EditorView({
         autoDuck: false,
         duckLevel: 28,
         startOffsetMs: 0,
-        endOffsetMs: dur,
+        endOffsetMs: Math.max(2000, totalTimelineDurationMsRef.current),
         sourceDurationMs: Math.round(buf.duration * 1000),
-        miniBars,
-      })
+        miniBars: extractMiniWaveformBars(buf, 48),
+      }
+      musicLoadNonceRef.current += 1
+      musicBufferRef.current = buf
+      musicBufferKeyRef.current = getMusicConfigKey(nextCfg)
+      setMusicConfig(nextCfg)
     } catch (err) {
       console.error('Failed to import background music:', err)
     } finally {
@@ -3387,7 +3486,9 @@ export default function EditorView({
   }, [])
 
   const handleRemoveMusic = useCallback(() => {
+    musicLoadNonceRef.current += 1
     musicBufferRef.current = null
+    musicBufferKeyRef.current = null
     setMusicConfig(null)
   }, [])
 
@@ -3453,14 +3554,15 @@ export default function EditorView({
       musicConfig: effectiveExportMusic,
     } = getEffectiveProjectSettings(rawExportSettings, musicConfigRef.current, false, silenceRemoved)
 
-    const fps = isNormalMode || exportPreset === '1080p-30' ? 30 : 60
+    const normalModeActive = performanceModeRef.current === 'normal'
+    const fps = normalModeActive || exportPreset === '1080p-30' ? 30 : 60
     const outputDims =
-      !isNormalMode && exportPreset === '4k-60' && effectiveBaseDims.width < 2560
+      !normalModeActive && exportPreset === '4k-60' && effectiveBaseDims.width < 2560
         ? { width: effectiveBaseDims.width * 2, height: effectiveBaseDims.height * 2 }
         : { width: effectiveBaseDims.width, height: effectiveBaseDims.height }
 
     const presetLabel =
-      !isNormalMode && exportPreset === '4k-60'
+      !normalModeActive && exportPreset === '4k-60'
         ? `4K (${outputDims.width}×${outputDims.height}) · 60fps`
         : exportPreset === 'shorts-hd'
         ? `Shorts HD (${outputDims.width}×${outputDims.height}) · ${fps}fps`
@@ -3474,7 +3576,13 @@ export default function EditorView({
     offscreen.width = outputDims.width
     offscreen.height = outputDims.height
     const ctx = offscreen.getContext('2d')
-    if (!ctx) return
+    if (!ctx) {
+      setExportState({
+        status: 'error',
+        message: 'Could not initialize offscreen export canvas.',
+      })
+      return
+    }
 
     const abortController = new AbortController()
     exportAbortRef.current = abortController
@@ -3586,7 +3694,7 @@ export default function EditorView({
             label: gpuInfo.label,
           }))
         : { available: false, encoder: 'libx264', label: 'CPU (x264)' }
-      const effectiveHwEnabled = useGpuExport && gpuProbeRes.available
+      const effectiveHwEnabled = !normalModeActive && useGpuExport && gpuProbeRes.available
 
       type ExportPassMode = 'webcodecs' | 'ffmpeg-gpu' | 'ffmpeg-cpu'
 
@@ -3635,44 +3743,8 @@ export default function EditorView({
         const needsCamTrack = Boolean(
           camVid &&
             camFilePathRef.current &&
-            (effectiveSettings.webcamEnabled || fullCamSegmentsRef.current.length > 0)
+            (effectiveSettings.webcamEnabled || (!normalModeActive && fullCamSegmentsRef.current.length > 0))
         )
-
-        if (canUseVideoFrameI420) {
-          const srcW = video.videoWidth || videoDimsRef.current.w || 1920
-          const srcH = video.videoHeight || videoDimsRef.current.h || 1080
-          const [mainOpen, camOpen] = await Promise.all([
-            window.electronAPI
-              .exportDecoderOpen({ filePath: videoPath, width: srcW, height: srcH, fps })
-              .catch(() => ({ ok: false as const })),
-            needsCamTrack && camFilePathRef.current && camVid
-              ? window.electronAPI
-                  .exportDecoderOpen({
-                    filePath: camFilePathRef.current,
-                    width: camVid.videoWidth || 1280,
-                    height: camVid.videoHeight || 720,
-                    fps,
-                  })
-                  .catch(() => ({ ok: false as const }))
-              : Promise.resolve({ ok: false as const }),
-          ])
-          if (mainOpen.ok && 'decoderId' in mainOpen && mainOpen.decoderId && mainOpen.width && mainOpen.height) {
-            mainDec = {
-              id: mainOpen.decoderId,
-              width: mainOpen.width,
-              height: mainOpen.height,
-              fps: mainOpen.fps || fps,
-            }
-          }
-          if (camOpen.ok && 'decoderId' in camOpen && camOpen.decoderId && camOpen.width && camOpen.height) {
-            camDec = {
-              id: camOpen.decoderId,
-              width: camOpen.width,
-              height: camOpen.height,
-              fps: camOpen.fps || fps,
-            }
-          }
-        }
 
         let videoEncoder: VideoEncoder | null = null
         let encoderFatalErr: Error | null = null
@@ -3711,72 +3783,109 @@ export default function EditorView({
           })
         }
 
-        if (isWebCodecs && webCodecsConfig) {
-          videoEncoder = new VideoEncoder({
-            output: (chunk) => {
-              const bytes = new Uint8Array(chunk.byteLength)
-              chunk.copyTo(bytes)
-              pendingH264Chunks.push(bytes)
-              pendingH264Bytes += bytes.byteLength
-              // Batch every 48 chunks or ~1.5 MB to minimize IPC roundtrips
-              if (pendingH264Bytes >= 1536 * 1024 || pendingH264Chunks.length >= 48) {
-                flushH264Batch()
-              }
-            },
-            error: (err) => {
-              encoderFatalErr = err instanceof Error ? err : new Error(String(err))
-            },
-          })
-          videoEncoder.configure(webCodecsConfig)
-        }
-
-        const firstSrc = outputTimeToSourceTime(0, timelineSegs)
-        let exportCam = evaluateCameraAtTime(
-          firstSrc.srcMs,
-          segmentsRef.current,
-          effectiveSettings.zoomStrength,
-          effectiveSettings.autoZoom,
-          effectiveSettings.aspectRatio,
-          cursorSamplesRef.current,
-          effectiveSettings.connectZooms,
-          effectiveSettings.motionEaseStyle
-        )
-        let exportCorner: WebcamCorner = effectiveSettings.webcamCorner
-        let exportWebPos: { x: number; y: number } | null = null
-        let exportTilt = { pitch: 0, yaw: 0 }
-        let lastExportFreezeId: string | undefined
-        let lastUiProgressAt = 0
         let inFlightMjpegWrite: Promise<{ ok: boolean; cancelled?: boolean }> | null = null
         const decFrames: { main: VideoFrame | null; cam: VideoFrame | null } = {
           main: null,
           cam: null,
         }
-        let lastMainDecIdx = -1
-        let lastCamDecIdx = -1
-        const frameDurationUs = Math.round(1_000_000 / fps)
-        const keyFrameInterval = Math.max(1, fps * 2)
-
-        const readSequentialFrame = async (
-          dec: { id: string; width: number; height: number; fps: number },
-          targetIdx: number,
-          timestampUs: number
-        ): Promise<VideoFrame | null> => {
-          const res = await window.electronAPI.exportDecoderReadFrame({
-            decoderId: dec.id,
-            targetIndex: targetIdx,
-          })
-          if (res?.ok && res.data && res.data.byteLength >= ((dec.width * dec.height * 3) >> 1)) {
-            return new VideoFrame(res.data, {
-              format: 'I420',
-              codedWidth: dec.width,
-              codedHeight: dec.height,
-              timestamp: timestampUs,
-            })
-          }
-          return null
-        }
 
         try {
+          if (canUseVideoFrameI420) {
+            const srcW = video.videoWidth || videoDimsRef.current.w || 1920
+            const srcH = video.videoHeight || videoDimsRef.current.h || 1080
+            const [mainOpen, camOpen] = await Promise.all([
+              window.electronAPI
+                .exportDecoderOpen({ filePath: videoPath, width: srcW, height: srcH, fps })
+                .catch(() => ({ ok: false as const })),
+              needsCamTrack && camFilePathRef.current && camVid
+                ? window.electronAPI
+                    .exportDecoderOpen({
+                      filePath: camFilePathRef.current,
+                      width: camVid.videoWidth || 1280,
+                      height: camVid.videoHeight || 720,
+                      fps,
+                    })
+                    .catch(() => ({ ok: false as const }))
+                : Promise.resolve({ ok: false as const }),
+            ])
+            if (mainOpen.ok && 'decoderId' in mainOpen && mainOpen.decoderId && mainOpen.width && mainOpen.height) {
+              mainDec = {
+                id: mainOpen.decoderId,
+                width: mainOpen.width,
+                height: mainOpen.height,
+                fps: mainOpen.fps || fps,
+              }
+            }
+            if (camOpen.ok && 'decoderId' in camOpen && camOpen.decoderId && camOpen.width && camOpen.height) {
+              camDec = {
+                id: camOpen.decoderId,
+                width: camOpen.width,
+                height: camOpen.height,
+                fps: camOpen.fps || fps,
+              }
+            }
+          }
+
+          if (isWebCodecs && webCodecsConfig) {
+            videoEncoder = new VideoEncoder({
+              output: (chunk) => {
+                const bytes = new Uint8Array(chunk.byteLength)
+                chunk.copyTo(bytes)
+                pendingH264Chunks.push(bytes)
+                pendingH264Bytes += bytes.byteLength
+                // Batch every 48 chunks or ~1.5 MB to minimize IPC roundtrips
+                if (pendingH264Bytes >= 1536 * 1024 || pendingH264Chunks.length >= 48) {
+                  flushH264Batch()
+                }
+              },
+              error: (err) => {
+                encoderFatalErr = err instanceof Error ? err : new Error(String(err))
+              },
+            })
+            videoEncoder.configure(webCodecsConfig)
+          }
+
+          const firstSrc = outputTimeToSourceTime(0, timelineSegs)
+          let exportCam = evaluateCameraAtTime(
+            firstSrc.srcMs,
+            segmentsRef.current,
+            effectiveSettings.zoomStrength,
+            effectiveSettings.autoZoom,
+            effectiveSettings.aspectRatio,
+            cursorSamplesRef.current,
+            effectiveSettings.connectZooms,
+            effectiveSettings.motionEaseStyle
+          )
+          let exportCorner: WebcamCorner = effectiveSettings.webcamCorner
+          let exportWebPos: { x: number; y: number } | null = null
+          let exportTilt = { pitch: 0, yaw: 0 }
+          let lastExportFreezeId: string | undefined
+          let lastUiProgressAt = 0
+          let lastMainDecIdx = -1
+          let lastCamDecIdx = -1
+          const frameDurationUs = Math.round(1_000_000 / fps)
+          const keyFrameInterval = Math.max(1, fps * 2)
+
+          const readSequentialFrame = async (
+            dec: { id: string; width: number; height: number; fps: number },
+            targetIdx: number,
+            timestampUs: number
+          ): Promise<VideoFrame | null> => {
+            const res = await window.electronAPI.exportDecoderReadFrame({
+              decoderId: dec.id,
+              targetIndex: targetIdx,
+            })
+            if (res?.ok && res.data && res.data.byteLength >= ((dec.width * dec.height * 3) >> 1)) {
+              return new VideoFrame(res.data, {
+                format: 'I420',
+                codedWidth: dec.width,
+                codedHeight: dec.height,
+                timestamp: timestampUs,
+              })
+            }
+            return null
+          }
+
           for (let i = 0; i < totalFrames; i++) {
             if (isExportAborted()) {
               await window.electronAPI.exportCancel().catch(() => {})
@@ -3804,7 +3913,11 @@ export default function EditorView({
                 : true
               const needCamStep = camDec
                 ? targetCamIdx !== lastCamDecIdx || !decFrames.cam
-                : Boolean(camVid && (effectiveSettings.webcamEnabled || fullCamSegmentsRef.current.length > 0))
+                : Boolean(
+                    camVid &&
+                      (effectiveSettings.webcamEnabled ||
+                        (!normalModeActive && fullCamSegmentsRef.current.length > 0))
+                  )
 
               const tasks: Promise<void>[] = []
               if (mainDec) {
@@ -3907,7 +4020,8 @@ export default function EditorView({
               srcMs,
               renderCam,
               effectiveSettings,
-              exportCorner
+              exportCorner,
+              effectiveBaseDims
             )
             exportCorner = corner
             exportWebPos =
@@ -3993,9 +4107,12 @@ export default function EditorView({
                 const prevWrite = await inFlightMjpegWrite
                 totalIpcMs += performance.now() - tIpcWait
                 inFlightMjpegWrite = null
-                if (isExportAborted() || !prevWrite?.ok || prevWrite?.cancelled) {
+                if (isExportAborted()) {
                   await window.electronAPI.exportCancel().catch(() => {})
                   return null
+                }
+                if (!prevWrite?.ok || prevWrite?.cancelled) {
+                  throw new Error('Export encoder pipe closed unexpectedly during frame write')
                 }
               }
               inFlightMjpegWrite = window.electronAPI.exportWriteFrame(jpegBytes)
@@ -4026,9 +4143,12 @@ export default function EditorView({
             const lastWrite = await inFlightMjpegWrite
             totalIpcMs += performance.now() - tIpcWait
             inFlightMjpegWrite = null
-            if (isExportAborted() || !lastWrite?.ok || lastWrite?.cancelled) {
+            if (isExportAborted()) {
               await window.electronAPI.exportCancel().catch(() => {})
               return null
+            }
+            if (!lastWrite?.ok || lastWrite?.cancelled) {
+              throw new Error('Export encoder pipe closed unexpectedly during final frame write')
             }
           }
 
@@ -4043,6 +4163,10 @@ export default function EditorView({
             }
           }
         } finally {
+          if (inFlightMjpegWrite) {
+            inFlightMjpegWrite.catch(() => {})
+            inFlightMjpegWrite = null
+          }
           decFrames.main?.close()
           decFrames.cam?.close()
           if (mainDec) {
@@ -4067,14 +4191,11 @@ export default function EditorView({
 
         setExportState({ status: 'finalizing', pct: 98, label: encoderTag })
         const finRes = await window.electronAPI.exportFinish()
-        if (
-          isExportAborted() ||
-          !finRes?.ok ||
-          finRes?.cancelled ||
-          !finRes.outputPath ||
-          !finRes.folder
-        ) {
+        if (isExportAborted()) {
           return null
+        }
+        if (!finRes?.ok || finRes?.cancelled || !finRes.outputPath || !finRes.folder) {
+          throw new Error('FFmpeg failed to finalize MP4 container')
         }
         const totalSec = Math.max(0.01, (performance.now() - passStartMs) / 1000)
         const n = Math.max(1, framesProcessed)
@@ -4098,7 +4219,7 @@ export default function EditorView({
       }
 
       let res: { outputPath: string; folder: string; encoder: string } | null = null
-      if (isNormalMode) {
+      if (normalModeActive) {
         // Normal Mode: use thread-capped FFmpeg CPU x264 so low-end laptops stay cool and responsive
         res = await runExportPass('ffmpeg-cpu')
       } else {
@@ -4153,12 +4274,15 @@ export default function EditorView({
         }
       }
 
-      if (isExportAborted() || !res) {
-        if (isExportAborted()) {
-          showCancelledToast()
-        }
-        await seekVideoSafely(video, mapTimelineToSourceTime(currentTimeMsRef.current, freezeFramesRef.current).srcMs / 1000)
-        drawStaticFrame()
+      if (isExportAborted()) {
+        showCancelledToast()
+        return
+      }
+      if (!res) {
+        setExportState({
+          status: 'error',
+          message: 'Export did not produce an output file.',
+        })
         return
       }
       setExportState({
@@ -4166,15 +4290,10 @@ export default function EditorView({
         outputPath: res.outputPath,
         folder: res.folder,
       })
-
-      await seekVideoSafely(video, mapTimelineToSourceTime(currentTimeMsRef.current, freezeFramesRef.current).srcMs / 1000)
-      drawStaticFrame()
     } catch (err) {
       await window.electronAPI.exportCancel().catch(() => {})
       if (isExportAborted()) {
         showCancelledToast()
-        await seekVideoSafely(video, mapTimelineToSourceTime(currentTimeMsRef.current, freezeFramesRef.current).srcMs / 1000)
-        drawStaticFrame()
         return
       }
       setExportState({
@@ -4185,12 +4304,25 @@ export default function EditorView({
       if (exportAbortRef.current === abortController) {
         exportAbortRef.current = null
       }
+      releaseRendererCaches()
+      if (!isUnmountedRef.current && videoRef.current === video) {
+        await seekVideoSafely(
+          video,
+          mapTimelineToSourceTime(currentTimeMsRef.current, freezeFramesRef.current).srcMs / 1000
+        ).catch(() => {})
+        if (!isUnmountedRef.current && videoRef.current === video) {
+          drawStaticFrame()
+        }
+      }
     }
   }, [
     loading,
     isPlaying,
     exportPreset,
     useGpuExport,
+    isNormalMode,
+    silenceRemoved,
+    gpuInfo,
     editedTimeline,
     videoPath,
     computeWebcamTarget,
@@ -4324,6 +4456,8 @@ export default function EditorView({
           freezeFrames: freezeFramesRef.current,
           musicConfig: musicConfigRef.current,
           silenceRemoved,
+          advancedEnabled: normalizeAdvancedEnabled(settingsRef.current.advancedEnabled),
+          zoomSchemaVersion: 4,
         }
         saveProjectEditorState(videoPath, persisted)
         window.electronAPI?.saveProjectFile?.(videoPath, {
@@ -4628,16 +4762,23 @@ export default function EditorView({
       setSpeedRanges(snap.speedRanges)
       setFreezeFrames(snap.freezeFrames ?? [])
       setMusicConfig(snap.musicConfig ?? null)
-      if (!snap.musicConfig) {
+      const targetMusicKey = getMusicConfigKey(snap.musicConfig ?? null)
+      if (!snap.musicConfig || !targetMusicKey) {
+        musicLoadNonceRef.current += 1
         musicBufferRef.current = null
-      } else if (!musicBufferRef.current) {
+        musicBufferKeyRef.current = null
+      } else if (musicBufferKeyRef.current !== targetMusicKey) {
+        const nonce = ++musicLoadNonceRef.current
         const ownsCtx = !audioChainRef.current?.ctx
         const tempCtx =
           audioChainRef.current?.ctx ??
           new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)()
         void loadMusicBufferFromConfig(tempCtx, snap.musicConfig)
           .then((buf) => {
-            if (buf) musicBufferRef.current = buf
+            if (buf && nonce === musicLoadNonceRef.current) {
+              musicBufferRef.current = buf
+              musicBufferKeyRef.current = targetMusicKey
+            }
           })
           .catch(() => {})
           .finally(() => {
@@ -5144,9 +5285,24 @@ export default function EditorView({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Escape') {
-        setClipsMenuOpen(false)
-        setAspectPopoverOpen(false)
-        setInlineBadgeEdit(null)
+        if (exportStateStatusRef.current !== 'idle') {
+          if (
+            exportStateStatusRef.current !== 'rendering' &&
+            exportStateStatusRef.current !== 'finalizing'
+          ) {
+            setExportState({ status: 'idle' })
+          }
+          return
+        }
+        if (clipsMenuOpenRef.current || aspectPopoverOpenRef.current) {
+          setClipsMenuOpen(false)
+          setAspectPopoverOpen(false)
+          return
+        }
+        if (inlineBadgeEditRef.current !== null) {
+          setInlineBadgeEdit(null)
+          return
+        }
         if (blurToolRef.current) {
           setBlurToolActive(false)
           setDraftBlurRect(null)
@@ -5173,6 +5329,9 @@ export default function EditorView({
           setStageMode('auto')
           return
         }
+        setClipsMenuOpen(false)
+        setAspectPopoverOpen(false)
+        return
       }
 
       const targetEl = e.target as HTMLElement | null
@@ -5188,7 +5347,7 @@ export default function EditorView({
         inlineBadgeEditRef.current !== null ||
         Boolean(document.querySelector('[role="dialog"], .fixed.inset-0.z-50'))
 
-      if (e.code === 'Enter' && stageModeRef.current === 'crop') {
+      if (e.code === 'Enter' && stageModeRef.current === 'crop' && !hasModalOpen) {
         e.preventDefault()
         const committed = normalizeSourceCrop(draftCropRef.current)
         setDesktopSettings((d) => ({ ...d, crop: committed }))
@@ -5200,6 +5359,7 @@ export default function EditorView({
       if (
         (e.key === 'Delete' || e.key === 'Backspace') &&
         !hasModalOpen &&
+        stageModeRef.current !== 'crop' &&
         !e.ctrlKey &&
         !e.metaKey &&
         !e.altKey
@@ -5242,7 +5402,9 @@ export default function EditorView({
         return
       }
 
-      if (e.code === 'KeyS' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (hasModalOpen) return
+
+      if (e.code === 'KeyS' && stageModeRef.current !== 'crop' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault()
         handleSplitAtPlayhead(currentTimeMsRef.current)
         return
@@ -5256,7 +5418,7 @@ export default function EditorView({
         return
       }
 
-      if (e.code === 'Space') {
+      if (e.code === 'Space' && stageModeRef.current !== 'crop') {
         e.preventDefault()
         handleTogglePlay()
       }
@@ -5284,18 +5446,26 @@ export default function EditorView({
   const handleAutoTranscribe = useCallback(
     async (opts?: { model?: 'whisper-large-v3-turbo' | 'whisper-large-v3'; language?: string }) => {
       if (transcribing || !videoPath) return
+      const reqSession = ++transcribeSessionRef.current
+      const reqVideoPath = videoPath
+      const isStale = () =>
+        isUnmountedRef.current ||
+        reqSession !== transcribeSessionRef.current ||
+        activeVideoPathRef.current !== reqVideoPath
       setTranscribing(true)
       setTranscribeProgress({ pct: 6, stage: 'Extracting audio...' })
       setTranscribeStatus(null)
       const offProg = window.electronAPI?.onTranscribeProgress?.((p) => {
-        setTranscribeProgress(p)
+        if (!isStale()) setTranscribeProgress(p)
       })
+      transcribeOffRef.current = offProg ?? null
       try {
         const res = await window.electronAPI.runGroqTranscribe({
-          filePath: videoPath,
+          filePath: reqVideoPath,
           model: opts?.model,
           language: opts?.language,
         })
+        if (isStale()) return
         if (res?.ok && Array.isArray(res.segments) && res.segments.length > 0) {
           const mapped: CaptionSegment[] = res.segments.map((seg, idx) => {
             const startTime = Math.max(0, Math.round((seg.start || 0) * 1000))
@@ -5320,12 +5490,19 @@ export default function EditorView({
           setTranscribeStatus(`Error: ${res?.error || 'Transcription failed.'}`)
         }
       } catch (err) {
-        setTranscribeStatus(
-          `Error: ${err instanceof Error ? err.message : 'Could not reach Groq Whisper API.'}`
-        )
+        if (!isStale()) {
+          setTranscribeStatus(
+            `Error: ${err instanceof Error ? err.message : 'Could not reach Groq Whisper API.'}`
+          )
+        }
       } finally {
         offProg?.()
-        setTranscribing(false)
+        if (transcribeOffRef.current === (offProg ?? null)) {
+          transcribeOffRef.current = null
+        }
+        if (!isStale()) {
+          setTranscribing(false)
+        }
       }
     },
     [transcribing, videoPath, setSettings]
@@ -6074,7 +6251,8 @@ export default function EditorView({
                     const est = estimateExportPresetMetrics(
                       p.id,
                       editedTimeline.editedDurationMs,
-                      useGpuExport && gpuInfo.available
+                      !isNormalMode && useGpuExport && gpuInfo.available,
+                      isNormalMode ? 30 : undefined
                     )
                     return (
                       <button

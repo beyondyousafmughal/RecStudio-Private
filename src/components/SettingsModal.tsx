@@ -330,6 +330,12 @@ export default function SettingsModal({
   const [restartingForMode, setRestartingForMode] = useState(false)
   const isNormalMode = perfInfo.mode === 'normal'
 
+  useEffect(() => {
+    setPerfInfo((prev) =>
+      prev.mode === performanceMode ? prev : { ...prev, mode: performanceMode }
+    )
+  }, [performanceMode])
+
   const [appInfo, setAppInfo] = useState<{
     recordingsDir: string
     projectsDir: string
@@ -476,7 +482,7 @@ export default function SettingsModal({
 
   useEffect(() => {
     if (!open) return
-    setActiveTab(initialTab)
+    setActiveTab(performanceMode === 'normal' && initialTab === 'motion' ? 'general' : initialTab)
     setPrefs(loadStudioPreferences())
     refreshStorageInfo()
     checkMediaPermissions()

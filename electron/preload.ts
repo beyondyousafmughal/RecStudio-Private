@@ -352,8 +352,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   clearHeldLiveAnnotations: (): Promise<{ ok: boolean }> =>
     ipcRenderer.invoke('annotate:clearHeld'),
 
-  onAnnotationMode: (callback: (payload: { active: boolean }) => void): (() => void) => {
-    const handler = (_e: unknown, data: { active: boolean }) => callback(data)
+  onAnnotationMode: (callback: (payload: { active: boolean; reset?: boolean }) => void): (() => void) => {
+    const handler = (_e: unknown, data: { active: boolean; reset?: boolean }) => callback(data)
     ipcRenderer.on('annotate:mode', handler)
     return () => ipcRenderer.removeListener('annotate:mode', handler)
   },

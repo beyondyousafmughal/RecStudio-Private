@@ -434,6 +434,7 @@ export interface AdvancedEnabledState {
   cursor: boolean
   camera: boolean
   mobile: boolean
+  captions: boolean
   audio: boolean
 }
 
@@ -442,6 +443,7 @@ export const DEFAULT_ADVANCED_ENABLED: AdvancedEnabledState = {
   cursor: false,
   camera: false,
   mobile: false,
+  captions: false,
   audio: false,
 }
 
@@ -451,6 +453,7 @@ export function normalizeAdvancedEnabled(raw?: Partial<AdvancedEnabledState> | n
     cursor: Boolean(raw?.cursor),
     camera: Boolean(raw?.camera),
     mobile: Boolean(raw?.mobile),
+    captions: typeof raw?.captions === 'boolean' ? raw.captions : Boolean(raw?.mobile),
     audio: Boolean(raw?.audio),
   }
 }
@@ -1159,6 +1162,9 @@ export function getEffectiveProjectSettings(
     if (isMobileAspectRatio(next.aspectRatio)) {
       next.padding = DEFAULT_MOBILE_EDITOR_SETTINGS.padding
     }
+  }
+
+  if (!adv.captions) {
     next.captionFontSize = DEFAULT_EDITOR_SETTINGS.captionFontSize
     next.captionWordsPerLine = DEFAULT_EDITOR_SETTINGS.captionWordsPerLine
     next.captionHighlightColor = DEFAULT_EDITOR_SETTINGS.captionHighlightColor

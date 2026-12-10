@@ -33,6 +33,7 @@ export function useRecorder(options?: { fromDock?: boolean }) {
   const [markerCount, setMarkerCount] = useState(0)
   const [isFullCam, setIsFullCam] = useState(false)
   const [webcamActive, setWebcamActive] = useState(false)
+  const [micActive, setMicActive] = useState(false)
   const [micLevels, setMicLevels] = useState<number[]>(DEFAULT_LEVELS)
   const [savedResult, setSavedResult] = useState<SavedResult | null>(null)
   const [warning, setWarning] = useState<string | null>(null)
@@ -52,6 +53,9 @@ export function useRecorder(options?: { fromDock?: boolean }) {
   const hudSyncTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const stateRef = useRef<RecordingState>('idle')
+  const startingRef = useRef(false)
+  const startTokenRef = useRef(0)
+  const pausePromiseRef = useRef<Promise<void> | null>(null)
   const stopPromiseRef = useRef<Promise<SavedResult | null> | null>(null)
   const isPausedRef = useRef(false)
   const micActiveRef = useRef(false)
@@ -170,8 +174,15 @@ export function useRecorder(options?: { fromDock?: boolean }) {
       micDeviceId = '',
       cropRect?: PickerCropRect | null
     ) => {
+      if (stateRef.current !== 'idle' || startingRef.current) return
+      const token = ++startTokenRef.current
+      startingRef.current = true
       const warnings: string[] = []
+      const isCancelledStart = () => token !== startTokenRef.current
       try {
+        clearTimers()
+        cleanupStreams()
+        stateRef.current = 'recording'
         setState('recording')
         setIsPaused(false)
         setMarkerCount(0)
@@ -183,6 +194,7 @@ export function useRecorder(options?: { fromDock?: boolean }) {
         activeMsRef.current = 0
         extraStreamsRef.current = []
         micActiveRef.current = false
+        setMicActive(false)
         webcamActiveRef.current = false
         isFullCamRef.current = false
         fullCamOpenStartRef.current = null
@@ -191,8 +203,10 @@ export function useRecorder(options?: { fromDock?: boolean }) {
         setWebcamActive(false)
 
         const outputDir = await window.electronAPI.getRecordingsPath()
+        if (isCancelledStart()) return
         const studioPrefs = loadStudioPreferences()
         const perfInfo = await window.electronAPI?.getPerformanceMode?.().catch(() => null)
+        if (isCancelledStart()) return
         const isNormalMode = perfInfo?.mode === 'normal'
         const effectiveCaptureFps: 30 | 60 = isNormalMode ? 30 : studioPrefs.captureFps
 
@@ -205,6 +219,13 @@ export function useRecorder(options?: { fromDock?: boolean }) {
           captureFps: effectiveCaptureFps,
           webcamEnabled,
         })
+        if (isCancelledStart()) {
+          window.electronAPI?.abortRecording?.(fromDock).catch(() => {})
+          return
+        }
+        if (startRes && startRes.ok === false) {
+          throw new Error('Could not start recording session')
+        }
         const usingFfmpegVideo = startRes?.mode === 'ffmpeg'
         const nativeCursorHidden = Boolean(startRes?.nativeCursorHidden)
         nativeCursorHiddenRef.current = nativeCursorHidden
@@ -237,6 +258,10 @@ export function useRecorder(options?: { fromDock?: boolean }) {
               })
               desktopAudioStream = stream
               extraStreamsRef.current.push(stream)
+              if (isCancelledStart()) {
+                cleanupStreams()
+                return
+              }
             } catch (sysErr) {
               console.warn('System loopback audio capture unavailable:', sysErr)
               warnings.push('System audio could not be captured for this source.')
@@ -265,6 +290,10 @@ export function useRecorder(options?: { fromDock?: boolean }) {
           })
           desktopScreenStream = stream
           extraStreamsRef.current.push(stream)
+          if (isCancelledStart()) {
+            cleanupStreams()
+            return
+          }
           nativeCursorHiddenRef.current = false
         }
 
@@ -323,6 +352,13 @@ export function useRecorder(options?: { fromDock?: boolean }) {
           try {
             const ctx = new AudioContext()
             audioCtxRef.current = ctx
+            if (ctx.state === 'suspended') {
+              await ctx.resume().catch(() => {})
+            }
+            if (isCancelledStart()) {
+              cleanupStreams()
+              return
+            }
             const dest = ctx.createMediaStreamDestination()
 
             if (micEnabled) {
@@ -336,7 +372,12 @@ export function useRecorder(options?: { fromDock?: boolean }) {
                   video: false,
                 })
                 extraStreamsRef.current.push(micStream)
+                if (isCancelledStart()) {
+                  cleanupStreams()
+                  return
+                }
                 micActiveRef.current = true
+                setMicActive(true)
                 const micSource = ctx.createMediaStreamSource(micStream)
                 micSource.connect(dest)
 
@@ -357,8 +398,13 @@ export function useRecorder(options?: { fromDock?: boolean }) {
               ctx.createMediaStreamSource(sysOnly).connect(dest)
             }
 
-            if (dest.stream.getAudioTracks().length > 0 && (micActiveRef.current || sysAudioEnabled)) {
+            const hasAnyAudio = micActiveRef.current || (sysAudioEnabled && sysAudioTracks.length > 0)
+            if (hasAnyAudio && dest.stream.getAudioTracks().length > 0) {
               mixedAudioStream = dest.stream
+            } else {
+              analyserRef.current = null
+              audioCtxRef.current = null
+              ctx.close().catch(() => {})
             }
           } catch (audioMixErr) {
             console.warn('Audio mix failed:', audioMixErr)
@@ -387,6 +433,10 @@ export function useRecorder(options?: { fromDock?: boolean }) {
               audio: false,
             })
             extraStreamsRef.current.push(camStream)
+            if (isCancelledStart()) {
+              cleanupStreams()
+              return
+            }
 
             const camMime = isNormalMode
               ? MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
@@ -498,43 +548,80 @@ export function useRecorder(options?: { fromDock?: boolean }) {
           pushHudState()
         }, 85)
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Failed to start recording'
-        console.error('Start recording failed:', err)
-        cleanupStreams()
-        clearTimers()
-        window.electronAPI?.abortRecording?.(fromDock).catch(() => {})
-        setWarning(msg)
-        setState('idle')
+        if (!isCancelledStart()) {
+          const msg = err instanceof Error ? err.message : 'Failed to start recording'
+          console.error('Start recording failed:', err)
+          cleanupStreams()
+          clearTimers()
+          window.electronAPI?.abortRecording?.(fromDock).catch(() => {})
+          setWarning(msg)
+          stateRef.current = 'idle'
+          setState('idle')
+          micActiveRef.current = false
+          setMicActive(false)
+        }
+      } finally {
+        if (token === startTokenRef.current) {
+          startingRef.current = false
+        }
       }
     },
     [clearTimers, cleanupStreams, pushHudState, fromDock]
   )
 
   const togglePause = useCallback(async () => {
-    if (stateRef.current !== 'recording') return
+    if (stateRef.current !== 'recording' || pausePromiseRef.current) return
     const mr = mediaRecorderRef.current
     const camMr = camRecorderRef.current
-    const nextPaused = !isPausedRef.current
+    const prevPaused = isPausedRef.current
+    const nextPaused = !prevPaused
+    const prevActiveMs = activeMsRef.current
+    const prevLastTick = lastTickAtRef.current
 
-    try {
-      if (nextPaused) {
-        const now = Date.now()
-        activeMsRef.current += Math.max(0, now - lastTickAtRef.current)
-        lastTickAtRef.current = now
-        if (mr && mr.state === 'recording') mr.pause()
-        if (camMr && camMr.state === 'recording') camMr.pause()
-      } else {
-        lastTickAtRef.current = Date.now()
-        if (mr && mr.state === 'paused') mr.resume()
-        if (camMr && camMr.state === 'paused') camMr.resume()
+    let runPause!: Promise<void>
+    runPause = (async () => {
+      try {
+        if (nextPaused) {
+          const now = Date.now()
+          activeMsRef.current += Math.max(0, now - lastTickAtRef.current)
+          lastTickAtRef.current = now
+          if (mr && mr.state === 'recording') mr.pause()
+          if (camMr && camMr.state === 'recording') camMr.pause()
+        } else {
+          lastTickAtRef.current = Date.now()
+          if (mr && mr.state === 'paused') mr.resume()
+          if (camMr && camMr.state === 'paused') camMr.resume()
+        }
+        isPausedRef.current = nextPaused
+        setIsPaused(nextPaused)
+        await window.electronAPI?.setRecordingPaused?.(nextPaused)
+        pushHudState()
+      } catch (err) {
+        console.warn('Pause/resume failed:', err)
+        activeMsRef.current = prevActiveMs
+        lastTickAtRef.current = prevLastTick
+        isPausedRef.current = prevPaused
+        setIsPaused(prevPaused)
+        try {
+          if (nextPaused) {
+            if (mr && mr.state === 'paused') mr.resume()
+            if (camMr && camMr.state === 'paused') camMr.resume()
+          } else {
+            if (mr && mr.state === 'recording') mr.pause()
+            if (camMr && camMr.state === 'recording') camMr.pause()
+          }
+        } catch {
+          // ignore rollback error
+        }
+      } finally {
+        if (pausePromiseRef.current === runPause) {
+          pausePromiseRef.current = null
+        }
       }
-      isPausedRef.current = nextPaused
-      setIsPaused(nextPaused)
-      await window.electronAPI?.setRecordingPaused?.(nextPaused)
-      pushHudState()
-    } catch (err) {
-      console.warn('Pause/resume failed:', err)
-    }
+    })()
+
+    pausePromiseRef.current = runPause
+    await runPause
   }, [pushHudState])
 
   const toggleFullCam = useCallback(async () => {
@@ -685,7 +772,25 @@ export function useRecorder(options?: { fromDock?: boolean }) {
 
   const stopRecording = useCallback(async (): Promise<SavedResult | null> => {
     if (stopPromiseRef.current) return stopPromiseRef.current
+    if (startingRef.current) {
+      startTokenRef.current += 1
+      startingRef.current = false
+      clearTimers()
+      cleanupStreams()
+      micActiveRef.current = false
+      setMicActive(false)
+      webcamActiveRef.current = false
+      setWebcamActive(false)
+      stateRef.current = 'idle'
+      setState('idle')
+      await window.electronAPI?.abortRecording?.(fromDock).catch(() => {})
+      return null
+    }
     if (stateRef.current !== 'recording') return null
+
+    if (pausePromiseRef.current) {
+      await pausePromiseRef.current.catch(() => {})
+    }
 
     clearTimers()
     const mr = mediaRecorderRef.current
@@ -712,6 +817,8 @@ export function useRecorder(options?: { fromDock?: boolean }) {
     fullCamSegmentsRef.current = []
     webcamActiveRef.current = false
     setWebcamActive(false)
+    micActiveRef.current = false
+    setMicActive(false)
 
     stateRef.current = 'saving'
     setState('saving')
@@ -858,6 +965,7 @@ export function useRecorder(options?: { fromDock?: boolean }) {
     markerCount,
     isFullCam,
     webcamActive,
+    micActive,
     micLevels,
     savedResult,
     warning,

@@ -248,7 +248,7 @@ declare global {
     }) => Promise<{ ok: boolean; startTime: number; endTime: number | null }>
     undoLiveAnnotation: (id?: string) => Promise<{ ok: boolean }>
     clearHeldLiveAnnotations: () => Promise<{ ok: boolean }>
-    onAnnotationMode: (callback: (payload: { active: boolean }) => void) => () => void
+    onAnnotationMode: (callback: (payload: { active: boolean; reset?: boolean }) => void) => () => void
     onAnnotationTransform: (
       callback: (map: { originX: number; originY: number; scaleX: number; scaleY: number }) => void
     ) => () => void

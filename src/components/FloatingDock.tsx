@@ -53,6 +53,7 @@ export default function FloatingDock() {
     markerCount,
     isFullCam,
     webcamActive,
+    micActive,
     micLevels,
     warning,
     clearWarning,
@@ -82,6 +83,9 @@ export default function FloatingDock() {
   const [countdownRemaining, setCountdownRemaining] = useState<number | null>(null)
   const [activePopover, setActivePopover] = useState<PopoverKind>(null)
 
+  const stateRef = useRef(state)
+  stateRef.current = state
+
   useEffect(() => {
     const syncPrefs = () => {
       const p = loadStudioPreferences()
@@ -89,10 +93,15 @@ export default function FloatingDock() {
       setMicEnabled(p.defaultMicEnabled)
       setSysAudioEnabled(p.defaultSysAudioEnabled)
     }
-    window.addEventListener('storage', syncPrefs)
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key !== 'recstudio_studio_preferences_v1') return
+      if (stateRef.current !== 'idle') return
+      syncPrefs()
+    }
+    window.addEventListener('storage', handleStorage)
     window.addEventListener('recstudio:prefs-updated', syncPrefs)
     return () => {
-      window.removeEventListener('storage', syncPrefs)
+      window.removeEventListener('storage', handleStorage)
       window.removeEventListener('recstudio:prefs-updated', syncPrefs)
     }
   }, [])
@@ -111,7 +120,21 @@ export default function FloatingDock() {
   const camPreviewStreamRef = useRef<MediaStream | null>(null)
 
   const countdownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const markerFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [markerFlash, setMarkerFlash] = useState(false)
+
+  useEffect(() => {
+    return () => {
+      if (countdownTimerRef.current) {
+        clearInterval(countdownTimerRef.current)
+        countdownTimerRef.current = null
+      }
+      if (markerFlashTimerRef.current) {
+        clearTimeout(markerFlashTimerRef.current)
+        markerFlashTimerRef.current = null
+      }
+    }
+  }, [])
   const [teleprompterOpen, setTeleprompterOpen] = useState(false)
   const [annotateActive, setAnnotateActive] = useState(false)
   const [performanceMode, setPerformanceMode] = useState<'normal' | 'advanced'>('advanced')
@@ -308,6 +331,9 @@ export default function FloatingDock() {
 
         const ctx = new AudioContext()
         meterCtxRef.current = ctx
+        if (ctx.state === 'suspended') {
+          await ctx.resume().catch(() => {})
+        }
         const analysers: Array<{
           deviceId: string
           analyser: AnalyserNode
@@ -345,7 +371,7 @@ export default function FloatingDock() {
           }
         }
 
-        if (cancelled) {
+        if (cancelled || analysers.length === 0) {
           stopAllMeterResources()
           return
         }
@@ -373,6 +399,7 @@ export default function FloatingDock() {
         }
         meterRafRef.current = requestAnimationFrame(sample)
       } catch (err) {
+        stopAllMeterResources()
         console.warn('[Dock Audio Popover] Mic metering unavailable:', err)
       }
     }
@@ -595,7 +622,11 @@ export default function FloatingDock() {
         e.preventDefault()
         dropMarker()
         setMarkerFlash(true)
-        setTimeout(() => setMarkerFlash(false), 380)
+        if (markerFlashTimerRef.current) clearTimeout(markerFlashTimerRef.current)
+        markerFlashTimerRef.current = setTimeout(() => {
+          markerFlashTimerRef.current = null
+          setMarkerFlash(false)
+        }, 380)
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -612,6 +643,22 @@ export default function FloatingDock() {
   if (state === 'recording' || state === 'saving') {
     return (
       <div className="studio-light-root h-screen w-screen flex flex-col justify-end items-center pt-6 pb-6 px-6 bg-transparent">
+        {warning && (
+          <div
+            data-dock-interactive="true"
+            className="no-drag mb-2 px-3 py-1 rounded-full bg-[#FF9F0A]/15 border border-[#FF9F0A]/40 text-[11px] text-[#FFD60A] flex items-center gap-2 max-w-[540px]"
+          >
+            <span className="truncate">{warning}</span>
+            <button
+              type="button"
+              onClick={clearWarning}
+              aria-label="Dismiss warning"
+              className="text-[#FFD60A] hover:text-white shrink-0"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        )}
         <motion.div
           data-dock-interactive="true"
           initial={{ scale: 0.95, opacity: 0 }}
@@ -645,8 +692,11 @@ export default function FloatingDock() {
           <div className="h-5 w-px bg-white/10 shrink-0" />
 
           {/* Live Mic Wave */}
-          <div className="flex items-center gap-1.5 no-drag" title={micEnabled ? 'Mic live' : 'Mic muted'}>
-            {micEnabled ? (
+          <div
+            className="flex items-center gap-1.5 no-drag"
+            title={micActive ? 'Mic live' : micEnabled ? 'Mic unavailable' : 'Mic muted'}
+          >
+            {micActive ? (
               <Mic className="w-3.5 h-3.5 text-[#30D158] shrink-0" strokeWidth={1.75} />
             ) : (
               <MicOff className="w-3.5 h-3.5 text-[#E5E5EA]/55 shrink-0" strokeWidth={1.75} />
@@ -654,14 +704,14 @@ export default function FloatingDock() {
             <div className="flex items-center gap-[3px] h-5 w-10 justify-center">
               {levels.map((lvl, idx) => {
                 const hPct =
-                  micEnabled && !isPaused && state === 'recording'
+                  micActive && !isPaused && state === 'recording'
                     ? Math.max(18, Math.min(100, Math.round(lvl * 100)))
                     : 18
                 return (
                   <div
                     key={idx}
                     className={`w-[2.5px] rounded-full transition-all duration-75 ${
-                      micEnabled && !isPaused
+                      micActive && !isPaused
                         ? lvl > 0.65
                           ? 'bg-[#FF9F0A]'
                           : 'bg-[#30D158]'
@@ -702,7 +752,11 @@ export default function FloatingDock() {
               onClick={() => {
                 dropMarker()
                 setMarkerFlash(true)
-                setTimeout(() => setMarkerFlash(false), 380)
+                if (markerFlashTimerRef.current) clearTimeout(markerFlashTimerRef.current)
+                markerFlashTimerRef.current = setTimeout(() => {
+                  markerFlashTimerRef.current = null
+                  setMarkerFlash(false)
+                }, 380)
               }}
               disabled={state === 'saving'}
               title="Drop Highlight Marker (M or Ctrl+Shift+M)"
