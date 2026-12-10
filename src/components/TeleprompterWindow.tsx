@@ -135,16 +135,16 @@ export default function TeleprompterWindow() {
       >
         {/* Top Draggable Bar */}
         <div className="h-10 px-3 border-b border-white/[0.08] flex items-center justify-between gap-2 drag-region shrink-0">
-          <div className="flex items-center gap-2 text-[11.5px] font-medium text-[#EBEBF5]/80">
-            <GripHorizontal className="w-3.5 h-3.5 text-[#EBEBF5]/40" />
-            <span>Teleprompter</span>
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#30D158]/15 border border-[#30D158]/30 text-[10px] text-[#30D158]">
+          <div className="flex items-center gap-2 text-[11.5px] font-medium text-[#EBEBF5]/80 min-w-0">
+            <GripHorizontal className="w-3.5 h-3.5 text-[#EBEBF5]/40 shrink-0" />
+            <span className="truncate">Teleprompter</span>
+            <span className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#30D158]/15 border border-[#30D158]/30 text-[10px] text-[#30D158] shrink-0">
               <EyeOff className="w-2.5 h-2.5" />
               Hidden in Capture
             </span>
           </div>
 
-          <div className="flex items-center gap-1 no-drag">
+          <div className="flex items-center gap-1 no-drag shrink-0">
             <button
               type="button"
               onClick={() => setScrolling((v) => !v)}
@@ -180,8 +180,8 @@ export default function TeleprompterWindow() {
         </div>
 
         {/* Controls Strip */}
-        <div className="px-3 py-2 border-b border-white/[0.06] flex items-center gap-4 text-[10.5px] text-[#EBEBF5]/70 shrink-0">
-          <label className="flex items-center gap-2 flex-1 min-w-0">
+        <div className="px-3 py-2 border-b border-white/[0.06] flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[10.5px] text-[#EBEBF5]/70 shrink-0">
+          <label className="flex items-center gap-2 flex-1 min-w-[110px]">
             <span className="shrink-0">Speed</span>
             <input
               type="range"

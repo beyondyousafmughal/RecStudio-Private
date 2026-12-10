@@ -48,14 +48,32 @@ export default function VideoCropOverlay({
   const outPxW = Math.max(2, Math.round(keptW * srcW))
   const outPxH = Math.max(2, Math.round(keptH * srcH))
 
-  // Compute pixel-exact uncropped preview dimensions fitting inside viewport
+  const [pxDrafts, setPxDrafts] = useState<Record<keyof SourceCropInsets, string>>(() => ({
+    top: String(Math.round(safeCrop.top * srcH)),
+    bottom: String(Math.round(safeCrop.bottom * srcH)),
+    left: String(Math.round(safeCrop.left * srcW)),
+    right: String(Math.round(safeCrop.right * srcW)),
+  }))
+  const editingEdgeRef = useRef<keyof SourceCropInsets | null>(null)
+
+  useEffect(() => {
+    const active = editingEdgeRef.current
+    setPxDrafts((prev) => ({
+      top: active === 'top' ? prev.top : String(Math.round(safeCrop.top * srcH)),
+      bottom: active === 'bottom' ? prev.bottom : String(Math.round(safeCrop.bottom * srcH)),
+      left: active === 'left' ? prev.left : String(Math.round(safeCrop.left * srcW)),
+      right: active === 'right' ? prev.right : String(Math.round(safeCrop.right * srcW)),
+    }))
+  }, [safeCrop.top, safeCrop.bottom, safeCrop.left, safeCrop.right, srcW, srcH])
+
+  // Compute pixel-exact uncropped preview dimensions fitting inside viewport with handle padding
   useEffect(() => {
     const el = stageRef.current
     if (!el) return
     const update = () => {
       const rect = el.getBoundingClientRect()
-      const availW = Math.max(120, rect.width - 16)
-      const availH = Math.max(90, rect.height - 12)
+      const availW = Math.max(120, rect.width - 28)
+      const availH = Math.max(90, rect.height - 28)
       const scale = Math.min(availW / srcW, availH / srcH)
       setStageSize({
         w: Math.max(120, Math.floor(srcW * scale)),
@@ -230,57 +248,59 @@ export default function VideoCropOverlay({
   return (
     <div className="w-full h-full flex flex-col items-center justify-between gap-2.5 min-h-0 select-none">
       {/* Uncropped 1.0x Source Recording Frame with 4-Side Crop Mask & 8 Handles */}
-      <div ref={stageRef} className="flex-1 min-h-0 w-full flex items-center justify-center">
+      <div ref={stageRef} className="flex-1 min-h-0 w-full p-3 flex items-center justify-center">
         <div
           style={{ width: `${stageSize.w}px`, height: `${stageSize.h}px` }}
           onPointerMove={handlePointerMove}
           onPointerUp={endDrag}
           onPointerCancel={endDrag}
           onLostPointerCapture={endDrag}
-          className="relative rounded-xl overflow-hidden shadow-2xl border border-white/[0.12] bg-black"
+          className="relative shadow-2xl"
         >
-          <canvas
-            ref={previewCanvasRef}
-            width={previewCanvasW}
-            height={previewCanvasH}
-            className="w-full h-full block pointer-events-none"
-          />
+          <div className="absolute inset-0 rounded-xl overflow-hidden border border-white/[0.12] bg-black">
+            <canvas
+              ref={previewCanvasRef}
+              width={previewCanvasW}
+              height={previewCanvasH}
+              className="w-full h-full block pointer-events-none"
+            />
 
-          {/* 4 Semi-Transparent Outer Dark Masks over Cropped-Out Margins */}
-          <div
-            className="absolute top-0 left-0 right-0 pointer-events-none"
-            style={{
-              height: `${safeCrop.top * 100}%`,
-              backgroundColor: 'rgba(0, 0, 0, 0.62)',
-            }}
-          />
-          <div
-            className="absolute bottom-0 left-0 right-0 pointer-events-none"
-            style={{
-              height: `${safeCrop.bottom * 100}%`,
-              backgroundColor: 'rgba(0, 0, 0, 0.62)',
-            }}
-          />
-          <div
-            className="absolute left-0 pointer-events-none"
-            style={{
-              top: `${safeCrop.top * 100}%`,
-              bottom: `${safeCrop.bottom * 100}%`,
-              width: `${safeCrop.left * 100}%`,
-              backgroundColor: 'rgba(0, 0, 0, 0.62)',
-            }}
-          />
-          <div
-            className="absolute right-0 pointer-events-none"
-            style={{
-              top: `${safeCrop.top * 100}%`,
-              bottom: `${safeCrop.bottom * 100}%`,
-              width: `${safeCrop.right * 100}%`,
-              backgroundColor: 'rgba(0, 0, 0, 0.62)',
-            }}
-          />
+            {/* 4 Semi-Transparent Outer Dark Masks over Cropped-Out Margins */}
+            <div
+              className="absolute top-0 left-0 right-0 pointer-events-none"
+              style={{
+                height: `${safeCrop.top * 100}%`,
+                backgroundColor: 'rgba(0, 0, 0, 0.62)',
+              }}
+            />
+            <div
+              className="absolute bottom-0 left-0 right-0 pointer-events-none"
+              style={{
+                height: `${safeCrop.bottom * 100}%`,
+                backgroundColor: 'rgba(0, 0, 0, 0.62)',
+              }}
+            />
+            <div
+              className="absolute left-0 pointer-events-none"
+              style={{
+                top: `${safeCrop.top * 100}%`,
+                bottom: `${safeCrop.bottom * 100}%`,
+                width: `${safeCrop.left * 100}%`,
+                backgroundColor: 'rgba(0, 0, 0, 0.62)',
+              }}
+            />
+            <div
+              className="absolute right-0 pointer-events-none"
+              style={{
+                top: `${safeCrop.top * 100}%`,
+                bottom: `${safeCrop.bottom * 100}%`,
+                width: `${safeCrop.right * 100}%`,
+                backgroundColor: 'rgba(0, 0, 0, 0.62)',
+              }}
+            />
+          </div>
 
-          {/* Bright Kept Crop Rectangle + Rule-of-Thirds + 8 Draggable Handles */}
+          {/* Bright Kept Crop Rectangle + Rule-of-Thirds + 8 Draggable Handles (overflow-visible) */}
           <div
             onPointerDown={(e) => startDrag(e, 'move')}
             style={{
@@ -438,10 +458,33 @@ export default function VideoCropOverlay({
                 min={0}
                 max={Math.floor(item.denom * 0.45)}
                 step={2}
-                value={Math.round(safeCrop[item.key] * item.denom)}
-                onChange={(e) =>
-                  handlePxEdgeChange(item.key, parseInt(e.target.value || '0', 10) || 0)
-                }
+                value={pxDrafts[item.key]}
+                onFocus={() => {
+                  editingEdgeRef.current = item.key
+                }}
+                onChange={(e) => {
+                  const val = e.target.value
+                  setPxDrafts((prev) => ({ ...prev, [item.key]: val }))
+                  if (val.trim() !== '') {
+                    const parsed = parseInt(val, 10)
+                    if (Number.isFinite(parsed)) {
+                      handlePxEdgeChange(item.key, parsed)
+                    }
+                  }
+                }}
+                onBlur={() => {
+                  editingEdgeRef.current = null
+                  const parsed = parseInt(pxDrafts[item.key], 10)
+                  const committed = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0
+                  handlePxEdgeChange(item.key, committed)
+                  setPxDrafts((prev) => ({ ...prev, [item.key]: String(committed) }))
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    e.currentTarget.blur()
+                  }
+                }}
                 className="w-11 bg-transparent text-[11px] font-mono tabular-nums text-white text-right focus:outline-none"
               />
             </label>

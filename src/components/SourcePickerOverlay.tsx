@@ -195,7 +195,7 @@ export default function SourcePickerOverlay() {
       {/* Mode 1: Hover-to-Highlight Exact Window Rectangle */}
       {mode === 'window' && hoveredWin && (
         <div
-          className="pointer-events-none fixed rounded-[10px] border-2 border-[#0A84FF] bg-[#0A84FF]/10 shadow-[0_0_28px_rgba(10,132,255,0.4)] transition-all duration-75"
+          className="pointer-events-none fixed rounded-[10px] border-2 border-[#2580FF] bg-[#2580FF]/10 shadow-xl transition-all duration-75"
           style={{
             left: hoveredWin.rect.x,
             top: hoveredWin.rect.y,
@@ -203,7 +203,7 @@ export default function SourcePickerOverlay() {
             height: hoveredWin.rect.height,
           }}
         >
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-br-[8px] rounded-tl-[8px] bg-[#0A84FF] text-white text-xs font-semibold shadow-lg max-w-[440px]">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-br-[8px] rounded-tl-[8px] bg-[#2580FF] text-white text-xs font-semibold shadow-lg max-w-[440px]">
             <span className="truncate">{hoveredWin.title}</span>
             <span className="font-mono tabular-nums text-[11px] text-white/85 shrink-0">
               · {hoveredWin.pixelWidth} × {hoveredWin.pixelHeight}
@@ -214,8 +214,8 @@ export default function SourcePickerOverlay() {
 
       {/* Mode 2: Full Screen Highlight */}
       {mode === 'screen' && (
-        <div className="pointer-events-none fixed inset-2 rounded-xl border-2 border-[#0A84FF] bg-[#0A84FF]/10 shadow-[0_0_32px_rgba(10,132,255,0.35)]">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-br-[8px] rounded-tl-lg bg-[#0A84FF] text-white text-xs font-semibold shadow-lg">
+        <div className="pointer-events-none fixed inset-2 rounded-xl border-2 border-[#2580FF] bg-[#2580FF]/10 shadow-xl">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-br-[8px] rounded-tl-lg bg-[#2580FF] text-white text-xs font-semibold shadow-lg">
             <span>Full Screen</span>
             <span className="font-mono tabular-nums text-[11px] text-white/85">
               · {Math.round(screenW)} × {Math.round(screenH)}
@@ -234,7 +234,7 @@ export default function SourcePickerOverlay() {
           )}
           {areaRect && areaRect.w > 4 && areaRect.h > 4 && (
             <div
-              className="pointer-events-none fixed border-2 border-[#0A84FF] bg-[#0A84FF]/12 shadow-[0_0_24px_rgba(10,132,255,0.38)]"
+              className="pointer-events-none fixed border-2 border-[#2580FF] bg-[#2580FF]/12 shadow-xl"
               style={{
                 left: areaRect.x,
                 top: areaRect.y,
@@ -242,7 +242,7 @@ export default function SourcePickerOverlay() {
                 height: areaRect.h,
               }}
             >
-              <div className="inline-block px-2.5 py-0.5 rounded-br bg-[#0A84FF] text-white font-mono tabular-nums text-[11px] font-semibold">
+              <div className="inline-block px-2.5 py-0.5 rounded-br bg-[#2580FF] text-white font-mono tabular-nums text-[11px] font-semibold">
                 {Math.round(areaRect.w)} × {Math.round(areaRect.h)}
               </div>
             </div>
@@ -256,38 +256,50 @@ export default function SourcePickerOverlay() {
           data-picker-toolbar="true"
           className="fixed inset-x-0 top-20 bottom-6 px-10 overflow-y-auto flex justify-center"
         >
-          <div className="w-full max-w-5xl grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 content-start pb-8">
-            {allSources.map((src) => (
-              <button
-                key={src.id}
-                onClick={() =>
-                  window.electronAPI?.completeVisualPicker?.({
-                    source: src,
-                    cropRect: null,
-                    displayLabel: src.name,
-                  })
-                }
-                className="group rounded-[12px] glass overflow-hidden text-left transition-all hover:border-[#0A84FF] hover:scale-[1.015] active:scale-[0.98]"
-              >
-                <div className="aspect-video bg-[#0D0D0F] overflow-hidden relative">
-                  <img
-                    src={src.thumbnail}
-                    alt={src.name}
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-                  />
-                  <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/75 border border-white/10 text-[10px] font-mono text-[#F5F5F7]">
-                    {src.id.startsWith('screen:') ? 'Screen' : 'Window'}
-                  </span>
-                </div>
-                <div className="p-2.5 flex items-center gap-2">
-                  {src.appIcon && (
-                    <img src={src.appIcon} alt="" className="w-4 h-4 rounded shrink-0" />
-                  )}
-                  <span className="text-xs font-medium text-[#F5F5F7] truncate">{src.name}</span>
-                </div>
-              </button>
-            ))}
-          </div>
+          {allSources.length === 0 ? (
+            <div className="m-auto text-center px-6 py-8 rounded-2xl glass border border-white/10">
+              <p className="text-sm font-medium text-[#F5F5F7]">
+                {data ? 'No screens or capturable windows found' : 'Loading screens & windows…'}
+              </p>
+              <p className="text-xs text-[#EBEBF5]/55 mt-1">
+                {data ? 'Press Esc to cancel or switch picker mode above.' : 'Please wait a moment.'}
+              </p>
+            </div>
+          ) : (
+            <div className="w-full max-w-5xl grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 content-start pb-8">
+              {allSources.map((src) => (
+                <button
+                  type="button"
+                  key={src.id}
+                  onClick={() =>
+                    window.electronAPI?.completeVisualPicker?.({
+                      source: src,
+                      cropRect: null,
+                      displayLabel: src.name,
+                    })
+                  }
+                  className="group rounded-[12px] glass overflow-hidden text-left transition-all hover:border-[#2580FF] hover:scale-[1.015] active:scale-[0.98]"
+                >
+                  <div className="aspect-video bg-[#0D0D0F] overflow-hidden relative">
+                    <img
+                      src={src.thumbnail}
+                      alt={src.name}
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                    />
+                    <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/75 border border-white/10 text-[10px] font-mono text-[#F5F5F7]">
+                      {src.id.startsWith('screen:') ? 'Screen' : 'Window'}
+                    </span>
+                  </div>
+                  <div className="p-2.5 flex items-center gap-2">
+                    {src.appIcon && (
+                      <img src={src.appIcon} alt="" className="w-4 h-4 rounded shrink-0" />
+                    )}
+                    <span className="text-xs font-medium text-[#F5F5F7] truncate">{src.name}</span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

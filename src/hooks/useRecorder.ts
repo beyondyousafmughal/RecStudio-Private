@@ -35,7 +35,6 @@ export function useRecorder(options?: { fromDock?: boolean }) {
   const [webcamActive, setWebcamActive] = useState(false)
   const [micActive, setMicActive] = useState(false)
   const [micLevels, setMicLevels] = useState<number[]>(DEFAULT_LEVELS)
-  const [savedResult, setSavedResult] = useState<SavedResult | null>(null)
   const [warning, setWarning] = useState<string | null>(null)
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
@@ -186,7 +185,6 @@ export function useRecorder(options?: { fromDock?: boolean }) {
         setState('recording')
         setIsPaused(false)
         setMarkerCount(0)
-        setSavedResult(null)
         setWarning(null)
         setElapsed(0)
         isPausedRef.current = false
@@ -906,7 +904,6 @@ export function useRecorder(options?: { fromDock?: boolean }) {
         )
         const folder = result.videoPath.replace(/[\\/][^\\/]+$/, '')
         saved = { ...result, folder }
-        setSavedResult(saved)
       } catch (err) {
         console.error('Save failed:', err)
         setWarning(err instanceof Error ? err.message : 'Failed to save recording')
@@ -978,7 +975,6 @@ export function useRecorder(options?: { fromDock?: boolean }) {
     webcamActive,
     micActive,
     micLevels,
-    savedResult,
     warning,
     clearWarning,
     startRecording,

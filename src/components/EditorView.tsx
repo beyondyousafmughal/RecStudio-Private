@@ -1721,9 +1721,6 @@ export default function EditorView({
 
         // Hydrate saved companion rec_*_project.json (falling back to localStorage)
         const parsedClicksForInit = extractClickPoints(safeTelemetry, vw, vh)
-        const parsedScrollsForInit = extractScrollNavEvents(safeTelemetry, vw, vh)
-        const parsedKeysForInit = extractKeystrokeEvents(safeTelemetry)
-        const parsedSamplesForInit = extractCursorSamples(safeTelemetry, vw, vh)
         const fileSaved = await window.electronAPI?.loadProjectFile?.(videoPath).catch(() => null)
         if (cancelled) return
         const savedState = (fileSaved as ReturnType<typeof loadProjectEditorState>) ?? loadProjectEditorState(videoPath)
@@ -3336,11 +3333,27 @@ export default function EditorView({
       if (c && c.kind === 'badge') {
         e.stopPropagation()
         setSelectedOverlay({ kind: 'callout', id: c.id })
+        const cvs = canvasRef.current
+        const container = cvs?.parentElement
+        let leftPct = Math.max(15, Math.min(85, (pt.canvasX / Math.max(1, pt.layout.canvasW)) * 100))
+        let topPct = Math.max(12, Math.min(86, (pt.canvasY / Math.max(1, pt.layout.canvasH)) * 100))
+        if (cvs && container) {
+          const cRect = cvs.getBoundingClientRect()
+          const pRect = container.getBoundingClientRect()
+          if (pRect.width > 0 && pRect.height > 0 && cRect.width > 0 && cRect.height > 0) {
+            const xInContainer =
+              cRect.left - pRect.left + (pt.canvasX / Math.max(1, pt.layout.canvasW)) * cRect.width
+            const yInContainer =
+              cRect.top - pRect.top + (pt.canvasY / Math.max(1, pt.layout.canvasH)) * cRect.height
+            leftPct = Math.max(12, Math.min(88, (xInContainer / pRect.width) * 100))
+            topPct = Math.max(10, Math.min(90, (yInContainer / pRect.height) * 100))
+          }
+        }
         setInlineBadgeEdit({
           id: c.id,
           text: c.text ?? 'Key Step',
-          leftPct: Math.max(15, Math.min(85, (pt.canvasX / Math.max(1, pt.layout.canvasW)) * 100)),
-          topPct: Math.max(12, Math.min(86, (pt.canvasY / Math.max(1, pt.layout.canvasH)) * 100)),
+          leftPct,
+          topPct,
         })
       }
     }
@@ -5701,7 +5714,7 @@ export default function EditorView({
             type="button"
             onClick={onBack}
             title="Return to Library"
-            className="h-8 px-2.5 rounded-lg hover:bg-white/[0.07] active:scale-[0.98] text-[12px] font-medium text-[#EBEBF5]/80 hover:text-white flex items-center gap-1.5 transition-all shrink-0"
+            className="h-7 px-2.5 rounded-lg hover:bg-white/[0.07] active:scale-[0.98] text-[12px] font-medium text-[#EBEBF5]/80 hover:text-white flex items-center gap-1.5 transition-all shrink-0"
           >
             <Home className="w-3.5 h-3.5 text-[#EBEBF5]/75" strokeWidth={1.75} />
             <span>Home</span>
@@ -5750,10 +5763,10 @@ export default function EditorView({
                   : 'bg-[#141416] hover:bg-[#1C1C20] border-white/[0.08] text-[#EBEBF5]/85 hover:text-white'
               }`}
             >
-              <Film className="w-3.5 h-3.5 text-[#3B82F6]" strokeWidth={1.75} />
+              <Film className="w-3.5 h-3.5 text-[#2580FF]" strokeWidth={1.75} />
               <span>Clips</span>
               <span className="font-mono text-[10px] text-[#EBEBF5]/50">
-                {splitPointsMs.length + 1}
+                {availableClips.length > 0 ? availableClips.length : splitPointsMs.length + 1}
               </span>
               <ChevronDown className="w-3 h-3 opacity-60" />
             </button>
@@ -5859,11 +5872,7 @@ export default function EditorView({
             <span
               ref={zoomBadgeRef}
               data-zoomed={activeZoomDisplay > 1.03 ? 'true' : 'false'}
-              className={`text-[11px] font-mono tabular-nums px-2 py-1 rounded-lg border transition-colors ${
-                activeZoomDisplay > 1.03
-                  ? 'bg-[#163159] text-[#60A5FA] border-[#3B82F6]/45'
-                  : 'bg-[#141416] text-[#EBEBF5]/55 border-white/[0.07]'
-              }`}
+              className="text-[11px] font-mono tabular-nums px-2 h-7 inline-flex items-center rounded-lg border transition-colors data-[zoomed=true]:bg-[#163159] data-[zoomed=true]:text-[#60A5FA] data-[zoomed=true]:border-[#3B82F6]/45 data-[zoomed=false]:bg-[#141416] data-[zoomed=false]:text-[#EBEBF5]/55 data-[zoomed=false]:border-white/[0.07]"
               title="Live camera zoom factor"
             >
               {activeZoomDisplay.toFixed(2)}x
@@ -5879,7 +5888,7 @@ export default function EditorView({
               exportState.status === 'rendering' ||
               exportState.status === 'finalizing'
             }
-            className="h-8 px-4 rounded-lg bg-[#2580FF] hover:bg-[#3A8EFF] active:scale-[0.98] disabled:opacity-40 text-white text-[12px] font-medium flex items-center gap-1.5 shadow-[0_2px_12px_rgba(37,128,255,0.35)] transition-all ml-1"
+            className="h-7 px-3.5 rounded-lg bg-[#2580FF] hover:bg-[#3A8EFF] active:scale-[0.98] disabled:opacity-40 text-white text-[12px] font-medium flex items-center gap-1.5 transition-all ml-1"
           >
             <Download className="w-3.5 h-3.5" strokeWidth={1.85} />
             <span>Export</span>
@@ -6124,6 +6133,7 @@ export default function EditorView({
                     ))}
                   </div>
                   <button
+                    type="button"
                     onClick={() => setCalloutToolKind(null)}
                     className="px-2.5 py-0.5 rounded-lg bg-[#2580FF] hover:bg-[#3A8EFF] text-white font-medium text-[11px]"
                   >
@@ -6321,23 +6331,29 @@ export default function EditorView({
       {/* macOS Export Configuration & Progress Sheet */}
       {exportState.status !== 'idle' && (
         <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
-          <div className="w-full max-w-md glass-elevated rounded-[16px] p-6 space-y-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="w-full max-w-md max-h-[90vh] overflow-y-auto glass-elevated rounded-[16px] p-6 space-y-4"
+          >
             {exportState.status === 'configure' ? (
               <>
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h3 className="text-sm font-semibold text-[#F5F5F7] tracking-[-0.01em]">
+                <div className="flex items-center justify-between gap-3 min-w-0">
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold text-[#F5F5F7] tracking-[-0.01em] truncate">
                       Export MP4
                     </h3>
-                    <p className="text-[11px] text-[#EBEBF5]/50 mt-0.5">
+                    <p className="text-[11px] text-[#EBEBF5]/50 mt-0.5 truncate">
                       Choose resolution, frame rate &amp; encoder
                     </p>
                   </div>
                   <button
+                    type="button"
                     onClick={() => setExportState({ status: 'idle' })}
-                    className="w-7 h-7 rounded-[7px] hover:bg-white/[0.08] text-[#EBEBF5]/55 hover:text-white flex items-center justify-center transition-colors"
+                    aria-label="Close export modal"
+                    className="w-7 h-7 rounded-[7px] hover:bg-white/[0.08] text-[#EBEBF5]/55 hover:text-white flex items-center justify-center transition-colors shrink-0"
                   >
-                    ✕
+                    <X className="w-4 h-4" />
                   </button>
                 </div>
 
@@ -6365,11 +6381,12 @@ export default function EditorView({
                     )
                     return (
                       <button
+                        type="button"
                         key={p.id}
                         onClick={() => setExportPreset(p.id)}
                         className={`p-3 rounded-[10px] border text-left active:scale-[0.98] transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
                           active
-                            ? 'bg-[#0A84FF]/15 border-[#0A84FF] text-white'
+                            ? 'bg-[#2580FF]/15 border-[#2580FF] text-white'
                             : 'bg-[#1C1C1E] border-white/[0.07] text-[#EBEBF5]/85 hover:border-white/20'
                         }`}
                       >
@@ -6418,7 +6435,7 @@ export default function EditorView({
                         !gpuInfo.available
                           ? 'bg-[#2C2C2E] opacity-45 cursor-not-allowed'
                           : useGpuExport
-                          ? 'bg-[#0A84FF]'
+                          ? 'bg-[#2580FF]'
                           : 'bg-[#3A3A3C]'
                       }`}
                     >
@@ -6455,14 +6472,16 @@ export default function EditorView({
 
                 <div className="flex items-center justify-end gap-2 pt-1">
                   <button
+                    type="button"
                     onClick={() => setExportState({ status: 'idle' })}
                     className="px-3.5 py-1.5 rounded-[8px] text-xs font-medium text-[#EBEBF5]/75 hover:text-white bg-[#2C2C2E] hover:bg-[#3A3A3C] active:scale-[0.98] transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                   >
                     Cancel
                   </button>
                   <button
+                    type="button"
                     onClick={handleStartExport}
-                    className="px-4 py-1.5 rounded-[8px] bg-[#0A84FF] hover:bg-[#1E8EFF] active:scale-[0.98] text-white text-xs font-semibold shadow-sm transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
+                    className="px-4 py-1.5 rounded-[8px] bg-[#2580FF] hover:bg-[#3A8EFF] active:scale-[0.98] text-white text-xs font-semibold shadow-sm transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                   >
                     Start Export
                   </button>
@@ -6499,7 +6518,7 @@ export default function EditorView({
                         Elapsed {formatElapsedClock(exportElapsedSec)}
                         {etaText ? ` · ${etaText}` : ''}
                       </span>
-                      <span className="text-xs font-mono tabular-nums text-[#0A84FF] font-semibold">
+                      <span className="text-xs font-mono tabular-nums text-[#2580FF] font-semibold">
                         {exportState.pct}%
                       </span>
                     </div>
@@ -6507,7 +6526,7 @@ export default function EditorView({
 
                   <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-[#0A84FF] transition-all duration-150 rounded-full"
+                      className="h-full bg-[#2580FF] transition-all duration-150 rounded-full"
                       style={{ width: `${exportState.pct}%` }}
                     />
                   </div>
@@ -6585,14 +6604,16 @@ export default function EditorView({
 
                 <div className="flex items-center justify-end gap-2 pt-2">
                   <button
+                    type="button"
                     onClick={() => setExportState({ status: 'idle' })}
                     className="px-3.5 py-1.5 rounded-[8px] text-xs font-medium text-[#EBEBF5]/75 hover:text-white bg-[#2C2C2E] hover:bg-[#3A3A3C] transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                   >
                     Done
                   </button>
                   <button
+                    type="button"
                     onClick={() => window.electronAPI.openInFolder(exportState.outputPath)}
-                    className="px-3.5 py-1.5 rounded-[8px] bg-[#0A84FF] hover:bg-[#1E8EFF] text-white text-xs font-semibold flex items-center gap-1.5 transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
+                    className="px-3.5 py-1.5 rounded-[8px] bg-[#2580FF] hover:bg-[#3A8EFF] text-white text-xs font-semibold flex items-center gap-1.5 transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                   >
                     <FolderOpen className="w-3.5 h-3.5" />
                     Open Folder
@@ -6609,6 +6630,7 @@ export default function EditorView({
                 </div>
                 <div className="flex justify-end">
                   <button
+                    type="button"
                     onClick={() => setExportState({ status: 'idle' })}
                     className="px-3.5 py-1.5 rounded-[8px] bg-[#2C2C2E] hover:bg-[#3A3A3C] text-white text-xs font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                   >

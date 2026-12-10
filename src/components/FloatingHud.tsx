@@ -166,6 +166,7 @@ export default function FloatingHud() {
         {/* Controls */}
         <div className="flex items-center gap-1.5 no-drag">
           <button
+            type="button"
             onClick={() => window.electronAPI?.sendHudCommand?.('toggle-pause')}
             title={hudState.isPaused ? 'Resume recording' : 'Pause recording'}
             className="h-8 px-2.5 rounded-[8px] bg-white/[0.06] hover:bg-white/[0.12] active:scale-[0.98] border border-white/[0.08] text-[#F5F5F7] flex items-center gap-1.5 text-xs font-medium transition-all"
@@ -184,6 +185,7 @@ export default function FloatingHud() {
           </button>
 
           <button
+            type="button"
             onClick={triggerMarker}
             title="Drop Highlight Marker (M or Ctrl+Shift+M)"
             className={`h-8 px-2.5 rounded-[8px] border text-xs font-medium flex items-center gap-1.5 active:scale-[0.98] transition-all ${
@@ -203,6 +205,7 @@ export default function FloatingHud() {
 
           {!isNormalMode && (
             <button
+              type="button"
               onClick={() => window.electronAPI?.toggleAnnotation?.()}
               title="Live Screen Pen (Ctrl+D)"
               className={`h-8 w-8 rounded-[8px] border flex items-center justify-center active:scale-[0.98] transition-all ${
@@ -216,6 +219,7 @@ export default function FloatingHud() {
           )}
 
           <button
+            type="button"
             onClick={() => window.electronAPI?.toggleTeleprompter?.()}
             title="Invisible Teleprompter"
             className={`h-8 w-8 rounded-[8px] border flex items-center justify-center active:scale-[0.98] transition-all ${
@@ -229,11 +233,12 @@ export default function FloatingHud() {
 
           {hudState.webcamEnabled && !isNormalMode && (
             <button
+              type="button"
               onClick={() => window.electronAPI?.toggleFullCam?.()}
               title="Toggle Full-Screen Camera (Alt+C)"
               className={`h-8 px-2.5 rounded-[8px] border text-xs font-medium flex items-center gap-1.5 active:scale-[0.98] transition-all ${
                 fullCamActive
-                  ? 'bg-[#2580FF] border-[#60A5FA] text-white shadow-[0_0_12px_rgba(37,128,255,0.45)]'
+                  ? 'bg-[#2580FF] border-[#60A5FA] text-white'
                   : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.08] text-[#EBEBF5]/85 hover:text-white'
               }`}
             >
@@ -243,6 +248,7 @@ export default function FloatingHud() {
           )}
 
           <button
+            type="button"
             onClick={() => window.electronAPI?.sendHudCommand?.('stop')}
             title="Stop Recording"
             className="h-8 px-3 rounded-[8px] bg-[#FF453A] hover:bg-[#FF5B52] active:scale-[0.98] text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-all"

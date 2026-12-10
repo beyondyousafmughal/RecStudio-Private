@@ -9,7 +9,6 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
-  FolderOpen,
   Gauge,
   Info,
   KeyRound,
@@ -109,7 +108,7 @@ function InfoTooltipBadge({ text }: { text: string }) {
         strokeWidth={1.6}
       />
       {hover && (
-        <div className="absolute left-5 top-1/2 -translate-y-1/2 w-60 p-2.5 rounded-xl bg-[#1A1A20] border border-white/[0.12] text-[11px] text-[#EBEBF5]/90 shadow-2xl z-30 pointer-events-none leading-relaxed">
+        <div className="absolute left-0 top-full mt-2 w-60 p-2.5 rounded-xl bg-[#1A1A20] border border-white/[0.12] text-[11px] text-[#EBEBF5]/90 shadow-2xl z-30 pointer-events-none leading-relaxed">
           {text}
         </div>
       )}
@@ -367,6 +366,7 @@ export default function SettingsModal({
     version?: string
     percent?: number
     error?: string
+    releaseNotes?: string
   }>({ status: 'idle' })
   const [releaseNotesOpen, setReleaseNotesOpen] = useState(false)
 
@@ -531,13 +531,14 @@ export default function SettingsModal({
           version: st.version,
           percent: st.percent,
           error: st.error,
+          releaseNotes: st.releaseNotes,
         })
         if (st.status === 'available' && st.version) {
-          setUpdateStatusText(`RecStudio v${st.version} is available.`)
+          setUpdateStatusText(`${APP_HANDLE} v${st.version} is available.`)
         } else if (st.status === 'downloading') {
           setUpdateStatusText(`Downloading update… ${st.percent ?? 0}%`)
         } else if (st.status === 'downloaded' && st.version) {
-          setUpdateStatusText(`RecStudio v${st.version} ready to install.`)
+          setUpdateStatusText(`${APP_HANDLE} v${st.version} ready to install.`)
         } else if (st.status === 'error' && st.error) {
           setUpdateStatusText(`Update check failed: ${st.error}`)
         }
@@ -553,13 +554,14 @@ export default function SettingsModal({
         version: st.version,
         percent: st.percent,
         error: st.error,
+        releaseNotes: st.releaseNotes,
       })
       if (st.status === 'available' && st.version) {
-        setUpdateStatusText(`RecStudio v${st.version} is available.`)
+        setUpdateStatusText(`${APP_HANDLE} v${st.version} is available.`)
       } else if (st.status === 'downloading') {
         setUpdateStatusText(`Downloading update… ${st.percent ?? 0}%`)
       } else if (st.status === 'downloaded' && st.version) {
-        setUpdateStatusText(`RecStudio v${st.version} ready to install.`)
+        setUpdateStatusText(`${APP_HANDLE} v${st.version} ready to install.`)
       } else if (st.status === 'not-available') {
         setUpdateStatusText(`App is up to date (v${st.currentVersion || appInfo.appVersion}).`)
       } else if (st.status === 'error' && st.error) {
@@ -644,7 +646,7 @@ export default function SettingsModal({
         if (res.error) {
           setUpdateStatusText(`Update check failed: ${res.error}`)
         } else if (!res.upToDate && res.latestVersion) {
-          setUpdateStatusText(`RecStudio v${res.latestVersion} is available.`)
+          setUpdateStatusText(`${APP_HANDLE} v${res.latestVersion} is available.`)
           setUpdaterState((prev) => ({
             ...prev,
             status: prev.status === 'downloaded' ? 'downloaded' : 'available',
@@ -763,8 +765,17 @@ export default function SettingsModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="settings-modal-shell w-full max-w-[860px] h-[610px] bg-[#09090B] border border-white/[0.08] rounded-2xl shadow-[0_32px_90px_rgba(0,0,0,0.9)] overflow-hidden flex text-[#F5F5F7] relative"
+        className="settings-modal-shell w-full max-w-[860px] h-[min(610px,calc(100vh-40px))] bg-[#09090B] border border-white/[0.08] rounded-2xl shadow-[0_32px_90px_rgba(0,0,0,0.9)] overflow-hidden flex text-[#F5F5F7] relative"
       >
+        {/* Top-Right Close (X) anchored to modal shell */}
+        <button
+          type="button"
+          onClick={onClose}
+          title="Close Settings (Esc)"
+          className="absolute top-4 right-4 w-8 h-8 rounded-lg bg-[#131316] hover:bg-[#1E1E24] border border-white/[0.07] text-[#EBEBF5]/65 hover:text-white flex items-center justify-center transition-colors z-20"
+        >
+          <X className="w-4 h-4" strokeWidth={1.75} />
+        </button>
         {/* ── Left Navigation Rail (220px) ─────────────────────────────────────────── */}
         <aside className="w-[220px] shrink-0 bg-[#09090B] border-r border-white/[0.06] flex flex-col justify-between p-4">
           <div>
@@ -818,16 +829,7 @@ export default function SettingsModal({
         </aside>
 
         {/* ── Right Content Pane ───────────────────────────────────────────────────── */}
-        <section className="flex-1 bg-[#09090B] relative overflow-y-auto px-8 py-7">
-          {/* Top-Right Close (X) */}
-          <button
-            type="button"
-            onClick={onClose}
-            title="Close Settings (Esc)"
-            className="absolute top-5 right-5 w-8 h-8 rounded-lg bg-[#131316] hover:bg-[#1E1E24] border border-white/[0.07] text-[#EBEBF5]/65 hover:text-white flex items-center justify-center transition-colors z-10"
-          >
-            <X className="w-4 h-4" strokeWidth={1.75} />
-          </button>
+        <section className="flex-1 bg-[#09090B] relative overflow-y-auto px-8 py-7 pr-12">
 
           {/* ───────── GENERAL TAB ───────── */}
           {activeTab === 'general' && (
@@ -835,7 +837,7 @@ export default function SettingsModal({
               <div>
                 <h2 className="text-[19px] font-semibold text-white tracking-[-0.02em]">General</h2>
                 <p className="text-[12.5px] text-[#EBEBF5]/48 mt-1">
-                  Customize {appInfo.appName} appearance, desktop integration, storage locations, and
+                  Customize {APP_HANDLE} appearance, desktop integration, storage locations, and
                   updates.
                 </p>
               </div>
@@ -1057,7 +1059,7 @@ export default function SettingsModal({
                     Updates
                   </span>
                   <InfoTooltipBadge
-                    text={`${appInfo.appName} keeps builds verified locally with optional background checks and release channel control.`}
+                    text={`${APP_HANDLE} keeps builds verified locally with optional background checks and release channel control.`}
                   />
                 </div>
 
@@ -1084,7 +1086,7 @@ export default function SettingsModal({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0 max-w-[260px]">
                       {updaterState.status === 'available' && (
                         <button
                           type="button"
@@ -1155,7 +1157,7 @@ export default function SettingsModal({
                     Recording
                   </h2>
                   <InfoTooltipBadge
-                    text={`Manage device capture permissions, control visibility during capture, and ${appInfo.appName} recorder defaults.`}
+                    text={`Manage device capture permissions, control visibility during capture, and ${APP_HANDLE} recorder defaults.`}
                   />
                 </div>
               </div>
@@ -1206,7 +1208,13 @@ export default function SettingsModal({
                       </div>
                       <div className="flex items-center gap-1.5">
                         <span className="text-[13.5px] font-medium text-white">Camera</span>
-                        <InfoTooltipBadge text="Required for picture-in-picture webcam bubble overlays and Mobile Studio layouts." />
+                        <InfoTooltipBadge
+                          text={
+                            isNormalMode
+                              ? 'Required for picture-in-picture webcam bubble overlays.'
+                              : 'Required for picture-in-picture webcam bubble overlays and Mobile Studio layouts.'
+                          }
+                        />
                       </div>
                     </div>
                     <PermissionBadge status={camPerm} />
@@ -1545,12 +1553,26 @@ export default function SettingsModal({
                     onClick={handleSaveGroqSettings}
                     className="px-4 py-2 rounded-xl bg-[#2580FF] hover:bg-[#3A8EFF] text-white text-[12.5px] font-semibold shrink-0 transition-colors"
                   >
-                    {groqSaveStatus || 'Save'}
+                    Save
                   </button>
                 </div>
 
+                {groqSaveStatus && (
+                  <div className="flex items-center">
+                    <span
+                      className={`inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-0.5 rounded-full border ${
+                        groqSaveStatus === 'Saved'
+                          ? 'bg-[#30D158]/15 text-[#30D158] border-[#30D158]/30'
+                          : 'bg-[#FF453A]/15 text-[#FF453A] border-[#FF453A]/30'
+                      }`}
+                    >
+                      {groqSaveStatus}
+                    </span>
+                  </div>
+                )}
+
                 <p className="text-[11px] text-[#EBEBF5]/45">
-                  Stored locally in your RecStudio settings file and never shared anywhere except
+                  Stored locally in your {APP_HANDLE} settings file and never shared anywhere except
                   official Groq Whisper API requests.
                 </p>
               </div>
@@ -1887,7 +1909,7 @@ export default function SettingsModal({
                 <div className="flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-[#60A5FA]" />
                   <h3 className="text-[14px] font-semibold text-white">
-                    {appInfo.appName} v{appInfo.appVersion} Release Notes
+                    {APP_HANDLE} v{updaterState.version || appInfo.appVersion} Release Notes
                   </h3>
                 </div>
                 <button
@@ -1898,24 +1920,38 @@ export default function SettingsModal({
                   <X className="w-4 h-4" />
                 </button>
               </div>
-              <ul className="space-y-2 text-[12px] text-[#EBEBF5]/75 list-disc pl-4 leading-relaxed">
-                <li>
-                  <strong>Cursor-Free Windows Capture:</strong> Native FFmpeg{' '}
-                  <code>-draw_mouse 0</code> eliminates double-cursor artifacts cleanly.
-                </li>
-                <li>
-                  <strong>Motion Presets:</strong> Switch between{' '}
-                  <em>Focused</em> and <em>Cinematic</em> motion curves seamlessly.
-                </li>
-                <li>
-                  <strong>Mobile 9:16 Studio:</strong> Default <em>Clean Studio</em> blurred-backdrop
-                  dynamic expanding card + 5 viral templates &amp; Whisper/Speech captions.
-                </li>
-                <li>
-                  <strong>Live Screen Annotations:</strong> Transparent <code>Ctrl+D</code> drawing
-                  toolkit recorded as editable timeline pills.
-                </li>
-              </ul>
+              {updaterState.releaseNotes?.trim() ? (
+                <div className="max-h-60 overflow-y-auto text-[12px] text-[#EBEBF5]/75 whitespace-pre-wrap leading-relaxed pr-1">
+                  {updaterState.releaseNotes.replace(/<[^>]+>/g, '').trim()}
+                </div>
+              ) : (
+                <ul className="space-y-2 text-[12px] text-[#EBEBF5]/75 list-disc pl-4 leading-relaxed">
+                  <li>
+                    <strong>Cursor-Free Windows Capture:</strong> Native FFmpeg{' '}
+                    <code>-draw_mouse 0</code> eliminates double-cursor artifacts cleanly.
+                  </li>
+                  <li>
+                    <strong>AI Captions &amp; Clean MP4 Export:</strong> Groq Whisper transcription
+                    and hardware-accelerated MP4 exports with accurate A/V sync.
+                  </li>
+                  {!isNormalMode && (
+                    <>
+                      <li>
+                        <strong>Motion Presets:</strong> Switch between{' '}
+                        <em>Focused</em> and <em>Cinematic</em> motion curves seamlessly.
+                      </li>
+                      <li>
+                        <strong>Mobile 9:16 Studio:</strong> Default <em>Clean Studio</em> blurred-backdrop
+                        dynamic expanding card + 5 viral templates &amp; Whisper/Speech captions.
+                      </li>
+                      <li>
+                        <strong>Live Screen Annotations:</strong> Transparent <code>Ctrl+D</code> drawing
+                        toolkit recorded as editable timeline pills.
+                      </li>
+                    </>
+                  )}
+                </ul>
+              )}
               <div className="flex justify-end pt-1">
                 <button
                   type="button"

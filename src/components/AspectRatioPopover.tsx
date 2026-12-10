@@ -133,7 +133,7 @@ export default function AspectRatioPopover({
         key={mode}
         type="button"
         onClick={() => onSelectPreset(mode)}
-        className="group flex flex-col items-center gap-1.5 focus:outline-none"
+        className="group flex flex-col items-center gap-1.5 rounded-lg p-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2580FF]/70"
       >
         <div className="h-[44px] w-full flex items-end justify-center">
           <div
@@ -162,7 +162,7 @@ export default function AspectRatioPopover({
   }
 
   return (
-    <div className="theme-aspect-popover absolute left-1/2 -translate-x-1/2 top-full mt-2 w-[320px] max-h-[540px] overflow-y-auto rounded-2xl bg-[#161618] border border-white/[0.08] shadow-2xl p-4 z-50">
+    <div className="theme-aspect-popover absolute left-1/2 -translate-x-1/2 top-full mt-2 w-[320px] max-h-[min(540px,calc(100vh-140px))] overflow-y-auto rounded-2xl bg-[#161618] border border-white/[0.08] shadow-2xl p-4 z-50">
       {/* Top Custom W & H Editable Dimension Bar */}
       <div className="flex items-center gap-3 pb-3 mb-3.5 border-b border-white/[0.08]">
         <label className="flex-1 flex items-center gap-2 bg-[#1F1F23] border border-white/[0.07] rounded-lg px-2.5 py-1.5 focus-within:border-[#2580FF]">

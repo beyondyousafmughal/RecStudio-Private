@@ -39,20 +39,20 @@ export default function PerformanceModeModal({
 
   return (
     <div className="fixed inset-0 z-[100] bg-black/80 flex items-center justify-center p-6 select-none">
-      <div className="w-full max-w-[680px] rounded-2xl bg-[#121418] border border-white/[0.10] shadow-[0_24px_64px_rgba(0,0,0,0.65)] overflow-hidden text-[#F5F5F7]">
+      <div className="w-full max-w-[680px] max-h-[90vh] overflow-y-auto rounded-2xl bg-[#121418] border border-white/[0.10] shadow-[0_24px_64px_rgba(0,0,0,0.65)] text-[#F5F5F7]">
         {/* Header */}
         <div className="px-6 pt-6 pb-4 border-b border-white/[0.07]">
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-8 h-8 rounded-xl bg-[#2563EB]/15 border border-[#2563EB]/30 flex items-center justify-center text-[#60A5FA] shrink-0">
               <Gauge className="w-4 h-4" />
             </div>
-            <div>
+            <div className="min-w-0 flex-1">
               <h2 className="text-[18px] font-semibold tracking-[-0.02em] text-white">
                 Choose Your Performance Mode
               </h2>
-              <p className="text-[12px] text-[#EBEBF5]/55 mt-0.5 flex items-center gap-1.5 font-mono">
+              <p className="text-[12px] text-[#EBEBF5]/55 mt-0.5 flex items-center gap-1.5 font-mono min-w-0">
                 <Cpu className="w-3.5 h-3.5 text-[#EBEBF5]/45 shrink-0" />
-                <span>
+                <span className="truncate">
                   Detected: {specs.ramGB} GB RAM • {specs.cpuCores} Cores • {specs.gpuLabel}
                 </span>
               </p>
@@ -61,7 +61,7 @@ export default function PerformanceModeModal({
         </div>
 
         {/* Side-by-side Mode Cards */}
-        <div className="p-6 grid grid-cols-2 gap-4">
+        <div className="p-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
           {/* Card 1: Normal Mode */}
           <button
             type="button"

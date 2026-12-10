@@ -30,7 +30,6 @@ import {
   Sun,
   Monitor,
   Music,
-  Snowflake,
   RotateCcw,
   KeyRound,
   FileAudio,
@@ -421,7 +420,7 @@ function SliderControl({
   const fillLeftPct = centered ? Math.min(50, pct) : 0
   const fillWidthPct = centered ? Math.abs(pct - 50) : pct
   return (
-    <div className="relative h-8 rounded-[10px] bg-[#1E1E23] border border-white/[0.06] overflow-hidden select-none group">
+    <div className="relative h-8 rounded-[10px] bg-[#1E1E23] border border-white/[0.06] overflow-hidden select-none group focus-within:ring-2 focus-within:ring-[#2580FF]/55">
       {centered && (
         <div
           className="absolute inset-y-1 left-1/2 w-px bg-white/[0.14] pointer-events-none"
@@ -821,10 +820,17 @@ function EditorSidebar({
   const showBg = settings.showBackground !== false
 
   useEffect(() => {
-    if (focusTabRequest?.tab) {
-      setActiveTab(focusTabRequest.tab)
+    if (!focusTabRequest?.tab) return
+    if (
+      isNormalMode &&
+      (focusTabRequest.tab === 'scene' ||
+        focusTabRequest.tab === 'cursor' ||
+        focusTabRequest.tab === 'mobile')
+    ) {
+      return
     }
-  }, [focusTabRequest?.nonce, focusTabRequest?.tab])
+    setActiveTab(focusTabRequest.tab)
+  }, [focusTabRequest?.nonce, focusTabRequest?.tab, isNormalMode])
   const [bgCategory, setBgCategory] = useState<BackgroundCategory>(() => {
     if (settings.bgType === 'image' || settings.backgroundId === 'custom') return 'wallpaper'
     if (
@@ -1057,7 +1063,7 @@ function EditorSidebar({
       {/* Floating Inspector Card (272px) */}
       <div className="w-[272px] shrink-0 bg-[#141416] border border-white/[0.07] rounded-2xl p-4 my-2 ml-1.5 mr-1 overflow-y-auto flex flex-col gap-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
         {/* Contextual Selected Overlay / Spotlight / Live Annotation Inspector Card */}
-        {selectedOverlay && (() => {
+        {!isNormalMode && selectedOverlay && (() => {
           const selBlur =
             selectedOverlay.kind === 'blur'
               ? blurRegions.find((b) => b.id === selectedOverlay.id) ?? null
@@ -1161,7 +1167,7 @@ function EditorSidebar({
                           else if (selLive) onUpdateLiveAnnotation?.({ ...selLive, color: col })
                         }}
                         className={`w-4 h-4 rounded-full border transition-transform ${
-                          isSel ? 'border-white scale-115 ring-2 ring-[#2580FF]/60' : 'border-white/20'
+                          isSel ? 'border-white scale-[1.15] ring-2 ring-[#2580FF]/60' : 'border-white/20'
                         }`}
                         style={{ backgroundColor: col }}
                       />
@@ -1814,8 +1820,8 @@ function EditorSidebar({
                   {(
                     [
                       { id: 'flat', label: 'Flat' },
-                      { id: 'left-hero', label: 'Left Hero' },
-                      { id: 'right-hero', label: 'Right Hero' },
+                      { id: 'left-hero', label: 'Left' },
+                      { id: 'right-hero', label: 'Right' },
                       { id: 'dynamic', label: 'Dynamic' },
                     ] as Array<{ id: PerspectiveTiltMode; label: string }>
                   ).map((tm) => (
@@ -2738,12 +2744,11 @@ function EditorSidebar({
                             onClick={() => update('webcamGlowColor', c)}
                             className={`w-4 h-4 rounded-full border transition-transform ${
                               settings.webcamGlowColor === c
-                                ? 'border-white scale-115 ring-2 ring-white/25'
+                                ? 'border-white scale-[1.15] ring-2 ring-white/25'
                                 : 'border-white/20 hover:scale-105'
                             }`}
                             style={{
                               backgroundColor: c,
-                              boxShadow: settings.webcamGlowColor === c ? `0 0 8px ${c}` : undefined,
                             }}
                           />
                         ))}
@@ -2770,6 +2775,7 @@ function EditorSidebar({
               title="Mobile Studio"
               advanced={advancedTabs.mobile}
               onToggleAdvanced={() => toggleAdvancedTab('mobile')}
+              hideAdvancedToggle={!isMobileMode}
             />
 
             {isMobileMode ? (
@@ -2796,7 +2802,7 @@ function EditorSidebar({
                               <div className="w-full flex justify-end">
                                 <div className="w-2 h-2 rounded-full bg-[#30D158]/70 border border-white/40" />
                               </div>
-                              <div className="w-full h-4.5 rounded-[3px] bg-[#2580FF]/55 border border-white/40 shadow-sm" />
+                              <div className="w-full h-[18px] rounded-[3px] bg-[#2580FF]/55 border border-white/40 shadow-sm" />
                               <div className="h-1 w-4/5 rounded-full bg-[#FACC15]" />
                             </div>
                           ),
@@ -2978,7 +2984,7 @@ function EditorSidebar({
                               onClick={() => update('mobileHookHighlightColor', col)}
                               className={`w-4 h-4 rounded-full border ${
                                 settings.mobileHookHighlightColor.toUpperCase() === col
-                                  ? 'border-white scale-115 ring-2 ring-white/25'
+                                  ? 'border-white scale-[1.15] ring-2 ring-white/25'
                                   : 'border-white/20'
                               }`}
                               style={{ backgroundColor: col }}
@@ -3026,7 +3032,7 @@ function EditorSidebar({
                               onClick={() => update('mobileTemplateAccentColor', col)}
                               className={`w-4 h-4 rounded-full border ${
                                 settings.mobileTemplateAccentColor.toUpperCase() === col
-                                  ? 'border-white scale-115 ring-2 ring-white/25'
+                                  ? 'border-white scale-[1.15] ring-2 ring-white/25'
                                   : 'border-white/20'
                               }`}
                               style={{ backgroundColor: col }}
@@ -3081,7 +3087,7 @@ function EditorSidebar({
                                 onClick={() => update('mobileTemplateAccentColor', col)}
                                 className={`w-4 h-4 rounded-full border ${
                                   settings.mobileTemplateAccentColor.toUpperCase() === col
-                                    ? 'border-white scale-115 ring-2 ring-white/25'
+                                    ? 'border-white scale-[1.15] ring-2 ring-white/25'
                                     : 'border-white/20'
                                 }`}
                                 style={{ backgroundColor: col }}
@@ -3489,7 +3495,7 @@ function EditorSidebar({
                     className="py-1 px-1.5 rounded-lg bg-[#1A1A1E] hover:bg-[#242429] border border-white/[0.08] text-[10px] font-medium text-white flex items-center justify-center gap-1"
                   >
                     <Copy className="w-2.5 h-2.5 text-[#22D3EE]" />
-                    <span>{copiedNotice === 'ext' ? 'Copied!' : 'Copy Text'}</span>
+                    <span>{copiedNotice === 'ext' ? 'Copied!' : 'Copy'}</span>
                   </button>
                   <button
                     type="button"
@@ -3503,7 +3509,7 @@ function EditorSidebar({
                     className="py-1 px-1.5 rounded-lg bg-[#1A1A1E] hover:bg-[#242429] border border-white/[0.08] text-[10px] font-medium text-white flex items-center justify-center gap-1"
                   >
                     <Download className="w-2.5 h-2.5 text-[#3B82F6]" />
-                    <span>Export .SRT</span>
+                    <span>.SRT</span>
                   </button>
                   <button
                     type="button"
@@ -3517,7 +3523,7 @@ function EditorSidebar({
                     className="py-1 px-1.5 rounded-lg bg-[#1A1A1E] hover:bg-[#242429] border border-white/[0.08] text-[10px] font-medium text-white flex items-center justify-center gap-1"
                   >
                     <Download className="w-2.5 h-2.5 text-[#A855F7]" />
-                    <span>Export .TXT</span>
+                    <span>.TXT</span>
                   </button>
                 </div>
 
@@ -3584,7 +3590,7 @@ function EditorSidebar({
                     className="py-1 px-1.5 rounded-lg bg-[#1A1A1E] hover:bg-[#242429] border border-white/[0.08] text-[10px] font-medium text-white flex items-center justify-center gap-1"
                   >
                     <Copy className="w-2.5 h-2.5 text-[#22D3EE]" />
-                    <span>{copiedNotice === 'rec' ? 'Copied!' : 'Copy Text'}</span>
+                    <span>{copiedNotice === 'rec' ? 'Copied!' : 'Copy'}</span>
                   </button>
                   <button
                     type="button"
@@ -3598,7 +3604,7 @@ function EditorSidebar({
                     className="py-1 px-1.5 rounded-lg bg-[#1A1A1E] hover:bg-[#242429] border border-white/[0.08] text-[10px] font-medium text-white flex items-center justify-center gap-1"
                   >
                     <Download className="w-2.5 h-2.5 text-[#3B82F6]" />
-                    <span>Export .SRT</span>
+                    <span>.SRT</span>
                   </button>
                   <button
                     type="button"
@@ -3612,7 +3618,7 @@ function EditorSidebar({
                     className="py-1 px-1.5 rounded-lg bg-[#1A1A1E] hover:bg-[#242429] border border-white/[0.08] text-[10px] font-medium text-white flex items-center justify-center gap-1"
                   >
                     <Download className="w-2.5 h-2.5 text-[#A855F7]" />
-                    <span>Export .TXT</span>
+                    <span>.TXT</span>
                   </button>
                 </div>
               )}
@@ -3768,7 +3774,7 @@ function EditorSidebar({
                             onClick={() => update('captionHighlightColor', c)}
                             className={`w-4 h-4 rounded-full border transition-transform ${
                               settings.captionHighlightColor.toUpperCase() === c
-                                ? 'border-[#2580FF] scale-115 ring-2 ring-[#2580FF]/45'
+                                ? 'border-[#2580FF] scale-[1.15] ring-2 ring-[#2580FF]/45'
                                 : 'border-white/20'
                             }`}
                             style={{ backgroundColor: c }}

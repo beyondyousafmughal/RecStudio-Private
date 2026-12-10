@@ -158,6 +158,7 @@ interface ProjectGridCardProps {
   renameDraft: string
   folderName: string | undefined
   folders: LibraryFolder[]
+  flipMenuUp?: boolean
   onCardClick: (item: RecordingLibraryItem) => void
   onOpenEditor: (videoPath: string, eventsPath: string) => void
   onToggleMenu: (id: string) => void
@@ -184,6 +185,7 @@ const ProjectGridCard = memo(function ProjectGridCard({
   renameDraft,
   folderName,
   folders,
+  flipMenuUp,
   onCardClick,
   onOpenEditor,
   onToggleMenu,
@@ -312,7 +314,11 @@ const ProjectGridCard = memo(function ProjectGridCard({
           </button>
 
           {menuOpen && (
-            <div className="absolute right-0 top-full mt-1.5 w-44 rounded-xl bg-[#1C1C1F] border border-white/[0.1] shadow-2xl p-1 z-40">
+            <div
+              className={`absolute right-0 w-44 rounded-xl bg-[#1C1C1F] border border-white/[0.1] shadow-2xl p-1 z-40 ${
+                flipMenuUp ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
+              }`}
+            >
               <button
                 onClick={() => {
                   onCloseMenu()
@@ -332,7 +338,7 @@ const ProjectGridCard = memo(function ProjectGridCard({
                 Rename
               </button>
 
-              <div className="relative">
+              <div className="relative" data-bulk-move="true">
                 <button
                   onClick={() => onToggleMoveMenu(item.id)}
                   className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[12px] text-[#F5F5F7] hover:bg-white/[0.07] text-left"
@@ -425,6 +431,7 @@ export default function LibraryView({
 
   const [cleanupModalOpen, setCleanupModalOpen] = useState(false)
   const [cleaningUp, setCleaningUp] = useState(false)
+  const [exportsFolderPath, setExportsFolderPath] = useState('recordings/exports/')
 
   // Card context menu, inline rename, cached thumbnail map, export preview
   const [openMenuId, setOpenMenuId] = useState<string | null>(null)
@@ -487,6 +494,14 @@ export default function LibraryView({
 
   useEffect(() => {
     refreshLibrary()
+    window.electronAPI
+      ?.getAppStorageInfo?.()
+      .then((info) => {
+        if (isMountedRef.current && info?.projectsDir) {
+          setExportsFolderPath(info.projectsDir)
+        }
+      })
+      .catch(() => {})
   }, [refreshLibrary])
 
   // Refresh automatically whenever user navigates back to Library
@@ -521,7 +536,7 @@ export default function LibraryView({
     }
   }, [projects, exportsList])
 
-  // Close menus on outside click
+  // Close menus on outside click & Escape key
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null
@@ -532,10 +547,26 @@ export default function LibraryView({
       if (!target?.closest('[data-sort-menu="true"]')) {
         setSortMenuOpen(false)
       }
+      if (!target?.closest('[data-bulk-move="true"]')) {
+        setBulkMoveOpen(false)
+      }
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      setOpenMenuId(null)
+      setMoveMenuCardId(null)
+      setSortMenuOpen(false)
+      setBulkMoveOpen(false)
+      setCleanupModalOpen(false)
+      closePreviewExport()
     }
     window.addEventListener('mousedown', onDown)
-    return () => window.removeEventListener('mousedown', onDown)
-  }, [])
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [closePreviewExport])
 
   // Assign friendly sequential project numbers (Untitled Project 1..N oldest-to-newest)
   const friendlyTitles = useMemo(() => {
@@ -1013,8 +1044,8 @@ export default function LibraryView({
           </h1>
           <span className="text-[13px] text-[#EBEBF5]/40 tabular-nums">
             {section === 'exports'
-              ? `${exportsList.length} ${exportsList.length === 1 ? 'export' : 'exports'}`
-              : `${projects.length} ${projects.length === 1 ? 'project' : 'projects'}`}
+              ? `${filteredExports.length} ${filteredExports.length === 1 ? 'export' : 'exports'}`
+              : `${filteredProjects.length} ${filteredProjects.length === 1 ? 'project' : 'projects'}`}
           </span>
         </div>
 
@@ -1104,8 +1135,8 @@ export default function LibraryView({
               </button>
             </div>
           ) : (
-            <div className="text-[12px] text-[#EBEBF5]/45">
-              Rendered MP4s saved in <span className="font-mono text-[#EBEBF5]/65">recordings/exports/</span>
+            <div className="text-[12px] text-[#EBEBF5]/45 truncate min-w-0">
+              Rendered MP4s saved in <span className="font-mono text-[#EBEBF5]/65">{exportsFolderPath}</span>
             </div>
           )}
 
@@ -1199,7 +1230,7 @@ export default function LibraryView({
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 pb-16">
-            {filteredProjects.map((item) => {
+            {filteredProjects.map((item, idx) => {
               const title = friendlyTitles[item.id] ?? item.name
               const thumb = thumbMap[item.id] ?? item.thumbnailUrl
               const isSelected = selectedIds.has(item.id)
@@ -1220,6 +1251,7 @@ export default function LibraryView({
                   renameDraft={renamingId === item.id ? renameDraft : ''}
                   folderName={folderObj?.name}
                   folders={folders}
+                  flipMenuUp={filteredProjects.length > 3 && idx >= filteredProjects.length - 3}
                   onCardClick={handleProjectCardClick}
                   onOpenEditor={onOpenEditor}
                   onToggleMenu={handleToggleCardMenu}
@@ -1245,7 +1277,7 @@ export default function LibraryView({
               {selectedIds.size} selected
             </span>
 
-            <div className="relative">
+            <div className="relative" data-bulk-move="true">
               <button
                 onClick={() => setBulkMoveOpen((v) => !v)}
                 className="px-3 py-1 rounded-lg bg-white/[0.07] hover:bg-white/[0.12] text-xs font-medium text-[#F5F5F7] flex items-center gap-1.5"
@@ -1287,8 +1319,16 @@ export default function LibraryView({
 
       {/* ── Clean Up Short Test Recordings Modal ─────────────────────────────── */}
       {cleanupModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-2xl glass-elevated p-6 space-y-4">
+        <div
+          onClick={() => setCleanupModalOpen(false)}
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl glass-elevated p-6 space-y-4"
+          >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-white">Clean up test recordings</h3>
               <button
@@ -1342,6 +1382,8 @@ export default function LibraryView({
           className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-6"
         >
           <div
+            role="dialog"
+            aria-modal="true"
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-3xl rounded-2xl glass-elevated overflow-hidden"
           >

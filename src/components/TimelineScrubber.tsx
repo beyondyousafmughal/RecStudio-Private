@@ -1357,6 +1357,15 @@ function TimelineScrubber({
                 }
                 onPointerUp={() => onUpdateFreezeFrame(selectedFreeze, true)}
                 onKeyUp={() => onUpdateFreezeFrame(selectedFreeze, true)}
+                style={{
+                  background: `linear-gradient(to right, #22D3EE ${Math.max(
+                    0,
+                    Math.min(100, ((selectedFreeze.durationMs - 500) / 9500) * 100)
+                  )}%, rgba(255,255,255,0.14) ${Math.max(
+                    0,
+                    Math.min(100, ((selectedFreeze.durationMs - 500) / 9500) * 100)
+                  )}%)`,
+                }}
                 className="apple-slider w-16"
                 title="Adjust Freeze Frame Hold Duration (0.5s - 10s)"
               />
@@ -1398,8 +1407,8 @@ function TimelineScrubber({
             const durSec = Math.max(1.0, Math.min(3.5, clickZoomDurationMs / 1000))
             const dPct = Math.max(0, Math.min(100, ((durSec - 1.0) / 2.5) * 100))
             return (
-              <div className="flex flex-wrap items-center gap-2 bg-[#1C1C1E] px-2.5 py-1 rounded-[8px] border border-[#0A84FF]/45">
-                <ZoomIn className="w-3 h-3 text-[#0A84FF] shrink-0" strokeWidth={1.75} />
+              <div className="flex flex-wrap items-center gap-2 bg-[#1C1C1E] px-2.5 py-1 rounded-[8px] border border-[#2580FF]/45">
+                <ZoomIn className="w-3 h-3 text-[#2580FF] shrink-0" strokeWidth={1.75} />
                 <span className="text-[10px] font-mono text-[#F5F5F7] tabular-nums">
                   {val.toFixed(1)}x
                 </span>
@@ -1426,7 +1435,7 @@ function TimelineScrubber({
                     onUpdateZoomSegment({ ...selectedZoomSeg, isManual: true }, true)
                   }
                   style={{
-                    background: `linear-gradient(to right, #0A84FF ${zPct}%, rgba(255,255,255,0.14) ${zPct}%)`,
+                    background: `linear-gradient(to right, #2580FF ${zPct}%, rgba(255,255,255,0.14) ${zPct}%)`,
                   }}
                   className="apple-slider w-16"
                   title="Adjust zoom strength for this click block"
@@ -1446,7 +1455,7 @@ function TimelineScrubber({
                         onChangeClickZoomDurationMs(Math.round(parseFloat(e.target.value) * 1000))
                       }
                       style={{
-                        background: `linear-gradient(to right, #0A84FF ${dPct}%, rgba(255,255,255,0.14) ${dPct}%)`,
+                        background: `linear-gradient(to right, #2580FF ${dPct}%, rgba(255,255,255,0.14) ${dPct}%)`,
                       }}
                       className="apple-slider w-16"
                       title="Adjust click zoom duration"
@@ -1485,10 +1494,11 @@ function TimelineScrubber({
             const isAutoConfirmed = isBlur && autoDetectConfirmedBlurId === selectedOverlayItem.id
             return (
               <div className="flex flex-wrap items-center gap-1.5 bg-[#1C1C1E] px-2.5 py-1 rounded-[8px] border border-[#A855F7]/45">
-                <span
-                  className="flex items-center gap-1 text-[10px] font-semibold text-white"
-                  style={{ color: selectedOverlayItem.color }}
-                >
+                <span className="flex items-center gap-1.5 text-[10px] font-semibold text-white">
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: selectedOverlayItem.color }}
+                  />
                   <OverlayMiniIcon subType={selectedOverlayItem.subType} />
                   <span>{selectedOverlayItem.label}</span>
                 </span>
@@ -1656,7 +1666,7 @@ function TimelineScrubber({
                   key={sp}
                   type="button"
                   onClick={() => onApplySpeed(sp)}
-                  className="px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold bg-[#0A84FF]/18 hover:bg-[#0A84FF]/30 text-[#0A84FF] transition-colors"
+                  className="px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold bg-[#2580FF]/18 hover:bg-[#2580FF]/30 text-[#60A5FA] transition-colors"
                 >
                   {sp}x
                 </button>
@@ -1685,7 +1695,7 @@ function TimelineScrubber({
             type="button"
             disabled={silenceCount === 0 && !silenceRemoved}
             onClick={onToggleSilenceRemoval}
-            className={`px-2.5 py-1 rounded-[8px] text-[11px] font-medium border active:scale-[0.98] transition-all ${
+            className={`h-7 px-2.5 rounded-lg text-[11px] font-medium border active:scale-[0.98] transition-all ${
               silenceRemoved
                 ? 'bg-[#30D158]/18 border-[#30D158]/45 text-[#30D158]'
                 : silenceCount > 0
@@ -1724,7 +1734,7 @@ function TimelineScrubber({
             <button
               type="button"
               onClick={onClearEdits}
-              className="px-2 py-1 rounded-[8px] text-[11px] text-[#EBEBF5]/55 hover:text-white hover:bg-white/[0.06] border border-white/[0.06] transition-colors"
+              className="h-7 px-2.5 rounded-lg text-[11px] text-[#EBEBF5]/55 hover:text-white hover:bg-white/[0.06] border border-white/[0.06] transition-colors"
               title="Reset all cuts, splits, and speed ramps"
             >
               Reset
@@ -1740,7 +1750,7 @@ function TimelineScrubber({
           <div className="h-5 flex items-center text-[9px] uppercase tracking-wider text-[#EBEBF5]/30">
             Timecode
           </div>
-          <div className="h-8 flex items-center gap-1.5 text-[#EBEBF5]/75">
+          <div className="h-9 mt-0.5 flex items-center gap-1.5 text-[#EBEBF5]/75">
             <Film className="w-3 h-3 text-[#EBEBF5]/60 shrink-0" strokeWidth={1.5} />
             <span className="truncate">Video</span>
           </div>
@@ -1749,7 +1759,7 @@ function TimelineScrubber({
               <div className="h-7 flex items-center justify-between gap-1 text-[#EBEBF5]/75 mt-1 pr-1">
                 <span className="flex items-center gap-1.5 min-w-0">
                   <Sparkles
-                    className={`w-3 h-3 shrink-0 ${autoZoomEnabled ? 'text-[#0A84FF]' : 'text-[#EBEBF5]/35'}`}
+                    className={`w-3 h-3 shrink-0 ${autoZoomEnabled ? 'text-[#2580FF]' : 'text-[#EBEBF5]/35'}`}
                     strokeWidth={1.5}
                   />
                   <span className="truncate">Zoom</span>
@@ -1932,8 +1942,8 @@ function TimelineScrubber({
                   .slice(0, fIdx)
                   .reduce((acc, x) => acc + x.durationMs, 0)
                 const vStart = frz.sourceMs + priorDur
-                const left = Math.min(100, Math.max(0, (vStart / safeDuration) * 100))
-                const width = Math.max(1.6, (frz.durationMs / safeDuration) * 100)
+                const width = Math.min(100, Math.max(1.6, (frz.durationMs / safeDuration) * 100))
+                const left = Math.max(0, Math.min(100 - width, (vStart / safeDuration) * 100))
                 const isSel = selectedFreezeId === frz.id
                 return (
                   <div
@@ -1946,7 +1956,7 @@ function TimelineScrubber({
                     title={`Freeze Frame ${(frz.durationMs / 1000).toFixed(1)}s @ ${formatMs(frz.sourceMs)} — Drag to move, right edge to resize`}
                     className={`theme-freeze-pill absolute top-0.5 bottom-0.5 rounded-md border flex items-center justify-center cursor-grab active:cursor-grabbing z-10 transition-all ${
                       isSel
-                        ? 'bg-[#06B6D4] border-white ring-2 ring-[#22D3EE]/60 shadow-[0_0_10px_rgba(34,211,238,0.5)]'
+                        ? 'bg-[#06B6D4] border-white ring-2 ring-[#22D3EE]/55'
                         : 'bg-[#0891B2]/80 border-[#22D3EE] hover:bg-[#06B6D4]'
                     }`}
                   >
@@ -2025,7 +2035,7 @@ function TimelineScrubber({
                           key={`bridge-${a.id}-${b.id}`}
                           title="Connected Zoom transition"
                           style={{ left: `${bridgeLeft}%`, width: `${bridgeW}%` }}
-                          className="pointer-events-none absolute top-1/2 -translate-y-1/2 h-[3px] rounded-full bg-gradient-to-r from-[#2580FF]/70 via-[#60A5FA]/95 to-[#2580FF]/70 shadow-[0_0_8px_rgba(37,128,255,0.45)]"
+                          className="pointer-events-none absolute top-1/2 -translate-y-1/2 h-[3px] rounded-full bg-gradient-to-r from-[#2580FF]/70 via-[#60A5FA]/95 to-[#2580FF]/70"
                         />
                       )
                     }
@@ -2063,7 +2073,7 @@ function TimelineScrubber({
                         !autoZoomEnabled
                           ? 'opacity-30 bg-[#2C2C2E] border-white/10'
                           : isSel
-                          ? 'theme-zoom-pill bg-[#2580FF] border-[#93C5FD] ring-2 ring-[#2580FF]/45 shadow-[0_0_12px_rgba(37,128,255,0.45)]'
+                          ? 'theme-zoom-pill bg-[#2580FF] border-[#93C5FD] ring-2 ring-[#2580FF]/45'
                           : 'theme-zoom-pill bg-[#2580FF]/35 border-[#3B82F6] hover:bg-[#2580FF]/50'
                       }`}
                     >
@@ -2107,9 +2117,10 @@ function TimelineScrubber({
                   }`}
                 >
                   {lane.items.map((item) => {
-                    const left = Math.min(100, Math.max(0, (item.startMs / safeDuration) * 100))
-                    const right = Math.min(100, Math.max(left, (item.endMs / safeDuration) * 100))
-                    const width = Math.max(1.5, right - left)
+                    const rawLeft = Math.min(100, Math.max(0, (item.startMs / safeDuration) * 100))
+                    const right = Math.min(100, Math.max(rawLeft, (item.endMs / safeDuration) * 100))
+                    const width = Math.min(100, Math.max(1.5, right - rawLeft))
+                    const left = Math.max(0, Math.min(100 - width, rawLeft))
                     const isSel =
                       selectedOverlay?.kind === item.kind && selectedOverlay?.id === item.id
                     const durLabel = `${((item.endMs - item.startMs) / 1000).toFixed(1)}s`
@@ -2123,13 +2134,15 @@ function TimelineScrubber({
                         style={{
                           left: `${left}%`,
                           width: `${width}%`,
-                          backgroundColor: isSel ? `${item.color}4D` : `${item.color}26`,
+                          backgroundColor: isSel
+                            ? `color-mix(in srgb, ${item.color} 30%, transparent)`
+                            : `color-mix(in srgb, ${item.color} 15%, transparent)`,
                           borderColor: isSel ? '#FFFFFF' : item.color,
                         }}
                         title={`${item.label} (${formatMs(item.startMs)}–${formatMs(item.endMs)} · ${durLabel}) — Click to select, drag to move, edges to trim`}
                         className={`absolute top-0 bottom-0 rounded-full border flex items-center justify-center gap-1 cursor-grab active:cursor-grabbing transition-[background-color,border-color,box-shadow] ${
                           isSel
-                            ? 'ring-2 ring-[#2580FF]/55 shadow-[0_0_12px_rgba(37,128,255,0.4)] z-10'
+                            ? 'ring-2 ring-[#2580FF]/55 z-10'
                             : 'hover:brightness-125'
                         }`}
                       >
@@ -2164,9 +2177,10 @@ function TimelineScrubber({
             {safeCaptions.length > 0 && (
               <div className="relative h-7 bg-[#070709] rounded-lg border border-white/[0.06] overflow-hidden mt-1">
                 {safeCaptions.map((cap) => {
-                  const left = Math.min(100, Math.max(0, (cap.startTime / safeDuration) * 100))
-                  const right = Math.min(100, Math.max(left, (cap.endTime / safeDuration) * 100))
-                  const width = Math.max(1.5, right - left)
+                  const rawLeft = Math.min(100, Math.max(0, (cap.startTime / safeDuration) * 100))
+                  const right = Math.min(100, Math.max(rawLeft, (cap.endTime / safeDuration) * 100))
+                  const width = Math.min(100, Math.max(1.5, right - rawLeft))
+                  const left = Math.max(0, Math.min(100 - width, rawLeft))
                   const isSel = selectedCaptionId === cap.id
                   return (
                     <div
@@ -2229,8 +2243,9 @@ function TimelineScrubber({
                 {(() => {
                   const mStart = Math.max(0, musicConfig.startOffsetMs || 0)
                   const mEnd = Math.min(safeDuration, musicConfig.endOffsetMs ?? safeDuration)
-                  const left = Math.min(100, Math.max(0, (mStart / safeDuration) * 100))
-                  const width = Math.max(2, ((mEnd - mStart) / safeDuration) * 100)
+                  const rawLeft = Math.min(100, Math.max(0, (mStart / safeDuration) * 100))
+                  const width = Math.min(100, Math.max(2, ((mEnd - mStart) / safeDuration) * 100))
+                  const left = Math.max(0, Math.min(100 - width, rawLeft))
                   const bars = musicConfig.miniBars ?? []
                   return (
                     <div
@@ -2278,7 +2293,7 @@ function TimelineScrubber({
             {/* Active Selection Range Overlay */}
             {selection && selection.endMs > selection.startMs && (
               <div
-                className="absolute top-5 bottom-0 bg-[#0A84FF]/12 border-x border-[#0A84FF] pointer-events-none z-10"
+                className="absolute top-5 bottom-0 bg-[#2580FF]/12 border-x border-[#2580FF] pointer-events-none z-10"
                 style={{
                   left: `${(selection.startMs / safeDuration) * 100}%`,
                   width: `${((selection.endMs - selection.startMs) / safeDuration) * 100}%`,
@@ -2289,7 +2304,7 @@ function TimelineScrubber({
             {/* Slim Final Cut Pro Apple Red Playhead Needle with Interactive Top Cap Handle (GPU translate3d) */}
             <div
               ref={playheadNeedleRef}
-              className="absolute left-0 top-0 bottom-0 -ml-[0.75px] w-[1.5px] bg-[#FF453A] shadow-[0_0_8px_rgba(255,69,58,0.65)] pointer-events-none z-20 will-change-transform"
+              className="absolute left-0 top-0 bottom-0 -ml-[0.75px] w-[1.5px] bg-[#FF453A] pointer-events-none z-20 will-change-transform"
             >
               <div
                 title="Drag to scrub playhead"

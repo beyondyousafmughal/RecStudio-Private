@@ -105,51 +105,6 @@ export interface ZoomSegment {
 
 export type ZoomPacingMode = 'cinematic' | 'balanced' | 'snappy'
 
-export const ZOOM_PACING_PRESETS: Record<
-  ZoomPacingMode,
-  {
-    label: string
-    anticipationMs: number
-    zoomInMs: number
-    holdMs: number
-    zoomOutMs: number
-    mergeGapMs: number
-    idleGraceMs: number
-    smoothness: number
-  }
-> = {
-  cinematic: {
-    label: 'Cinematic',
-    anticipationMs: 250,
-    zoomInMs: 550,
-    holdMs: 3000,
-    zoomOutMs: 650,
-    mergeGapMs: 3800,
-    idleGraceMs: 2200,
-    smoothness: 1.3,
-  },
-  balanced: {
-    label: 'Balanced',
-    anticipationMs: 200,
-    zoomInMs: 480,
-    holdMs: 2200,
-    zoomOutMs: 560,
-    mergeGapMs: 3200,
-    idleGraceMs: 1700,
-    smoothness: 1.0,
-  },
-  snappy: {
-    label: 'Snappy',
-    anticipationMs: 150,
-    zoomInMs: 380,
-    holdMs: 1400,
-    zoomOutMs: 450,
-    mergeGapMs: 2400,
-    idleGraceMs: 1200,
-    smoothness: 0.8,
-  },
-}
-
 export type CalloutKind = 'arrow' | 'ring' | 'badge'
 
 export interface CanvasCallout {
@@ -1205,15 +1160,6 @@ export function getEffectiveProjectSettings(
     silenceRemoved: adv.audio ? silenceRemoved : false,
   }
 }
-
-export const RIPPLE_COLOR_PRESETS = [
-  '#818cf8', // Indigo
-  '#38bdf8', // Sky
-  '#34d399', // Emerald
-  '#fbbf24', // Amber
-  '#fb7185', // Rose
-  '#ffffff', // White
-]
 
 export const BACKGROUND_PRESETS: BackgroundPreset[] = [
   {

@@ -83,16 +83,35 @@ html[data-theme="light"] {
   ::-webkit-scrollbar-thumb:hover {
     background: rgba(255, 255, 255, 0.28);
   }
+
+  button:focus,
+  a:focus,
+  select:focus,
+  input:focus,
+  textarea:focus,
+  [tabindex]:focus,
+  [role="button"]:focus,
+  [role="switch"]:focus,
+  [role="radio"]:focus {
+    outline: none;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  select:focus-visible,
+  input[type="range"]:focus-visible,
+  input[type="checkbox"]:focus-visible,
+  input[type="radio"]:focus-visible,
+  [tabindex]:focus-visible,
+  [role="button"]:focus-visible,
+  [role="switch"]:focus-visible,
+  [role="radio"]:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px rgba(37, 128, 255, 0.65);
+  }
 }
 
 @layer components {
-  .studio-ambient {
-    background-color: #0D0D0F;
-    background-image:
-      radial-gradient(ellipse 75% 40% at 50% -10%, rgba(255, 255, 255, 0.035), transparent 70%),
-      radial-gradient(circle at 80% 95%, rgba(10, 132, 255, 0.045), transparent 50%);
-  }
-
   .glass {
     background: rgba(30, 30, 34, 0.78);
     backdrop-filter: blur(28px) saturate(180%);
@@ -148,20 +167,6 @@ html[data-theme="light"] {
       inset 0 1px 0 rgba(255, 255, 255, 0.08);
   }
 
-  .btn-primary {
-    @apply bg-[#0A84FF] hover:bg-[#1E8EFF] active:scale-[0.98]
-           text-white font-semibold rounded-[8px] px-5 py-2.5
-           transition-all duration-150 disabled:opacity-40 disabled:cursor-not-allowed;
-    box-shadow:
-      0 2px 10px rgba(10, 132, 255, 0.28),
-      inset 0 1px 0 rgba(255, 255, 255, 0.18);
-  }
-
-  .btn-ghost {
-    @apply text-[#EBEBF5]/60 hover:text-white hover:bg-white/[0.07] active:scale-[0.98]
-           rounded-[8px] px-2.5 py-1.5 transition-all duration-150;
-  }
-
   /* Compact authentic macOS pill switch */
   .toggle {
     @apply relative inline-flex h-[22px] w-[38px] shrink-0 cursor-pointer rounded-full
@@ -189,6 +194,7 @@ input[type="range"].apple-slider {
   appearance: none;
   height: 3px;
   border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.16);
   outline: none;
   cursor: pointer;
 }
@@ -339,10 +345,11 @@ html[data-theme="light"] .studio-light-root .apple-dock-capsule {
 }
 
 /* Primary Shells: TitleBar, Library Sidebar, Editor Header & Rail, Timeline Dock */
-html[data-theme="light"] .studio-light-root [class*="bg-[#09090B]"],
-html[data-theme="light"] .studio-light-root [class*="bg-[#0B0B0D]"],
-html[data-theme="light"] .studio-light-root [class*="bg-[#0D0D0F]"],
-html[data-theme="light"] .studio-light-root [class*="bg-[#111116]"],
+html[data-theme="light"] .studio-light-root .bg-\[\#09090B\],
+html[data-theme="light"] .studio-light-root .bg-\[\#0B0B0D\],
+html[data-theme="light"] .studio-light-root .bg-\[\#0D0D0F\],
+html[data-theme="light"] .studio-light-root .bg-\[\#0E1014\],
+html[data-theme="light"] .studio-light-root .bg-\[\#111116\],
 html[data-theme="light"] .studio-light-root [class*="bg-surface-900"],
 html[data-theme="light"] .studio-light-root [class*="bg-neutral-900"],
 html[data-theme="light"] .studio-light-root [class*="bg-slate-900"],
@@ -353,7 +360,7 @@ html[data-theme="light"] .studio-light-root .theme-timeline {
 }
 
 /* Editor App Shell & Center Canvas Stage */
-html[data-theme="light"] .studio-light-root [class*="bg-[#000000]"] {
+html[data-theme="light"] .studio-light-root .bg-\[\#000000\] {
   background-color: var(--bg-sidebar) !important;
   color: var(--text-primary);
 }
@@ -363,9 +370,13 @@ html[data-theme="light"] .studio-light-root .theme-editor-stage {
 }
 
 /* Elevated Content Panels, Cards, Popovers & Settings Cards */
-html[data-theme="light"] .studio-light-root [class*="bg-[#121214]"],
-html[data-theme="light"] .studio-light-root [class*="bg-[#131316]"],
-html[data-theme="light"] .studio-light-root [class*="bg-[#141416]"],
+html[data-theme="light"] .studio-light-root .bg-\[\#121214\],
+html[data-theme="light"] .studio-light-root .bg-\[\#121418\],
+html[data-theme="light"] .studio-light-root .bg-\[\#131316\],
+html[data-theme="light"] .studio-light-root .bg-\[\#141416\],
+html[data-theme="light"] .studio-light-root .bg-\[\#141418\],
+html[data-theme="light"] .studio-light-root .bg-\[\#15171C\],
+html[data-theme="light"] .studio-light-root .bg-\[\#181B22\],
 html[data-theme="light"] .studio-light-root [class*="bg-surface-800"],
 html[data-theme="light"] .studio-light-root [class*="bg-neutral-800"],
 html[data-theme="light"] .studio-light-root [class*="bg-slate-800"],
@@ -377,24 +388,24 @@ html[data-theme="light"] .studio-light-root .glass {
 }
 
 /* Interactive Controls, Inputs, Buttons, Subcards & Info Boxes */
-html[data-theme="light"] .studio-light-root [class*="bg-[#161618]"],
-html[data-theme="light"] .studio-light-root [class*="bg-[#18181B]"],
-html[data-theme="light"] .studio-light-root [class*="bg-[#19191C]"],
-html[data-theme="light"] .studio-light-root [class*="bg-[#1A1A1E]"],
-html[data-theme="light"] .studio-light-root [class*="bg-[#1B1B20]"],
-html[data-theme="light"] .studio-light-root [class*="bg-[#1C1C1E]"],
-html[data-theme="light"] .studio-light-root [class*="bg-[#1C1C1F]"],
-html[data-theme="light"] .studio-light-root [class*="bg-[#1C1C20]"],
-html[data-theme="light"] .studio-light-root [class*="bg-[#1C1C22]"],
-html[data-theme="light"] .studio-light-root [class*="bg-[#1D1D22]"],
-html[data-theme="light"] .studio-light-root [class*="bg-[#1F1F"],
-html[data-theme="light"] .studio-light-root [class*="bg-[#222226]"],
-html[data-theme="light"] .studio-light-root [class*="bg-[#222228]"],
-html[data-theme="light"] .studio-light-root [class*="bg-[#232329]"],
-html[data-theme="light"] .studio-light-root [class*="bg-[#23232A]"],
-html[data-theme="light"] .studio-light-root [class*="bg-[#242429]"],
-html[data-theme="light"] .studio-light-root [class*="bg-[#27272E]"],
-html[data-theme="light"] .studio-light-root [class*="bg-[#2C2C2E]"],
+html[data-theme="light"] .studio-light-root .bg-\[\#161618\],
+html[data-theme="light"] .studio-light-root .bg-\[\#18181B\],
+html[data-theme="light"] .studio-light-root .bg-\[\#19191C\],
+html[data-theme="light"] .studio-light-root .bg-\[\#1A1A1E\],
+html[data-theme="light"] .studio-light-root .bg-\[\#1B1B20\],
+html[data-theme="light"] .studio-light-root .bg-\[\#1C1C1E\],
+html[data-theme="light"] .studio-light-root .bg-\[\#1C1C1F\],
+html[data-theme="light"] .studio-light-root .bg-\[\#1C1C20\],
+html[data-theme="light"] .studio-light-root .bg-\[\#1C1C22\],
+html[data-theme="light"] .studio-light-root .bg-\[\#1D1D22\],
+html[data-theme="light"] .studio-light-root .bg-\[\#1F1F23\],
+html[data-theme="light"] .studio-light-root .bg-\[\#222226\],
+html[data-theme="light"] .studio-light-root .bg-\[\#222228\],
+html[data-theme="light"] .studio-light-root .bg-\[\#232329\],
+html[data-theme="light"] .studio-light-root .bg-\[\#23232A\],
+html[data-theme="light"] .studio-light-root .bg-\[\#242429\],
+html[data-theme="light"] .studio-light-root .bg-\[\#27272E\],
+html[data-theme="light"] .studio-light-root .bg-\[\#2C2C2E\],
 html[data-theme="light"] .studio-light-root [class*="bg-surface-700"],
 html[data-theme="light"] .studio-light-root [class*="bg-zinc-900"],
 html[data-theme="light"] .studio-light-root [class*="bg-zinc-800"],
@@ -404,17 +415,18 @@ html[data-theme="light"] .studio-light-root .apple-inset-group {
 }
 
 /* Track Lanes & Timeline Surfaces */
-html[data-theme="light"] .studio-light-root [class*="bg-[#070709]"],
-html[data-theme="light"] .studio-light-root .theme-track-lane {
+html[data-theme="light"] .studio-light-root .bg-\[\#070709\] {
   background-color: #FFFFFF !important;
   border-color: var(--border-subtle) !important;
 }
 
 /* Thick Pill Sliders */
-html[data-theme="light"] .studio-light-root [class*="bg-[#1E1E23]"],
-html[data-theme="light"] .studio-light-root .theme-slider-track {
+html[data-theme="light"] .studio-light-root .bg-\[\#1E1E23\] {
   background-color: var(--bg-segmented) !important;
   border-color: var(--border-strong) !important;
+}
+html[data-theme="light"] .studio-light-root input[type="range"].apple-slider {
+  background: rgba(15, 23, 42, 0.16);
 }
 
 /* Segmented Controls & Active Pills */
@@ -424,9 +436,9 @@ html[data-theme="light"] .studio-light-root .apple-segmented {
   box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.06);
 }
 html[data-theme="light"] .studio-light-root .apple-segmented-active,
-html[data-theme="light"] .studio-light-root [class*="bg-[#262629]"],
-html[data-theme="light"] .studio-light-root [class*="bg-[#26262A]"],
-html[data-theme="light"] .studio-light-root [class*="bg-[#3A3A3C]"] {
+html[data-theme="light"] .studio-light-root .bg-\[\#262629\],
+html[data-theme="light"] .studio-light-root .bg-\[\#26262A\],
+html[data-theme="light"] .studio-light-root .bg-\[\#3A3A3C\] {
   background-color: var(--bg-panel) !important;
   color: var(--text-primary) !important;
   border-color: var(--border-strong) !important;
@@ -485,7 +497,15 @@ html[data-theme="light"] .toggle[aria-checked="true"] {
 }
 
 /* Text & Borders Mapping in Light Mode (:where lowers reset specificity so .theme-zoom-pill / .keep-white-text always win) */
-html[data-theme="light"] .studio-light-root :where([class*="text-white"]:not(.keep-white-text):not([class*="bg-[#2580FF]"]):not([class*="bg-[#1677FF]"]):not([class*="bg-[#0A84FF]"]):not([class*="bg-[#FF453A]"])),
+html[data-theme="light"] .studio-light-root :where(
+  .text-white,
+  .text-white\/95,
+  .text-white\/90,
+  .text-white\/85,
+  .text-white\/80,
+  .text-white\/75,
+  .text-white\/70
+):not(.keep-white-text):not(.bg-\[\#2580FF\]):not(.bg-\[\#2563EB\]):not(.bg-\[\#1677FF\]):not(.bg-\[\#0A84FF\]):not(.bg-\[\#FF453A\]),
 html[data-theme="light"] .studio-light-root :where([class*="text-[#F5F5F7]"]),
 html[data-theme="light"] .studio-light-root :where([class*="text-slate-100"]),
 html[data-theme="light"] .studio-light-root :where([class*="text-slate-200"]),
@@ -527,7 +547,17 @@ html[data-theme="light"] .studio-light-root [class*="divide-white/"] > :not([hid
   border-color: var(--border-subtle) !important;
 }
 
-html[data-theme="light"] .studio-light-root [class*="bg-white/"] {
+html[data-theme="light"] .studio-light-root .bg-white\/\[0\.03\],
+html[data-theme="light"] .studio-light-root .bg-white\/\[0\.04\],
+html[data-theme="light"] .studio-light-root .bg-white\/\[0\.05\],
+html[data-theme="light"] .studio-light-root .bg-white\/\[0\.06\],
+html[data-theme="light"] .studio-light-root .bg-white\/\[0\.07\],
+html[data-theme="light"] .studio-light-root .bg-white\/\[0\.08\],
+html[data-theme="light"] .studio-light-root .bg-white\/\[0\.09\],
+html[data-theme="light"] .studio-light-root .bg-white\/\[0\.10\],
+html[data-theme="light"] .studio-light-root .bg-white\/\[0\.12\],
+html[data-theme="light"] .studio-light-root .bg-white\/10,
+html[data-theme="light"] .studio-light-root .bg-white\/15 {
   background-color: rgba(15, 23, 42, 0.06) !important;
 }
 
@@ -548,14 +578,18 @@ html[data-theme="light"] .studio-light-root [class*="hover:text-white"]:hover:no
   color: var(--text-primary) !important;
 }
 
-html[data-theme="light"] .studio-light-root [class*="hover:bg-[#FF453A]"]:hover,
-html[data-theme="light"] .studio-light-root [class*="hover:bg-[#FF453A]"]:hover * {
+html[data-theme="light"] .studio-light-root .hover\:bg-\[\#FF453A\]:hover,
+html[data-theme="light"] .studio-light-root .hover\:bg-\[\#FF453A\]:hover *,
+html[data-theme="light"] .studio-light-root .hover\:bg-\[\#FF453A\]\/85:hover,
+html[data-theme="light"] .studio-light-root .hover\:bg-\[\#FF453A\]\/85:hover * {
   color: #FFFFFF !important;
 }
 
 /* Preserve Solid Accent Buttons, Bright Blue Timeline Zoom Pills & Dark Thumbnail Badges Always Pure White */
 html[data-theme="light"] .studio-light-root .bg-\[\#2580FF\],
 html[data-theme="light"] .studio-light-root .bg-\[\#2580FF\] *,
+html[data-theme="light"] .studio-light-root .bg-\[\#2563EB\],
+html[data-theme="light"] .studio-light-root .bg-\[\#2563EB\] *,
 html[data-theme="light"] .studio-light-root .bg-\[\#1677FF\],
 html[data-theme="light"] .studio-light-root .bg-\[\#1677FF\] *,
 html[data-theme="light"] .studio-light-root .bg-\[\#0A84FF\],
@@ -874,9 +908,21 @@ html[data-perf-mode="normal"] .backdrop-blur-md,
 html[data-perf-mode="normal"] .backdrop-blur-lg,
 html[data-perf-mode="normal"] .backdrop-blur-xl,
 html[data-perf-mode="normal"] .backdrop-blur-2xl,
+html[data-perf-mode="normal"] .recording-glow {
+  animation: none !important;
+  box-shadow: none !important;
+}
+
 html[data-perf-mode="normal"] .glass,
 html[data-perf-mode="normal"] .glass-elevated,
 html[data-perf-mode="normal"] .apple-dock-capsule {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+  background: rgba(20, 20, 24, 0.96) !important;
+}
+
+html[data-theme="light"][data-perf-mode="normal"] .glass,
+html[data-theme="light"][data-perf-mode="normal"] .glass-elevated,
+html[data-theme="light"][data-perf-mode="normal"] .studio-light-root .apple-dock-capsule {
+  background: rgba(250, 250, 252, 0.97) !important;
 }

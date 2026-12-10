@@ -26,11 +26,11 @@ import PerformanceModeModal, {
   type PerformanceMode,
   type PerformanceModeSpecs,
 } from './components/PerformanceModeModal'
+import { APP_HANDLE } from './constants/brand'
 import {
   applyDocumentTheme,
   loadStudioPreferences,
   normalizeStudioPreferences,
-  saveStudioPreferences,
 } from './utils/libraryStore'
 
 export default function App() {
@@ -433,16 +433,16 @@ export default function App() {
             <div className="min-w-0">
               <div className="text-[12.5px] font-semibold text-white">
                 {updateBanner.phase === 'downloaded'
-                  ? `RecStudio v${updateBanner.version || 'Update'} ready`
+                  ? `${APP_HANDLE} v${updateBanner.version || 'Update'} ready`
                   : updateBanner.phase === 'downloading'
                   ? `Downloading v${updateBanner.version || 'update'}…`
                   : updateBanner.phase === 'error'
                   ? 'Update error'
-                  : `RecStudio v${updateBanner.version} is available`}
+                  : `${APP_HANDLE} v${updateBanner.version} is available`}
               </div>
               <div className="text-[11px] text-[#EBEBF5]/55 mt-0.5 truncate">
                 {updateBanner.phase === 'downloaded'
-                  ? 'Restart RecStudio to finish installing the update.'
+                  ? `Restart ${APP_HANDLE} to finish installing the update.`
                   : updateBanner.phase === 'downloading'
                   ? `${updateBanner.percent}% downloaded`
                   : updateBanner.phase === 'error'

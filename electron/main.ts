@@ -21,7 +21,7 @@ import os from 'os'
 import { Readable } from 'stream'
 import { spawn, ChildProcess } from 'child_process'
 import { autoUpdater } from 'electron-updater'
-import { APP_NAME, APP_ID, LEGACY_APP_NAMES } from './brand'
+import { APP_NAME, APP_ID, APP_HANDLE, LEGACY_APP_NAMES } from './brand'
 import {
   detectHardwareEncoder,
   getExportEncoderArgs,
@@ -323,7 +323,7 @@ function getLegacyFallbackRecordingsDirs(): string[] {
       path.join(videosDir, 'My Recodely', 'recordings')
     )
     const appDataRoot = app.getPath('appData')
-    for (const legacyName of ['my-recodely', 'Recordly', 'Recodely', 'My Recodely']) {
+    for (const legacyName of LEGACY_APP_NAMES) {
       dirs.push(path.join(appDataRoot, legacyName, 'recordings'))
     }
   } catch {
@@ -364,9 +364,7 @@ function migrateLegacyUserDataOnce(): void {
     }
 
     const legacyRoots: string[] = [
-      ...['my-recodely', 'Recordly', 'Recodely', 'My Recodely'].map((n) =>
-        path.resolve(path.join(appDataRoot, n))
-      ),
+      ...LEGACY_APP_NAMES.map((n) => path.resolve(path.join(appDataRoot, n))),
       path.resolve(process.cwd()),
     ]
 
@@ -696,8 +694,8 @@ function updateTrayState() {
   tray.setImage(getTrayIcon(isRecordingActive))
   tray.setToolTip(
     isRecordingActive
-      ? `${APP_NAME} — Recording in progress (Ctrl+Shift+R to stop)`
-      : APP_NAME
+      ? `${APP_HANDLE} — Recording in progress (Ctrl+Shift+R to stop)`
+      : APP_HANDLE
   )
   const menu = Menu.buildFromTemplate([
     {
@@ -715,7 +713,7 @@ function updateTrayState() {
       },
     },
     {
-      label: `Open ${APP_NAME} Library`,
+      label: `Open ${APP_HANDLE} Library`,
       click: () => {
         showAndFocusWindow()
         sendStudioNavigate({ view: 'library' })
@@ -732,7 +730,7 @@ function updateTrayState() {
     },
     { type: 'separator' },
     {
-      label: `Quit ${APP_NAME}`,
+      label: `Quit ${APP_HANDLE}`,
       click: () => {
         isQuitting = true
         app.quit()
@@ -1585,13 +1583,53 @@ function broadcastAnnotationTransform() {
   safeSend(annotateWindow, 'annotate:transform', computeAnnotationCaptureMap())
 }
 
+function getCaptureTargetDisplay(): Electron.Display {
+  const primary = screen.getPrimaryDisplay()
+  const phys = activeCaptureMeta?.physRect
+  if (!phys || phys.w <= 0 || phys.h <= 0) return primary
+  try {
+    const dipRect = screen.screenToDipRect(null, {
+      x: phys.x,
+      y: phys.y,
+      width: phys.w,
+      height: phys.h,
+    })
+    return screen.getDisplayMatching(dipRect)
+  } catch {
+    return primary
+  }
+}
+
+function repositionOverlaysForWorkArea() {
+  const workArea = screen.getPrimaryDisplay().workArea
+  if (dockWindow && !dockWindow.isDestroyed()) {
+    const dockW = 760
+    const dockH = 540
+    const x = Math.round(workArea.x + (workArea.width - dockW) / 2)
+    const y = Math.round(workArea.y + workArea.height - dockH)
+    dockWindow.setBounds({ x, y, width: dockW, height: dockH })
+  }
+  if (hudWindow && !hudWindow.isDestroyed()) {
+    const hudW = 640
+    const hudH = 74
+    const x = Math.round(workArea.x + (workArea.width - hudW) / 2)
+    const y = Math.round(workArea.y + workArea.height - hudH - 18)
+    hudWindow.setBounds({ x, y, width: hudW, height: hudH })
+  }
+  if (annotateWindow && !annotateWindow.isDestroyed()) {
+    const bounds = getCaptureTargetDisplay().bounds
+    annotateWindow.setBounds(bounds)
+    broadcastAnnotationTransform()
+  }
+}
+
 function ensureAnnotateWindow(): BrowserWindow {
   if (annotateWindow && !annotateWindow.isDestroyed()) {
     return annotateWindow
   }
 
-  const primary = screen.getPrimaryDisplay()
-  const { x, y, width, height } = primary.bounds
+  const targetDisplay = getCaptureTargetDisplay()
+  const { x, y, width, height } = targetDisplay.bounds
 
   annotateWindow = new BrowserWindow({
     title: APP_NAME,
@@ -1666,8 +1704,9 @@ function setAnnotationActive(active: boolean): boolean {
   isAnnotating = active
   const win = ensureAnnotateWindow()
   if (active) {
-    // Sync full-screen bounds in case display resolution or DPI changed
-    const bounds = screen.getPrimaryDisplay().bounds
+    // Sync bounds to active capture monitor in case display resolution or DPI changed
+    const bounds = getCaptureTargetDisplay().bounds
+    win.setBounds(bounds)
     win.setBounds(bounds)
     win.setIgnoreMouseEvents(false)
     win.show()
@@ -1769,7 +1808,6 @@ function toggleFullCamInMain() {
     return { ok: false, isFullCam: false, segments: recordedFullCamSegments }
   }
   if (!isRecordingActive) {
-    console.log('[FullCam] Ignored toggleFullCam — recording is not active')
     return { ok: false, isFullCam: false, segments: recordedFullCamSegments }
   }
   const ts = Math.round(getCurrentRecordingClockMs())
@@ -1781,13 +1819,8 @@ function toggleFullCamInMain() {
       startTime: ts,
       endTime: ts,
     })
-    console.log(`[FullCam] Toggled ON at ${ts}ms (${(ts / 1000).toFixed(2)}s)`)
   } else {
     finalizeOpenFullCamSegment(ts)
-    console.log(
-      `[FullCam] Toggled OFF at ${ts}ms (${(ts / 1000).toFixed(2)}s) -> segments:`,
-      JSON.stringify(recordedFullCamSegments)
-    )
   }
   broadcastFullCamState()
   return { ok: true, isFullCam: isFullCamActive, segments: [...recordedFullCamSegments] }
@@ -2246,6 +2279,8 @@ if (gotSingleInstanceLock) {
     }
   })
 
+  screen.on('display-metrics-changed', repositionOverlaysForWorkArea)
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow()
@@ -2326,6 +2361,7 @@ app.on('before-quit', () => {
 
 app.on('will-quit', () => {
   isQuitting = true
+  screen.removeListener('display-metrics-changed', repositionOverlaysForWorkArea)
   globalShortcut.unregisterAll()
   killAllChildProcesses()
 })
@@ -3310,7 +3346,6 @@ ipcMain.handle(
     isFullCamActive = false
     fullCamOpenStartMs = null
     recordedFullCamSegments = []
-    console.log('[FullCam] recorder:start -> recordingStartTimeMs =', recordingStartTimeMs)
     updateTrayState()
     applyAppBehaviorSettings()
     // Pre-start & confirm mouse hook is ready BEFORE FFmpeg begins capturing Frame-0
@@ -3558,15 +3593,10 @@ ipcMain.handle('recording:started', () => {
     recordedFullCamSegments = []
     broadcastFullCamState()
   }
-  console.log('[FullCam] recording:started -> recordingStartTimeMs =', recordingStartTimeMs)
   return { ok: true, recordingStartTimeMs }
 })
 
 ipcMain.handle('recording:toggleFullCam', () => {
-  return toggleFullCamInMain()
-})
-
-ipcMain.handle('recorder:toggleFullCam', () => {
   return toggleFullCamInMain()
 })
 
@@ -3577,7 +3607,6 @@ ipcMain.handle('recording:getFullCamSegments', () => {
     broadcastFullCamState()
   }
   const valid = recordedFullCamSegments.filter((seg) => seg.endTime > seg.startTime + 50)
-  console.log('[FullCam] recording:getFullCamSegments returning:', JSON.stringify(valid))
   return [...valid]
 })
 
@@ -4607,7 +4636,7 @@ ipcMain.handle('recordings:import', async () => {
     (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null) ??
     BrowserWindow.getFocusedWindow()
   const dialogOpts: Electron.OpenDialogOptions = {
-    title: `Import Video into ${APP_NAME} Library`,
+    title: `Import Video into ${APP_HANDLE} Library`,
     filters: [{ name: 'Video Files', extensions: ['mp4', 'webm'] }],
     properties: ['openFile'],
   }

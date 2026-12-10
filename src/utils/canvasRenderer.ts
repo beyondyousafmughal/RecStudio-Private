@@ -392,9 +392,10 @@ function drawCachedFrameShadow(
   outerW: number,
   outerH: number,
   radius: number,
-  shadowIntensity: number
+  shadowIntensity: number,
+  uiScale = 1
 ) {
-  const key = `${canvasW}x${canvasH}|${Math.round(outerX)},${Math.round(outerY)},${Math.round(outerW)},${Math.round(outerH)}|${radius.toFixed(1)}|${shadowIntensity}`
+  const key = `${canvasW}x${canvasH}|${Math.round(outerX)},${Math.round(outerY)},${Math.round(outerW)},${Math.round(outerH)}|${radius.toFixed(1)}|${shadowIntensity}|${uiScale.toFixed(3)}`
   if (
     !cachedFrameShadowCanvas ||
     cachedFrameShadowCanvas.width !== canvasW ||
@@ -412,9 +413,9 @@ function drawCachedFrameShadow(
       sCtx.clearRect(0, 0, canvasW, canvasH)
       sCtx.save()
       sCtx.shadowColor = `rgba(0, 0, 0, ${(0.28 + 0.48 * strength).toFixed(2)})`
-      sCtx.shadowBlur = 18 + 76 * strength
+      sCtx.shadowBlur = (18 + 76 * strength) * uiScale
       sCtx.shadowOffsetX = 0
-      sCtx.shadowOffsetY = 10 + 28 * strength
+      sCtx.shadowOffsetY = (10 + 28 * strength) * uiScale
       sCtx.fillStyle = '#000000'
       drawRoundedRectPath(sCtx, outerX, outerY, outerW, outerH, radius)
       sCtx.fill()
@@ -433,11 +434,12 @@ function drawCachedWindowHeader(
   outerY: number,
   outerW: number,
   headerH: number,
-  title: string
+  title: string,
+  uiScale = 1
 ) {
   const w = Math.max(1, Math.ceil(outerW))
   const h = Math.max(1, Math.ceil(headerH))
-  const key = `${w}x${h}|${title}`
+  const key = `${w}x${h}|${uiScale.toFixed(3)}|${title}`
   if (
     !cachedWindowHeaderCanvas ||
     cachedWindowHeaderCanvas.width !== w ||
@@ -460,23 +462,24 @@ function drawCachedWindowHeader(
 
       const dotY = h / 2
       const dotColors = ['#ff5f57', '#febc2e', '#28c840']
+      const dotR = 6 * uiScale
       for (let i = 0; i < dotColors.length; i++) {
         hCtx.beginPath()
-        hCtx.arc(24 + i * 20, dotY, 6, 0, Math.PI * 2)
+        hCtx.arc((24 + i * 20) * uiScale, dotY, dotR, 0, Math.PI * 2)
         hCtx.fillStyle = dotColors[i]
         hCtx.fill()
       }
 
       if (title) {
         hCtx.fillStyle = 'rgba(226, 232, 240, 0.78)'
-        hCtx.font = '500 16px Inter, system-ui, sans-serif'
+        hCtx.font = `500 ${Math.round(16 * uiScale)}px Inter, system-ui, sans-serif`
         hCtx.textAlign = 'center'
         hCtx.textBaseline = 'middle'
-        hCtx.fillText(title, w / 2, dotY + 0.5)
+        hCtx.fillText(title, w / 2, dotY + 0.5 * uiScale, Math.max(40, w - 120 * uiScale))
       }
 
       hCtx.fillStyle = 'rgba(255, 255, 255, 0.09)'
-      hCtx.fillRect(0, h - 1, w, 1)
+      hCtx.fillRect(0, h - Math.max(1, uiScale), w, Math.max(1, uiScale))
       cachedWindowHeaderKey = key
     }
   }
@@ -648,6 +651,26 @@ function hexToRgba(hex: string, alpha: number): string {
   const g = (num >> 8) & 255
   const b = num & 255
   return `rgba(${r}, ${g}, ${b}, ${alpha})`
+}
+
+function isLightHexColor(hex: string): boolean {
+  const clean = hex.trim().replace('#', '')
+  const rgb =
+    clean.length === 3 || clean.length === 4
+      ? clean
+          .slice(0, 3)
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean.length >= 6
+      ? clean.slice(0, 6)
+      : ''
+  if (!/^[0-9a-fA-F]{6}$/.test(rgb)) return false
+  const num = parseInt(rgb, 16)
+  const r = (num >> 16) & 255
+  const g = (num >> 8) & 255
+  const b = num & 255
+  return 0.299 * r + 0.587 * g + 0.114 * b > 165
 }
 
 export const WINDOW_HEADER_HEIGHT = 44
@@ -1552,7 +1575,8 @@ function drawKeystrokeHud(
   canvasW: number,
   canvasH: number,
   keystrokes: KeystrokeEvent[],
-  timeMs: number
+  timeMs: number,
+  uiScale = 1
 ) {
   const HUD_LIFETIME_MS = 1400
   let active: KeystrokeEvent | null = null
@@ -1571,11 +1595,11 @@ function drawKeystrokeHud(
   if (age < 120) {
     const p = age / 120
     alpha = p
-    slideY = (1 - p) * 10
+    slideY = (1 - p) * 10 * uiScale
   } else if (age > 1050) {
     const p = (age - 1050) / (HUD_LIFETIME_MS - 1050)
     alpha = Math.max(0, 1 - p)
-    slideY = p * 6
+    slideY = p * 6 * uiScale
   }
 
   const parts = active.keys.split(' + ').filter(Boolean)
@@ -1583,34 +1607,34 @@ function drawKeystrokeHud(
 
   ctx.save()
   ctx.globalAlpha = alpha
-  ctx.font = '600 26px Inter, system-ui, sans-serif'
+  ctx.font = `600 ${Math.round(26 * uiScale)}px Inter, system-ui, sans-serif`
   ctx.textBaseline = 'middle'
 
-  const chipPadX = 18
-  const chipH = 46
-  const plusW = 24
+  const chipPadX = 18 * uiScale
+  const chipH = 46 * uiScale
+  const plusW = 24 * uiScale
   const widths = parts.map((p) => ctx.measureText(p).width + chipPadX * 2)
   const totalChipsW =
     widths.reduce((acc, w) => acc + w, 0) + Math.max(0, parts.length - 1) * plusW
-  const outerPadX = 16
-  const outerPadY = 12
-  const pillW = totalChipsW + outerPadX * 2
+  const outerPadX = 16 * uiScale
+  const outerPadY = 12 * uiScale
+  const pillW = Math.min(canvasW - 32 * uiScale, totalChipsW + outerPadX * 2)
   const pillH = chipH + outerPadY * 2
   const pillX = (canvasW - pillW) / 2
-  const pillY = canvasH - pillH - 46 + slideY
+  const pillY = canvasH - pillH - 46 * uiScale + slideY
 
   ctx.save()
   ctx.shadowColor = 'rgba(0, 0, 0, 0.55)'
-  ctx.shadowBlur = 28
-  ctx.shadowOffsetY = 10
+  ctx.shadowBlur = 28 * uiScale
+  ctx.shadowOffsetY = 10 * uiScale
   ctx.fillStyle = 'rgba(13, 13, 20, 0.88)'
-  drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, 18)
+  drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, 18 * uiScale)
   ctx.fill()
   ctx.restore()
 
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)'
-  ctx.lineWidth = 2
-  drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, 18)
+  ctx.lineWidth = 2 * uiScale
+  drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, 18 * uiScale)
   ctx.stroke()
 
   let curX = pillX + outerPadX
@@ -1621,23 +1645,23 @@ function drawKeystrokeHud(
     const chipY = pillY + outerPadY
 
     ctx.fillStyle = 'rgba(255, 255, 255, 0.10)'
-    drawRoundedRectPath(ctx, curX, chipY, w, chipH, 11)
+    drawRoundedRectPath(ctx, curX, chipY, w, chipH, 11 * uiScale)
     ctx.fill()
 
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)'
-    ctx.lineWidth = 1.5
-    drawRoundedRectPath(ctx, curX, chipY, w, chipH, 11)
+    ctx.lineWidth = 1.5 * uiScale
+    drawRoundedRectPath(ctx, curX, chipY, w, chipH, 11 * uiScale)
     ctx.stroke()
 
     ctx.fillStyle = '#f8fafc'
     ctx.textAlign = 'center'
-    ctx.fillText(label, curX + w / 2, centerY + 1)
+    ctx.fillText(label, curX + w / 2, centerY + uiScale)
 
     curX += w
     if (idx < parts.length - 1) {
       ctx.fillStyle = 'rgba(148, 163, 184, 0.85)'
       ctx.textAlign = 'center'
-      ctx.fillText('+', curX + plusW / 2, centerY + 1)
+      ctx.fillText('+', curX + plusW / 2, centerY + uiScale)
       curX += plusW
     }
   })
@@ -1650,36 +1674,37 @@ function drawSpeedBadge(
   frameX: number,
   frameY: number,
   frameW: number,
-  speed: number
+  speed: number,
+  uiScale = 1
 ) {
   if (speed <= 1) return
   const label = `${speed}x >>`
 
   ctx.save()
-  ctx.font = '700 22px "JetBrains Mono", monospace'
+  ctx.font = `700 ${Math.round(22 * uiScale)}px "JetBrains Mono", monospace`
   const textW = ctx.measureText(label).width
-  const padX = 18
+  const padX = 18 * uiScale
   const pillW = textW + padX * 2
-  const pillH = 42
-  const x = frameX + frameW - pillW - 22
-  const y = frameY + 22
+  const pillH = 42 * uiScale
+  const x = frameX + frameW - pillW - 22 * uiScale
+  const y = frameY + 22 * uiScale
 
   ctx.shadowColor = 'rgba(0, 0, 0, 0.45)'
-  ctx.shadowBlur = 18
+  ctx.shadowBlur = 18 * uiScale
   ctx.fillStyle = 'rgba(13, 13, 20, 0.84)'
-  drawRoundedRectPath(ctx, x, y, pillW, pillH, 21)
+  drawRoundedRectPath(ctx, x, y, pillW, pillH, 21 * uiScale)
   ctx.fill()
 
   ctx.shadowBlur = 0
   ctx.strokeStyle = 'rgba(129, 140, 248, 0.55)'
-  ctx.lineWidth = 2
-  drawRoundedRectPath(ctx, x, y, pillW, pillH, 21)
+  ctx.lineWidth = 2 * uiScale
+  drawRoundedRectPath(ctx, x, y, pillW, pillH, 21 * uiScale)
   ctx.stroke()
 
   ctx.fillStyle = '#a5b4fc'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.fillText(label, x + pillW / 2, y + pillH / 2 + 1)
+  ctx.fillText(label, x + pillW / 2, y + pillH / 2 + uiScale)
   ctx.restore()
 }
 
@@ -1687,18 +1712,20 @@ function drawWatermark(
   ctx: CanvasRenderingContext2D,
   canvasW: number,
   canvasH: number,
-  settings: EditorSettings
+  settings: EditorSettings,
+  uiScale = 1
 ) {
   const text = settings.watermarkText.trim()
   if (!settings.watermarkEnabled || !text) return
 
   ctx.save()
-  ctx.font = '600 22px Inter, system-ui, sans-serif'
+  ctx.font = `600 ${Math.round(22 * uiScale)}px Inter, system-ui, sans-serif`
   const textW = ctx.measureText(text).width
-  const padX = 16
-  const pillW = textW + padX * 2
-  const pillH = 38
-  const margin = 28
+  const padX = 16 * uiScale
+  const margin = 28 * uiScale
+  const maxPillW = Math.max(64 * uiScale, canvasW - margin * 2)
+  const pillW = Math.min(maxPillW, textW + padX * 2)
+  const pillH = 38 * uiScale
 
   let x = margin
   let y = margin
@@ -1723,18 +1750,18 @@ function drawWatermark(
   }
 
   ctx.fillStyle = 'rgba(13, 13, 20, 0.68)'
-  drawRoundedRectPath(ctx, x, y, pillW, pillH, 12)
+  drawRoundedRectPath(ctx, x, y, pillW, pillH, 12 * uiScale)
   ctx.fill()
 
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)'
-  ctx.lineWidth = 1.5
-  drawRoundedRectPath(ctx, x, y, pillW, pillH, 12)
+  ctx.lineWidth = 1.5 * uiScale
+  drawRoundedRectPath(ctx, x, y, pillW, pillH, 12 * uiScale)
   ctx.stroke()
 
   ctx.fillStyle = 'rgba(248, 250, 252, 0.88)'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.fillText(text, x + pillW / 2, y + pillH / 2 + 1)
+  ctx.fillText(text, x + pillW / 2, y + pillH / 2 + uiScale, Math.max(32 * uiScale, pillW - padX * 2))
   ctx.restore()
 }
 
@@ -1932,7 +1959,7 @@ export function hitTestOverlaysInCanvas(
     }
     if (selItem) {
       const box = getOverlayCanvasBox(selectedOverlay.kind, selItem, layout, uiScale)
-      const hitR = 14
+      const hitR = 14 * uiScale
       if (box.isArrow && box.tailX !== undefined && box.tailY !== undefined && box.tipX !== undefined && box.tipY !== undefined) {
         if (Math.hypot(canvasX - box.tipX, canvasY - box.tipY) <= hitR) {
           return { ref: selectedOverlay, mode: 'tip' }
@@ -1956,6 +1983,9 @@ export function hitTestOverlaysInCanvas(
     }
   }
 
+  const pad8 = 8 * uiScale
+  const pad6 = 6 * uiScale
+
   // Hit-test topmost active overlays first: live -> callouts -> spotlight -> blur
   for (let i = liveAnnotations.length - 1; i >= 0; i--) {
     const a = liveAnnotations[i]
@@ -1963,10 +1993,10 @@ export function hitTestOverlaysInCanvas(
     if (timeMs < a.startTime || timeMs > end) continue
     const box = getOverlayCanvasBox('live', a, layout, uiScale)
     if (
-      canvasX >= box.left - 8 &&
-      canvasX <= box.right + 8 &&
-      canvasY >= box.top - 8 &&
-      canvasY <= box.bottom + 8
+      canvasX >= box.left - pad8 &&
+      canvasX <= box.right + pad8 &&
+      canvasY >= box.top - pad8 &&
+      canvasY <= box.bottom + pad8
     ) {
       return { ref: { kind: 'live', id: a.id }, mode: 'move' }
     }
@@ -1977,10 +2007,10 @@ export function hitTestOverlaysInCanvas(
     if (timeMs < c.startMs || timeMs > c.endMs) continue
     const box = getOverlayCanvasBox('callout', c, layout, uiScale)
     if (
-      canvasX >= box.left - 8 &&
-      canvasX <= box.right + 8 &&
-      canvasY >= box.top - 8 &&
-      canvasY <= box.bottom + 8
+      canvasX >= box.left - pad8 &&
+      canvasX <= box.right + pad8 &&
+      canvasY >= box.top - pad8 &&
+      canvasY <= box.bottom + pad8
     ) {
       return { ref: { kind: 'callout', id: c.id }, mode: 'move' }
     }
@@ -1991,10 +2021,10 @@ export function hitTestOverlaysInCanvas(
     if (timeMs < sp.startMs || timeMs > sp.endMs) continue
     const box = getOverlayCanvasBox('spotlight', sp, layout, uiScale)
     if (
-      canvasX >= box.left - 6 &&
-      canvasX <= box.right + 6 &&
-      canvasY >= box.top - 6 &&
-      canvasY <= box.bottom + 6
+      canvasX >= box.left - pad6 &&
+      canvasX <= box.right + pad6 &&
+      canvasY >= box.top - pad6 &&
+      canvasY <= box.bottom + pad6
     ) {
       return { ref: { kind: 'spotlight', id: sp.id }, mode: 'move' }
     }
@@ -2005,10 +2035,10 @@ export function hitTestOverlaysInCanvas(
     if (timeMs < b.startMs || timeMs > b.endMs) continue
     const box = getOverlayCanvasBox('blur', b, layout, uiScale)
     if (
-      canvasX >= box.left - 6 &&
-      canvasX <= box.right + 6 &&
-      canvasY >= box.top - 6 &&
-      canvasY <= box.bottom + 6
+      canvasX >= box.left - pad6 &&
+      canvasX <= box.right + pad6 &&
+      canvasY >= box.top - pad6 &&
+      canvasY <= box.bottom + pad6
     ) {
       return { ref: { kind: 'blur', id: b.id }, mode: 'move' }
     }
@@ -2462,42 +2492,53 @@ function drawMobileHookStoryHeader(
   if (tokens.length === 0) return
 
   ctx.save()
-  const fontSize = Math.round(48 * uiScale)
-  ctx.font = `800 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif`
-  ctx.textAlign = 'left'
-  ctx.textBaseline = 'middle'
-
+  const minFont = Math.round(24 * uiScale)
+  let fontSize = Math.round(48 * uiScale)
   const maxLineW = rect.w * 0.94
-  const spaceW = Math.max(10 * uiScale, fontSize * 0.28)
-  const lines: Array<Array<{ word: string; highlighted: boolean; width: number }>> = [[]]
-  let curW = 0
+  let spaceW = 0
+  let lines: Array<Array<{ word: string; highlighted: boolean; width: number }>> = [[]]
+  let lineH = fontSize * 1.24
+  let totalH = lineH
 
-  for (const tok of tokens) {
-    const ww = ctx.measureText(tok.word).width
-    const addW = lines[lines.length - 1].length === 0 ? ww : spaceW + ww
-    if (lines[lines.length - 1].length > 0 && curW + addW > maxLineW) {
-      lines.push([{ ...tok, width: ww }])
-      curW = ww
-    } else {
-      lines[lines.length - 1].push({ ...tok, width: ww })
-      curW += addW
+  while (true) {
+    ctx.font = `800 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif`
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'middle'
+    spaceW = Math.max(8 * uiScale, fontSize * 0.28)
+    lines = [[]]
+    let curW = 0
+    for (const tok of tokens) {
+      const ww = ctx.measureText(tok.word).width
+      const addW = lines[lines.length - 1].length === 0 ? ww : spaceW + ww
+      if (lines[lines.length - 1].length > 0 && curW + addW > maxLineW) {
+        lines.push([{ ...tok, width: ww }])
+        curW = ww
+      } else {
+        lines[lines.length - 1].push({ ...tok, width: ww })
+        curW += addW
+      }
     }
+    lineH = fontSize * 1.24
+    totalH = lines.length * lineH
+    if (totalH <= rect.h - 10 * uiScale || fontSize <= minFont) break
+    fontSize = Math.max(minFont, Math.round(fontSize * 0.88))
   }
 
-  const lineH = fontSize * 1.24
-  const totalH = lines.length * lineH
-  // Anchor snugly right above bottom of topHookRect so it sits right above the video
-  const firstLineY = rect.y + rect.h - totalH + lineH * 0.5 - 6 * uiScale
+  // Clamp firstLineY once so 4+ lines advance strictly downward without overlapping
+  const firstLineY = Math.max(
+    rect.y + lineH * 0.5,
+    rect.y + rect.h - totalH + lineH * 0.5 - 6 * uiScale
+  )
 
   lines.forEach((ln, li) => {
     const rowW = ln.reduce((a, b) => a + b.width, 0) + Math.max(0, ln.length - 1) * spaceW
-    let cx = rect.x + (rect.w - rowW) / 2
-    const cy = Math.max(rect.y + lineH * 0.5, firstLineY + li * lineH)
+    let cx = Math.max(rect.x + 8 * uiScale, rect.x + (rect.w - rowW) / 2)
+    const cy = firstLineY + li * lineH
     for (const item of ln) {
       ctx.fillStyle = item.highlighted ? highlightHex || '#EF4444' : '#FFFFFF'
       ctx.shadowColor = 'rgba(0, 0, 0, 0.7)'
       ctx.shadowBlur = 10 * uiScale
-      ctx.fillText(item.word, cx, cy)
+      ctx.fillText(item.word, cx, cy, maxLineW)
       cx += item.width + spaceW
     }
   })
@@ -2960,7 +3001,15 @@ function drawCaptionsLayer(
 
   const lineHeight = fontSize * 1.32
   const totalBlockH = lines.length * lineHeight
-  const startY = Math.max(fontSize, Math.min(canvasH - totalBlockH * 0.5 - 16 * uiScale, anchorY - totalBlockH / 2 + lineHeight / 2))
+  const padX = 24 * uiScale
+  const padY = style === 'apple-clean' || style === 'subtitle-classic' ? 14 * uiScale : 6 * uiScale
+  const minStartY = 12 * uiScale + padY + lineHeight * 0.5
+  const maxStartY =
+    canvasH - 12 * uiScale - padY - (lines.length - 1) * lineHeight - lineHeight * 0.5
+  const startY =
+    maxStartY >= minStartY
+      ? Math.max(minStartY, Math.min(maxStartY, anchorY - totalBlockH / 2 + lineHeight / 2))
+      : minStartY
 
   // Optional container backdrop for apple-clean or subtitle-classic
   if (style === 'apple-clean' || style === 'subtitle-classic') {
@@ -2969,8 +3018,6 @@ function drawCaptionsLayer(
       const rw = ln.reduce((a, b) => a + b.width, 0) + Math.max(0, ln.length - 1) * spaceW
       if (rw > maxRowW) maxRowW = rw
     }
-    const padX = 24 * uiScale
-    const padY = 14 * uiScale
     const bgW = Math.min(canvasW * 0.92, maxRowW + padX * 2)
     const bgH = totalBlockH + padY * 1.4
     const bgX = (canvasW - bgW) / 2
@@ -3014,10 +3061,10 @@ function drawCaptionsLayer(
           ctx.shadowBlur = 12 * uiScale
           ctx.lineJoin = 'round'
           ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)'
-          ctx.lineWidth = Math.max(4, fontSize * 0.14)
-          ctx.strokeText(item.word, cx, cy)
+          ctx.lineWidth = Math.max(4 * uiScale, fontSize * 0.14)
+          ctx.strokeText(item.word, cx, cy, maxLineW)
           ctx.fillStyle = highlightHex
-          ctx.fillText(item.word, cx, cy)
+          ctx.fillText(item.word, cx, cy, maxLineW)
         } else if (style === 'neon-kinetic') {
           ctx.translate(cx, cy - 3 * uiScale)
           ctx.scale(1.08, 1.08)
@@ -3031,20 +3078,17 @@ function drawCaptionsLayer(
             ctx,
             boxLeft - padW,
             cy - fontSize * 0.56 - padH * 0.3,
-            item.width + padW * 2,
+            Math.min(maxLineW, item.width) + padW * 2,
             fontSize * 1.12 + padH * 0.6,
             12 * uiScale
           )
           ctx.fill()
           ctx.shadowBlur = 0
-          ctx.fillStyle =
-            highlightHex.toUpperCase() === '#FFD60A' || highlightHex.toUpperCase() === '#FFFFFF'
-              ? '#09090B'
-              : '#FFFFFF'
-          ctx.fillText(item.word, cx, cy)
+          ctx.fillStyle = isLightHexColor(highlightHex) ? '#09090B' : '#FFFFFF'
+          ctx.fillText(item.word, cx, cy, maxLineW)
         } else {
           ctx.fillStyle = highlightHex
-          ctx.fillText(item.word, cx, cy)
+          ctx.fillText(item.word, cx, cy, maxLineW)
         }
       } else {
         if (style === 'pop-highlight' || style === 'neon-kinetic') {
@@ -3052,11 +3096,11 @@ function drawCaptionsLayer(
           ctx.shadowBlur = 10 * uiScale
           ctx.lineJoin = 'round'
           ctx.strokeStyle = 'rgba(0, 0, 0, 0.78)'
-          ctx.lineWidth = Math.max(3.5, fontSize * 0.12)
-          ctx.strokeText(item.word, cx, cy)
+          ctx.lineWidth = Math.max(3.5 * uiScale, fontSize * 0.12)
+          ctx.strokeText(item.word, cx, cy, maxLineW)
         }
         ctx.fillStyle = style === 'neon-kinetic' ? 'rgba(255,255,255,0.88)' : '#FFFFFF'
-        ctx.fillText(item.word, cx, cy)
+        ctx.fillText(item.word, cx, cy, maxLineW)
       }
       ctx.restore()
       if (dir === 'rtl') {
@@ -3501,7 +3545,8 @@ export function renderEditorFrame({
       outerW,
       outerH,
       radius,
-      effectiveShadowIntensity
+      effectiveShadowIntensity,
+      uiScale
     )
   }
 
@@ -3516,7 +3561,7 @@ export function renderEditorFrame({
   // Optional macOS-style Glass Browser/Window Header (cached offscreen)
   if (settings.windowFrameEnabled && headerH > 0) {
     const title = (settings.windowFrameTitle || APP_STUDIO_TITLE).trim()
-    drawCachedWindowHeader(ctx, outerX, outerY, outerW, headerH, title)
+    drawCachedWindowHeader(ctx, outerX, outerY, outerW, headerH, title, uiScale)
   }
 
   // Clip strictly to the video viewport below any header
@@ -3560,7 +3605,7 @@ export function renderEditorFrame({
         continue
       }
 
-      const bleedSrc = 24
+      const bleedSrc = 24 * uiScale
       const bSrcX = Math.max(0, blur.normX * vw - bleedSrc)
       const bSrcY = Math.max(0, blur.normY * vh - bleedSrc)
       const bSrcR = Math.min(vw, (blur.normX + blur.normW) * vw + bleedSrc)
@@ -3574,8 +3619,8 @@ export function renderEditorFrame({
       const bDstH = (bSrcH / sh) * frameH
 
       // ROI-only offscreen blur: blurs strictly the tiny bounding region instead of running a full-canvas filter
-      const blurRadius = Math.max(4, blur.intensity || 20)
-      const blurScale = blurRadius >= 10 ? 0.5 : 1
+      const blurRadius = Math.max(4, blur.intensity || 20) * uiScale
+      const blurScale = blurRadius >= 10 * uiScale ? 0.5 : 1
       const roiW = Math.max(8, Math.ceil(bDstW * blurScale))
       const roiH = Math.max(8, Math.ceil(bDstH * blurScale))
       if (!cachedBlurRoiCanvas) {
@@ -3593,7 +3638,7 @@ export function renderEditorFrame({
       const roiCtx = cachedBlurRoiCanvas.getContext('2d')
 
       ctx.save()
-      drawRoundedRectPath(ctx, bx, by, bw, bh, 8)
+      drawRoundedRectPath(ctx, bx, by, bw, bh, 8 * uiScale)
       ctx.clip()
       if (roiCtx) {
         roiCtx.clearRect(0, 0, roiW, roiH)
@@ -3602,7 +3647,7 @@ export function renderEditorFrame({
         roiCtx.filter = 'none'
         ctx.drawImage(cachedBlurRoiCanvas, 0, 0, roiW, roiH, bDstX, bDstY, bDstW, bDstH)
       } else {
-        ctx.filter = `blur(${blurRadius}px)`
+        ctx.filter = `blur(${blurRadius.toFixed(1)}px)`
         ctx.drawImage(resolvedMain.source, bSrcX, bSrcY, bSrcW, bSrcH, bDstX, bDstY, bDstW, bDstH)
         ctx.filter = 'none'
       }
@@ -3612,10 +3657,10 @@ export function renderEditorFrame({
 
       if (showBlurGuides) {
         ctx.save()
-        ctx.setLineDash([8, 6])
+        ctx.setLineDash([8 * uiScale, 6 * uiScale])
         ctx.strokeStyle = 'rgba(129, 140, 248, 0.9)'
-        ctx.lineWidth = 2.5
-        drawRoundedRectPath(ctx, bx, by, bw, bh, 8)
+        ctx.lineWidth = 2.5 * uiScale
+        drawRoundedRectPath(ctx, bx, by, bw, bh, 8 * uiScale)
         ctx.stroke()
         ctx.restore()
       }
@@ -3797,7 +3842,7 @@ export function renderEditorFrame({
 
   // 9. Speed Ramp Indicator Pill (`4x >>`)
   if (playbackSpeed > 1) {
-    drawSpeedBadge(ctx, frameX, frameY, frameW, playbackSpeed)
+    drawSpeedBadge(ctx, frameX, frameY, frameW, playbackSpeed, uiScale)
   }
   } // end !hideScreenForFullCam
 
@@ -3887,7 +3932,7 @@ export function renderEditorFrame({
   }
 
   // 11. Creator Watermark Badge
-  drawWatermark(ctx, canvasW, canvasH, scaledSettings)
+  drawWatermark(ctx, canvasW, canvasH, scaledSettings, uiScale)
 
   // 12. Smart Webcam Bubble Overlay & Smooth Full-Screen Camera Transition
   const bubbleBox = resolvedCam
@@ -4032,7 +4077,7 @@ export function renderEditorFrame({
 
   // 13. Sleek Keystroke HUD
   if (settings.keystrokeHudEnabled && keystrokes.length > 0) {
-    drawKeystrokeHud(ctx, canvasW, canvasH, keystrokes, timeMs)
+    drawKeystrokeHud(ctx, canvasW, canvasH, keystrokes, timeMs, uiScale)
   }
 
   // 14. Synced Animated Captions (Desktop or Mobile Templates)
