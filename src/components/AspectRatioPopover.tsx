@@ -107,7 +107,6 @@ export default function AspectRatioPopover({
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
       e.preventDefault()
-      commitDims()
       e.currentTarget.blur()
     }
   }

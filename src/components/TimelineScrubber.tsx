@@ -45,6 +45,7 @@ import {
   buildTrack1Clips,
   generateFallbackWaveform,
   mapSourceToTimelineTime,
+  mapTimelineToSourceTime,
 } from '../utils/timelineEdit'
 import type { BackgroundMusicConfig } from '../utils/musicEngine'
 
@@ -352,6 +353,48 @@ function TimelineScrubber({
       ? Math.min(safeDuration, currentTimeMs)
       : 0
 
+  const trySetPointerCapture = useCallback((el: EventTarget | null, pointerId: number) => {
+    try {
+      ;(el as HTMLElement | null)?.setPointerCapture?.(pointerId)
+    } catch {
+      // ignore capture failure on synthetic or cancelled pointers
+    }
+  }, [])
+
+  const tryReleasePointerCapture = useCallback((el: EventTarget | null, pointerId: number) => {
+    try {
+      const target = el as HTMLElement | null
+      if (target?.hasPointerCapture?.(pointerId)) {
+        target.releasePointerCapture(pointerId)
+      }
+    } catch {
+      // ignore release failure
+    }
+  }, [])
+
+  const cancelAllDrags = useCallback(() => {
+    zoomDragRef.current = null
+    overlayDragRef.current = null
+    captionDragRef.current = null
+    freezeDragRef.current = null
+    musicDragRef.current = null
+    playheadDragRef.current = false
+    clipDragDownRef.current = null
+    setDragMode('none')
+  }, [])
+
+  useEffect(() => {
+    window.addEventListener('blur', cancelAllDrags)
+    return () => window.removeEventListener('blur', cancelAllDrags)
+  }, [cancelAllDrags])
+
+  useEffect(() => {
+    if (isNormalMode) {
+      setSelectedZoomId(null)
+      setSelectedFreezeId(null)
+    }
+  }, [isNormalMode])
+
   const livePlayheadMsRef = useRef<number>(safeCurrentTime)
   const lastFormattedTimeRef = useRef<string>(formatMs(safeCurrentTime))
 
@@ -402,10 +445,10 @@ function TimelineScrubber({
     applyPlayheadDom(safeCurrentTime)
   }, [safeCurrentTime, applyPlayheadDom])
 
-  // Re-apply imperative playhead transform cleanly after any React re-render
+  // Re-apply imperative playhead transform when layout/duration changes
   useLayoutEffect(() => {
     applyPlayheadDom(livePlayheadMsRef.current)
-  })
+  }, [timelineZoom, safeDuration, applyPlayheadDom])
 
   useEffect(() => {
     if (!subscribePlayhead) return
@@ -414,16 +457,25 @@ function TimelineScrubber({
     })
   }, [subscribePlayhead, applyPlayheadDom])
 
-  const safeClicks = Array.isArray(clicks) ? clicks : []
-  const safeKeystrokes = Array.isArray(keystrokes) ? keystrokes : []
-  const safeSegments = Array.isArray(segments) ? segments : []
-  const safeCuts = Array.isArray(cuts) ? cuts : []
-  const safeSpeedRanges = Array.isArray(speedRanges) ? speedRanges : []
-  const safeSplits = Array.isArray(splitPointsMs) ? splitPointsMs : []
+  const safeClicks = useMemo(() => (Array.isArray(clicks) ? clicks : []), [clicks])
+  const safeKeystrokes = useMemo(() => (Array.isArray(keystrokes) ? keystrokes : []), [keystrokes])
+  const safeSegments = useMemo(() => (Array.isArray(segments) ? segments : []), [segments])
+  const safeCuts = useMemo(() => (Array.isArray(cuts) ? cuts : []), [cuts])
+  const safeSpeedRanges = useMemo(() => (Array.isArray(speedRanges) ? speedRanges : []), [speedRanges])
+  const safeSplits = useMemo(() => (Array.isArray(splitPointsMs) ? splitPointsMs : []), [splitPointsMs])
 
-  const safeFreezes = Array.isArray(freezeFrames)
-    ? [...freezeFrames].sort((a, b) => a.sourceMs - b.sourceMs)
-    : []
+  const orderedZoomSegments = useMemo(
+    () => [...safeSegments].sort((a, b) => a.inStartMs - b.inStartMs),
+    [safeSegments]
+  )
+
+  const safeFreezes = useMemo(
+    () =>
+      isNormalMode || !Array.isArray(freezeFrames)
+        ? []
+        : [...freezeFrames].sort((a, b) => a.sourceMs - b.sourceMs),
+    [isNormalMode, freezeFrames]
+  )
   const safeSrcDuration =
     Number.isFinite(sourceDurationMs) && (sourceDurationMs ?? 0) > 0
       ? Math.max(200, sourceDurationMs!)
@@ -595,6 +647,26 @@ function TimelineScrubber({
     }
   }, [rmsWindows, safeDuration, safeClicks, timelineZoom])
 
+  const waveformBarsNode = useMemo(
+    () =>
+      waveformData.bars.map((amp, i) => (
+        <div
+          key={i}
+          className="flex-1 flex items-center justify-center h-full pointer-events-none"
+        >
+          <div
+            className={`w-full rounded-full ${
+              waveformData.isSimulated
+                ? 'theme-waveform-bar-sim bg-[#30D158]/25'
+                : 'theme-waveform-bar bg-[#30D158]/60'
+            }`}
+            style={{ height: `${Math.round(amp * 84)}%` }}
+          />
+        </div>
+      )),
+    [waveformData]
+  )
+
   // Time ruler tick marks
   const rulerTicks = useMemo(() => {
     const approxTicks = Math.max(5, Math.min(20, Math.round(8 * timelineZoom)))
@@ -621,8 +693,9 @@ function TimelineScrubber({
     seg: ZoomSegment,
     mode: 'move' | 'left' | 'right'
   ) => {
+    if (e.button !== 0) return
     e.stopPropagation()
-    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+    trySetPointerCapture(e.currentTarget, e.pointerId)
     zoomDragRef.current = {
       segId: seg.id,
       mode,
@@ -641,14 +714,12 @@ function TimelineScrubber({
     if (!drag.moved) return
 
     const width = Math.max(1, el.getBoundingClientRect().width)
-    const deltaMs = (dxPx / width) * safeDuration
+    const deltaMs = (dxPx / width) * safeSrcDuration
     const { orig } = drag
     const MIN_GAP_MS = 120
-    const MIN_DURATION_MS = 650
+    const MIN_DURATION_MS = Math.min(650, safeSrcDuration)
 
-    const neighbors = safeSegments
-      .filter((s) => s.id !== orig.id)
-      .sort((a, b) => a.inStartMs - b.inStartMs)
+    const neighbors = orderedZoomSegments.filter((s) => s.id !== orig.id)
     const origMid = (orig.inStartMs + orig.outEndMs) * 0.5
     let prevNeighbor: ZoomSegment | null = null
     let nextNeighbor: ZoomSegment | null = null
@@ -658,7 +729,7 @@ function TimelineScrubber({
       else if (!nextNeighbor) nextNeighbor = nb
     }
     const minStartBound = prevNeighbor ? prevNeighbor.outEndMs + MIN_GAP_MS : 0
-    const maxEndBound = nextNeighbor ? nextNeighbor.inStartMs - MIN_GAP_MS : safeDuration
+    const maxEndBound = nextNeighbor ? nextNeighbor.inStartMs - MIN_GAP_MS : safeSrcDuration
 
     if (drag.mode === 'move') {
       const span = Math.max(MIN_DURATION_MS, orig.outEndMs - orig.inStartMs)
@@ -722,6 +793,7 @@ function TimelineScrubber({
 
   const handleZoomBlockPointerUp = (e: React.PointerEvent, seg: ZoomSegment) => {
     const drag = zoomDragRef.current
+    tryReleasePointerCapture(e.currentTarget, e.pointerId)
     if (!drag) return
     e.stopPropagation()
     const wasClick = !drag.moved
@@ -744,8 +816,9 @@ function TimelineScrubber({
     item: OverlayTimelineItem,
     mode: 'move' | 'left' | 'right'
   ) => {
+    if (e.button !== 0) return
     e.stopPropagation()
-    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+    trySetPointerCapture(e.currentTarget, e.pointerId)
     overlayDragRef.current = {
       ref: { kind: item.kind, id: item.id },
       mode,
@@ -768,7 +841,7 @@ function TimelineScrubber({
 
     const width = Math.max(1, el.getBoundingClientRect().width)
     const deltaMs = (dxPx / width) * safeDuration
-    const MIN_SPAN = 250
+    const MIN_SPAN = Math.min(250, safeDuration)
 
     let nextStart = drag.origStartMs
     let nextEnd = drag.origEndMs
@@ -789,6 +862,7 @@ function TimelineScrubber({
 
   const handleOverlayPillPointerUp = (e: React.PointerEvent, item: OverlayTimelineItem) => {
     const drag = overlayDragRef.current
+    tryReleasePointerCapture(e.currentTarget, e.pointerId)
     if (!drag) return
     e.stopPropagation()
     const wasClick = !drag.moved
@@ -819,8 +893,9 @@ function TimelineScrubber({
     cap: CaptionSegment,
     mode: 'move' | 'left' | 'right'
   ) => {
+    if (e.button !== 0) return
     e.stopPropagation()
-    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+    trySetPointerCapture(e.currentTarget, e.pointerId)
     captionDragRef.current = {
       orig: cap,
       mode,
@@ -840,7 +915,7 @@ function TimelineScrubber({
 
     const width = Math.max(1, el.getBoundingClientRect().width)
     const deltaMs = (dxPx / width) * safeDuration
-    const MIN_SPAN = 250
+    const MIN_SPAN = Math.min(250, safeDuration)
     const { orig } = drag
 
     let nextStart = orig.startTime
@@ -862,6 +937,7 @@ function TimelineScrubber({
 
   const handleCaptionPillPointerUp = (e: React.PointerEvent, cap: CaptionSegment) => {
     const drag = captionDragRef.current
+    tryReleasePointerCapture(e.currentTarget, e.pointerId)
     if (!drag) return
     e.stopPropagation()
     const wasClick = !drag.moved
@@ -887,8 +963,9 @@ function TimelineScrubber({
     freeze: FreezeFrameItem,
     mode: 'move' | 'right'
   ) => {
+    if (e.button !== 0) return
     e.stopPropagation()
-    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+    trySetPointerCapture(e.currentTarget, e.pointerId)
     freezeDragRef.current = {
       orig: freeze,
       mode,
@@ -925,6 +1002,7 @@ function TimelineScrubber({
 
   const handleFreezePillPointerUp = (e: React.PointerEvent, freeze: FreezeFrameItem) => {
     const drag = freezeDragRef.current
+    tryReleasePointerCapture(e.currentTarget, e.pointerId)
     if (!drag) return
     e.stopPropagation()
     const wasClick = !drag.moved
@@ -936,7 +1014,6 @@ function TimelineScrubber({
       setSelectedZoomId(null)
       setSelectedMusic(false)
       onSelectOverlay?.(null)
-      onSelectCaption?.(null)
       onSelectCaption?.(null)
       const vStart = mapSourceToTimelineTime(
         freeze.sourceMs,
@@ -953,8 +1030,9 @@ function TimelineScrubber({
     cfg: BackgroundMusicConfig,
     mode: 'move' | 'left' | 'right'
   ) => {
+    if (e.button !== 0) return
     e.stopPropagation()
-    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+    trySetPointerCapture(e.currentTarget, e.pointerId)
     musicDragRef.current = {
       orig: cfg,
       mode,
@@ -977,7 +1055,7 @@ function TimelineScrubber({
     const { orig } = drag
     const origStart = Math.max(0, orig.startOffsetMs || 0)
     const origEnd = Math.min(safeDuration, orig.endOffsetMs ?? safeDuration)
-    const MIN_SPAN = 500
+    const MIN_SPAN = Math.min(500, safeDuration)
 
     let nextStart = origStart
     let nextEnd = origEnd
@@ -1001,6 +1079,7 @@ function TimelineScrubber({
 
   const handleMusicPillPointerUp = (e: React.PointerEvent) => {
     const drag = musicDragRef.current
+    tryReleasePointerCapture(e.currentTarget, e.pointerId)
     if (!drag) return
     e.stopPropagation()
     const committed = drag.lastNext
@@ -1238,11 +1317,17 @@ function TimelineScrubber({
               ) : (
                 <button
                   type="button"
+                  disabled={track1Clips.filter((c) => !c.isCut).length <= 1}
                   onClick={() => {
                     onCutClip(selectedClip.startMs, selectedClip.endMs)
                     setSelectedClipId(null)
                   }}
-                  className="px-1.5 py-0.5 rounded-[6px] text-[10px] font-semibold bg-[#FF453A]/20 hover:bg-[#FF453A]/30 text-[#FF453A] flex items-center gap-1"
+                  title={
+                    track1Clips.filter((c) => !c.isCut).length <= 1
+                      ? 'Split clip first before cutting the sole remaining clip'
+                      : 'Cut selected clip segment'
+                  }
+                  className="px-1.5 py-0.5 rounded-[6px] text-[10px] font-semibold bg-[#FF453A]/20 hover:bg-[#FF453A]/30 disabled:opacity-40 disabled:cursor-not-allowed text-[#FF453A] flex items-center gap-1"
                 >
                   <Trash2 className="w-2.5 h-2.5" strokeWidth={1.75} />
                   Delete Cut
@@ -1267,9 +1352,11 @@ function TimelineScrubber({
                 onChange={(e) =>
                   onUpdateFreezeFrame(
                     { ...selectedFreeze, durationMs: parseInt(e.target.value, 10) },
-                    true
+                    false
                   )
                 }
+                onPointerUp={() => onUpdateFreezeFrame(selectedFreeze, true)}
+                onKeyUp={() => onUpdateFreezeFrame(selectedFreeze, true)}
                 className="apple-slider w-16"
                 title="Adjust Freeze Frame Hold Duration (0.5s - 10s)"
               />
@@ -1323,11 +1410,20 @@ function TimelineScrubber({
                   step={0.1}
                   value={Math.max(1.4, Math.min(2.8, val))}
                   onChange={(e) =>
-                    onUpdateZoomSegment({
-                      ...selectedZoomSeg,
-                      isManual: true,
-                      strength: parseFloat(e.target.value),
-                    })
+                    onUpdateZoomSegment(
+                      {
+                        ...selectedZoomSeg,
+                        isManual: true,
+                        strength: parseFloat(e.target.value),
+                      },
+                      false
+                    )
+                  }
+                  onPointerUp={() =>
+                    onUpdateZoomSegment({ ...selectedZoomSeg, isManual: true }, true)
+                  }
+                  onKeyUp={() =>
+                    onUpdateZoomSegment({ ...selectedZoomSeg, isManual: true }, true)
                   }
                   style={{
                     background: `linear-gradient(to right, #0A84FF ${zPct}%, rgba(255,255,255,0.14) ${zPct}%)`,
@@ -1409,10 +1505,11 @@ function TimelineScrubber({
                     <button
                       type="button"
                       onClick={() => {
+                        const minSpan = Math.min(250, safeDuration)
                         const playheadMs = Math.round(livePlayheadMsRef.current)
-                        const nextStart = Math.max(0, Math.min(safeDuration - 250, playheadMs))
+                        const nextStart = Math.max(0, Math.min(safeDuration - minSpan, playheadMs))
                         const nextEnd =
-                          nextStart > selectedOverlayItem.endMs - 250
+                          nextStart > selectedOverlayItem.endMs - minSpan
                             ? Math.min(
                                 safeDuration,
                                 Math.max(selectedOverlayItem.endMs, nextStart + 4000)
@@ -1420,7 +1517,7 @@ function TimelineScrubber({
                             : selectedOverlayItem.endMs
                         onUpdateOverlayTiming(
                           { kind: selectedOverlayItem.kind, id: selectedOverlayItem.id },
-                          Math.min(nextStart, nextEnd - 250),
+                          Math.max(0, Math.min(nextStart, nextEnd - minSpan)),
                           nextEnd,
                           true
                         )
@@ -1433,15 +1530,16 @@ function TimelineScrubber({
                     <button
                       type="button"
                       onClick={() => {
+                        const minSpan = Math.min(250, safeDuration)
                         const playheadMs = Math.round(livePlayheadMsRef.current)
-                        const nextEnd = Math.max(250, Math.min(safeDuration, playheadMs))
+                        const nextEnd = Math.max(minSpan, Math.min(safeDuration, playheadMs))
                         const nextStart =
-                          nextEnd < selectedOverlayItem.startMs + 250
+                          nextEnd < selectedOverlayItem.startMs + minSpan
                             ? Math.max(0, nextEnd - 4000)
                             : selectedOverlayItem.startMs
                         onUpdateOverlayTiming(
                           { kind: selectedOverlayItem.kind, id: selectedOverlayItem.id },
-                          Math.min(nextStart, nextEnd - 250),
+                          Math.max(0, Math.min(nextStart, nextEnd - minSpan)),
                           nextEnd,
                           true
                         )
@@ -1698,7 +1796,8 @@ function TimelineScrubber({
             ref={lanesRef}
             style={{ width: `${timelineZoom * 100}%`, minWidth: '100%' }}
             onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId)
+              if (e.button !== 0) return
+              trySetPointerCapture(e.currentTarget, e.pointerId)
               const t = timeFromClientX(e.clientX)
               if (e.shiftKey) {
                 setDragMode('select')
@@ -1743,6 +1842,7 @@ function TimelineScrubber({
               }
             }}
             onPointerUp={(e) => {
+              tryReleasePointerCapture(e.currentTarget, e.pointerId)
               setDragMode('none')
               const down = clipDragDownRef.current
               clipDragDownRef.current = null
@@ -1755,10 +1855,7 @@ function TimelineScrubber({
                 onSelectCaption?.(null)
               }
             }}
-            onPointerCancel={() => {
-              setDragMode('none')
-              clipDragDownRef.current = null
-            }}
+            onPointerCancel={cancelAllDrags}
             className="relative flex flex-col cursor-pointer"
           >
             {/* Hairline Time Ruler */}
@@ -1781,10 +1878,11 @@ function TimelineScrubber({
             <div className="relative h-9 bg-[#070709] rounded-lg border border-white/[0.07] overflow-hidden mt-0.5">
               {/* Video Clips */}
               {track1Clips.map((clip) => {
-                const startPriorFreezes = safeFreezes.filter((f) => f.sourceMs < clip.startMs)
-                const endIncludedFreezes = safeFreezes.filter((f) => f.sourceMs <= clip.endMs)
-                const vStart = mapSourceToTimelineTime(clip.startMs, startPriorFreezes)
-                const vEnd = mapSourceToTimelineTime(clip.endMs, endIncludedFreezes)
+                const vStart = mapSourceToTimelineTime(clip.startMs, safeFreezes)
+                const vEnd = mapSourceToTimelineTime(
+                  clip.endMs,
+                  safeFreezes.filter((f) => f.sourceMs < clip.endMs)
+                )
                 const left = (vStart / safeDuration) * 100
                 const width = Math.max(0.5, ((vEnd - vStart) / safeDuration) * 100)
                 const isSelected = selectedClipId === clip.id
@@ -1792,6 +1890,7 @@ function TimelineScrubber({
                   <div
                     key={clip.id}
                     onPointerDown={(e) => {
+                      if (e.button !== 0) return
                       clipDragDownRef.current = { id: clip.id, x: e.clientX }
                       if (!e.shiftKey) {
                         setSelectedZoomId(null)
@@ -1842,6 +1941,7 @@ function TimelineScrubber({
                     onPointerDown={(e) => handleFreezePillPointerDown(e, frz, 'move')}
                     onPointerMove={handleFreezePillPointerMove}
                     onPointerUp={(e) => handleFreezePillPointerUp(e, frz)}
+                    onPointerCancel={cancelAllDrags}
                     style={{ left: `${left}%`, width: `${width}%` }}
                     title={`Freeze Frame ${(frz.durationMs / 1000).toFixed(1)}s @ ${formatMs(frz.sourceMs)} — Drag to move, right edge to resize`}
                     className={`theme-freeze-pill absolute top-0.5 bottom-0.5 rounded-md border flex items-center justify-center cursor-grab active:cursor-grabbing z-10 transition-all ${
@@ -1864,15 +1964,17 @@ function TimelineScrubber({
 
               {/* Highlight Markers (M) */}
               {(markers || []).map((m, idx) => {
-                const pct = Math.min(100, Math.max(0, (m.ts / safeDuration) * 100))
+                const vMarkerMs = mapSourceToTimelineTime(m.ts, safeFreezes)
+                const pct = Math.min(100, Math.max(0, (vMarkerMs / safeDuration) * 100))
                 return (
                   <button
                     key={`m-${m.ts}-${idx}`}
                     type="button"
                     title={`Highlight Marker @ ${formatMs(m.ts)}`}
                     onPointerDown={(e) => {
+                      if (e.button !== 0) return
                       e.stopPropagation()
-                      onSeek(m.ts)
+                      onSeek(vMarkerMs)
                     }}
                     className="absolute top-0.5 -translate-x-1/2 w-2 h-2 rotate-45 bg-[#FFD60A] border border-[#0D0D0F] shadow-sm hover:scale-125 transition-transform z-10"
                     style={{ left: `${pct}%` }}
@@ -1882,7 +1984,8 @@ function TimelineScrubber({
 
               {/* Keystroke subtle ticks */}
               {safeKeystrokes.map((k, idx) => {
-                const pct = Math.min(100, Math.max(0, (k.ts / safeDuration) * 100))
+                const vKeyMs = mapSourceToTimelineTime(k.ts, safeFreezes)
+                const pct = Math.min(100, Math.max(0, (vKeyMs / safeDuration) * 100))
                 return (
                   <div
                     key={`k-${k.ts}-${idx}`}
@@ -1905,7 +2008,7 @@ function TimelineScrubber({
               {connectZooms &&
                 autoZoomEnabled &&
                 (() => {
-                  const ordered = [...safeSegments].sort((a, b) => a.inStartMs - b.inStartMs)
+                  const ordered = orderedZoomSegments
                   const bridges: JSX.Element[] = []
                   for (let i = 0; i < ordered.length - 1; i++) {
                     const a = ordered[i]
@@ -1929,9 +2032,7 @@ function TimelineScrubber({
                   }
                   return bridges
                 })()}
-              {[...safeSegments]
-                .sort((a, b) => a.inStartMs - b.inStartMs)
-                .map((seg, idx, orderedSegs) => {
+              {orderedZoomSegments.map((seg, idx, orderedSegs) => {
                   const vIn = mapSourceToTimelineTime(seg.inStartMs, safeFreezes)
                   const vOut = mapSourceToTimelineTime(seg.outEndMs, safeFreezes)
                   const left = Math.min(100, Math.max(0, (vIn / safeDuration) * 100))
@@ -1955,6 +2056,7 @@ function TimelineScrubber({
                       onPointerDown={(e) => handleZoomBlockPointerDown(e, seg, 'move')}
                       onPointerMove={handleZoomBlockPointerMove}
                       onPointerUp={(e) => handleZoomBlockPointerUp(e, seg)}
+                      onPointerCancel={cancelAllDrags}
                       style={{ left: `${left}%`, width: `${width}%` }}
                       title={`Zoom ${effStrength}x — Drag to move, edges to resize, click to edit`}
                       className={`group/zoom absolute top-0.5 bottom-0.5 rounded-full border flex items-center justify-center cursor-grab active:cursor-grabbing transition-all ${
@@ -2017,6 +2119,7 @@ function TimelineScrubber({
                         onPointerDown={(e) => handleOverlayPillPointerDown(e, item, 'move')}
                         onPointerMove={handleOverlayPillPointerMove}
                         onPointerUp={(e) => handleOverlayPillPointerUp(e, item)}
+                        onPointerCancel={cancelAllDrags}
                         style={{
                           left: `${left}%`,
                           width: `${width}%`,
@@ -2071,6 +2174,7 @@ function TimelineScrubber({
                       onPointerDown={(e) => handleCaptionPillPointerDown(e, cap, 'move')}
                       onPointerMove={handleCaptionPillPointerMove}
                       onPointerUp={(e) => handleCaptionPillPointerUp(e, cap)}
+                      onPointerCancel={cancelAllDrags}
                       style={{ left: `${left}%`, width: `${width}%` }}
                       title={`${cap.text} (${formatMs(cap.startTime)}–${formatMs(cap.endTime)})`}
                       className={`absolute top-0.5 bottom-0.5 rounded-full border flex items-center justify-center cursor-grab active:cursor-grabbing transition-all ${
@@ -2098,26 +2202,17 @@ function TimelineScrubber({
 
             {/* TRACK 4: Audio Micro-Waveform Bar Graph */}
             <div className="relative h-7 bg-[#070709] rounded-lg border border-white/[0.06] overflow-hidden mt-1 flex items-center px-0.5 gap-[1.5px]">
-              {waveformData.bars.map((amp, i) => (
-                <div
-                  key={i}
-                  className="flex-1 flex items-center justify-center h-full pointer-events-none"
-                >
-                  <div
-                    className={`w-full rounded-full ${
-                      waveformData.isSimulated
-                        ? 'theme-waveform-bar-sim bg-[#30D158]/25'
-                        : 'theme-waveform-bar bg-[#30D158]/60'
-                    }`}
-                    style={{ height: `${Math.round(amp * 84)}%` }}
-                  />
-                </div>
-              ))}
+              {waveformBarsNode}
 
               {/* Cut overlays on Audio Track */}
               {safeCuts.map((c) => {
-                const left = Math.min(100, Math.max(0, (c.startMs / safeDuration) * 100))
-                const right = Math.min(100, Math.max(left, (c.endMs / safeDuration) * 100))
+                const vStart = mapSourceToTimelineTime(c.startMs, safeFreezes)
+                const vEnd = mapSourceToTimelineTime(
+                  c.endMs,
+                  safeFreezes.filter((f) => f.sourceMs < c.endMs)
+                )
+                const left = Math.min(100, Math.max(0, (vStart / safeDuration) * 100))
+                const right = Math.min(100, Math.max(left, (vEnd / safeDuration) * 100))
                 return (
                   <div
                     key={`aud-cut-${c.id}`}
@@ -2142,6 +2237,7 @@ function TimelineScrubber({
                       onPointerDown={(e) => handleMusicPillPointerDown(e, musicConfig, 'move')}
                       onPointerMove={handleMusicPillPointerMove}
                       onPointerUp={handleMusicPillPointerUp}
+                      onPointerCancel={cancelAllDrags}
                       style={{ left: `${left}%`, width: `${width}%` }}
                       title={`${musicConfig.name} (${formatMs(mStart)}–${formatMs(mEnd)}) — Click to select, drag to shift, edges to trim`}
                       className={`theme-music-pill absolute top-0.5 bottom-0.5 rounded-full border flex items-center cursor-grab active:cursor-grabbing overflow-hidden px-2 transition-colors ${
@@ -2198,8 +2294,9 @@ function TimelineScrubber({
               <div
                 title="Drag to scrub playhead"
                 onPointerDown={(e) => {
+                  if (e.button !== 0) return
                   e.stopPropagation()
-                  ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+                  trySetPointerCapture(e.currentTarget, e.pointerId)
                   playheadDragRef.current = true
                   const t = timeFromClientX(e.clientX)
                   applyPlayheadDom(t)
@@ -2213,13 +2310,12 @@ function TimelineScrubber({
                   onSeek(t)
                 }}
                 onPointerUp={(e) => {
+                  tryReleasePointerCapture(e.currentTarget, e.pointerId)
                   if (!playheadDragRef.current) return
                   e.stopPropagation()
                   playheadDragRef.current = false
                 }}
-                onPointerCancel={() => {
-                  playheadDragRef.current = false
-                }}
+                onPointerCancel={cancelAllDrags}
                 className="pointer-events-auto cursor-ew-resize absolute top-0 left-1/2 -translate-x-1/2 w-3 h-5 flex items-start justify-center z-30"
               >
                 <div className="w-2.5 h-2.5 bg-[#FF453A] border border-white/80 rounded-t-[2px] rounded-b-full shadow" />

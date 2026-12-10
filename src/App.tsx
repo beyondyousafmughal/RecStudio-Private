@@ -42,16 +42,26 @@ export default function App() {
     needsOnboarding: boolean
     recommendedMode: PerformanceMode
     specs: PerformanceModeSpecs
-  }>({
-    mode: 'advanced',
-    needsOnboarding: false,
-    recommendedMode: 'normal',
-    specs: { ramGB: 8, cpuCores: 4, gpuLabel: 'CPU Only' },
+  }>(() => {
+    let cachedMode: PerformanceMode = 'normal'
+    try {
+      const c = localStorage.getItem('recstudio_perf_mode_cache')
+      if (c === 'advanced' || c === 'normal') cachedMode = c
+    } catch {
+      // ignore
+    }
+    return {
+      mode: cachedMode,
+      needsOnboarding: false,
+      recommendedMode: 'normal',
+      specs: { ramGB: 8, cpuCores: 4, gpuLabel: 'CPU Only' },
+    }
   })
   const [updateBanner, setUpdateBanner] = useState<{
-    phase: 'available' | 'downloading' | 'downloaded'
+    phase: 'available' | 'downloading' | 'downloaded' | 'error'
     version: string
     percent: number
+    errorMessage?: string
     dismissed?: boolean
   } | null>(null)
   const openSettingsModal = (tab?: SettingsTabId) => {
@@ -72,6 +82,11 @@ export default function App() {
           specs: info.specs,
         })
         document.documentElement.setAttribute('data-perf-mode', info.mode)
+        try {
+          localStorage.setItem('recstudio_perf_mode_cache', info.mode)
+        } catch {
+          // ignore
+        }
       })
       .catch(() => {})
 
@@ -83,6 +98,11 @@ export default function App() {
           needsOnboarding: false,
         }))
         document.documentElement.setAttribute('data-perf-mode', payload.mode)
+        try {
+          localStorage.setItem('recstudio_perf_mode_cache', payload.mode)
+        } catch {
+          // ignore
+        }
       }
     })
     return () => {
@@ -93,6 +113,11 @@ export default function App() {
   const handleCompleteOnboarding = useCallback(async (chosenMode: PerformanceMode) => {
     await window.electronAPI?.setPerformanceMode?.(chosenMode, false)
     document.documentElement.setAttribute('data-perf-mode', chosenMode)
+    try {
+      localStorage.setItem('recstudio_perf_mode_cache', chosenMode)
+    } catch {
+      // ignore
+    }
     setPerfState((prev) => ({
       ...prev,
       mode: chosenMode,
@@ -142,10 +167,20 @@ export default function App() {
         dismissed: false,
       })
     })
+    const offErr = window.electronAPI?.onUpdateError?.((info) => {
+      setUpdateBanner((prev) => ({
+        phase: 'error',
+        version: prev?.version || '',
+        percent: prev?.percent ?? 0,
+        errorMessage: info?.message || 'Update download failed.',
+        dismissed: false,
+      }))
+    })
     return () => {
       offAvail?.()
       offProg?.()
       offDone?.()
+      offErr?.()
     }
   }, [])
   const [activeEditorMotion, setActiveEditorMotion] =
@@ -157,31 +192,25 @@ export default function App() {
 
   const editorCommandsRef = useRef<EditorCommandBridge | null>(null)
 
-  // Hydrate userData/settings.json & apply OS theme mode on mount
+  // Hydrate userData/settings.json without redundant disk write or duplicate matchMedia listener
   useEffect(() => {
     const initialPrefs = loadStudioPreferences()
     applyDocumentTheme(initialPrefs.themeMode)
-
-    const mq = window.matchMedia?.('(prefers-color-scheme: light)')
-    const onSystemChange = () => {
-      const cur = loadStudioPreferences()
-      if (cur.themeMode === 'system') applyDocumentTheme('system')
-    }
-    mq?.addEventListener?.('change', onSystemChange)
 
     window.electronAPI
       ?.loadAppSettings?.()
       .then((diskPrefs) => {
         if (diskPrefs && typeof diskPrefs === 'object') {
           const normalized = normalizeStudioPreferences(diskPrefs)
-          saveStudioPreferences(normalized)
+          applyDocumentTheme(normalized.themeMode)
+          try {
+            localStorage.setItem('recstudio_studio_preferences_v1', JSON.stringify(normalized))
+          } catch {
+            // ignore
+          }
         }
       })
       .catch(() => {})
-
-    return () => {
-      mq?.removeEventListener?.('change', onSystemChange)
-    }
   }, [])
 
   const openEditorForSession = useCallback((videoPath: string, eventsPath: string) => {
@@ -234,6 +263,7 @@ export default function App() {
 
   // Global Ctrl+K shortcut for Command Palette
   useEffect(() => {
+    if (perfState.needsOnboarding || settingsOpen) return
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
@@ -242,15 +272,15 @@ export default function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
+  }, [perfState.needsOnboarding, settingsOpen])
 
   // Forward global Ctrl+Shift+R hotkey while Studio window is active
   useEffect(() => {
-    if (!window.electronAPI?.onToggleRecordingHotkey) return
+    if (!window.electronAPI?.onToggleRecordingHotkey || perfState.needsOnboarding || settingsOpen) return
     return window.electronAPI.onToggleRecordingHotkey(() => {
       handleReturnToDock()
     })
-  }, [handleReturnToDock])
+  }, [handleReturnToDock, perfState.needsOnboarding, settingsOpen])
 
   const commandActions = useMemo<CommandAction[]>(() => {
     const isNormal = perfState.mode === 'normal'
@@ -406,28 +436,30 @@ export default function App() {
                   ? `RecStudio v${updateBanner.version || 'Update'} ready`
                   : updateBanner.phase === 'downloading'
                   ? `Downloading v${updateBanner.version || 'update'}…`
+                  : updateBanner.phase === 'error'
+                  ? 'Update error'
                   : `RecStudio v${updateBanner.version} is available`}
               </div>
-              <div className="text-[11px] text-[#EBEBF5]/55 mt-0.5">
+              <div className="text-[11px] text-[#EBEBF5]/55 mt-0.5 truncate">
                 {updateBanner.phase === 'downloaded'
                   ? 'Restart RecStudio to finish installing the update.'
                   : updateBanner.phase === 'downloading'
                   ? `${updateBanner.percent}% downloaded`
+                  : updateBanner.phase === 'error'
+                  ? updateBanner.errorMessage || 'Failed to download update.'
                   : 'A newer release is ready from GitHub.'}
               </div>
             </div>
-            {updateBanner.phase !== 'downloading' && (
-              <button
-                type="button"
-                onClick={() =>
-                  setUpdateBanner((prev) => (prev ? { ...prev, dismissed: true } : null))
-                }
-                title="Dismiss"
-                className="text-[#EBEBF5]/45 hover:text-white p-0.5 shrink-0"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() =>
+                setUpdateBanner((prev) => (prev ? { ...prev, dismissed: true } : null))
+              }
+              title="Dismiss"
+              className="text-[#EBEBF5]/45 hover:text-white p-0.5 shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
 
           {updateBanner.phase === 'downloading' ? (
@@ -440,7 +472,19 @@ export default function App() {
           ) : updateBanner.phase === 'downloaded' ? (
             <button
               type="button"
-              onClick={() => window.electronAPI?.installUpdate?.()}
+              onClick={() => {
+                window.electronAPI?.installUpdate?.()?.catch((err) => {
+                  setUpdateBanner((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          phase: 'error',
+                          errorMessage: err instanceof Error ? err.message : 'Failed to install update.',
+                        }
+                      : null
+                  )
+                })
+              }}
               className="w-full py-1.5 px-3 rounded-xl bg-[#30D158] hover:bg-[#34D85E] text-[#051B0B] text-[11.5px] font-semibold flex items-center justify-center gap-1.5 transition-colors"
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -449,11 +493,23 @@ export default function App() {
           ) : (
             <button
               type="button"
-              onClick={() => window.electronAPI?.downloadUpdate?.()}
+              onClick={() => {
+                window.electronAPI?.downloadUpdate?.()?.catch((err) => {
+                  setUpdateBanner((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          phase: 'error',
+                          errorMessage: err instanceof Error ? err.message : 'Download failed.',
+                        }
+                      : null
+                  )
+                })
+              }}
               className="w-full py-1.5 px-3 rounded-xl bg-[#2580FF] hover:bg-[#3A8EFF] text-white text-[11.5px] font-semibold flex items-center justify-center gap-1.5 transition-colors"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Download</span>
+              <span>{updateBanner.phase === 'error' ? 'Retry' : 'Download'}</span>
             </button>
           )}
         </div>

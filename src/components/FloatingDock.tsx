@@ -116,6 +116,7 @@ export default function FloatingDock() {
   // Webcam popover live preview state
   const [cams, setCams] = useState<CamEntry[]>([])
   const [camPreviewReady, setCamPreviewReady] = useState(false)
+  const [camPreviewError, setCamPreviewError] = useState<string | null>(null)
   const camPreviewVideoRef = useRef<HTMLVideoElement | null>(null)
   const camPreviewStreamRef = useRef<MediaStream | null>(null)
 
@@ -137,7 +138,15 @@ export default function FloatingDock() {
   }, [])
   const [teleprompterOpen, setTeleprompterOpen] = useState(false)
   const [annotateActive, setAnnotateActive] = useState(false)
-  const [performanceMode, setPerformanceMode] = useState<'normal' | 'advanced'>('advanced')
+  const [performanceMode, setPerformanceMode] = useState<'normal' | 'advanced'>(() => {
+    try {
+      const c = localStorage.getItem('recstudio_perf_mode_cache')
+      if (c === 'advanced' || c === 'normal') return c
+    } catch {
+      // ignore
+    }
+    return 'normal'
+  })
   const isNormalMode = performanceMode === 'normal'
 
   useEffect(() => {
@@ -449,13 +458,18 @@ export default function FloatingDock() {
 
         // Only open a live preview stream when webcam is actually enabled/selected
         if (!webcamEnabled) {
+          setCamPreviewError(null)
           stopCamPreview()
           return
         }
 
         const targetId = webcamDeviceId || entries[0]?.deviceId || ''
-        if (!targetId) return
+        if (!targetId) {
+          setCamPreviewError('No camera detected')
+          return
+        }
 
+        setCamPreviewError(null)
         stopCamPreview()
         const stream = await navigator.mediaDevices.getUserMedia({
           video: { deviceId: { exact: targetId }, width: { ideal: 640 }, height: { ideal: 360 } },
@@ -470,8 +484,12 @@ export default function FloatingDock() {
           camPreviewVideoRef.current.srcObject = stream
           camPreviewVideoRef.current.play().catch(() => {})
         }
-      } catch {
-        // camera busy or denied
+      } catch (err) {
+        if (!cancelled) {
+          const msg = err instanceof Error ? err.message : 'Camera busy or permission denied'
+          setCamPreviewError(msg || 'Camera unavailable')
+          setCamPreviewReady(false)
+        }
       }
     }
 
@@ -618,7 +636,7 @@ export default function FloatingDock() {
   useEffect(() => {
     if (state !== 'recording') return
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() === 'm') {
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'm') {
         e.preventDefault()
         dropMarker()
         setMarkerFlash(true)
@@ -998,8 +1016,12 @@ export default function FloatingDock() {
                   }`}
                 />
                 {!camPreviewReady && (
-                  <span className="absolute text-[11px] text-[#EBEBF5]/40">
-                    {cams.length === 0 ? 'No camera detected' : 'Starting camera…'}
+                  <span className="absolute px-3 text-center text-[11px] text-[#EBEBF5]/45">
+                    {camPreviewError
+                      ? `Camera unavailable (${camPreviewError})`
+                      : cams.length === 0
+                      ? 'No camera detected'
+                      : 'Starting camera…'}
                   </span>
                 )}
               </div>

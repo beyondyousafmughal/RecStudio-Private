@@ -146,7 +146,13 @@ function cleanupStaleTempArtifacts(): void {
     const tmpRoot = os.tmpdir()
     const cutoff = Date.now() - 2 * 60 * 60 * 1000
     for (const entry of fs.readdirSync(tmpRoot, { withFileTypes: true })) {
-      if (!entry.name.startsWith('recstudio_asr_') && !entry.name.startsWith('recodely_asr_')) continue
+      if (
+        !entry.name.startsWith('recstudio_asr_') &&
+        !entry.name.startsWith('recodely_asr_') &&
+        !entry.name.startsWith('recstudio_groq_')
+      ) {
+        continue
+      }
       const fullPath = path.join(tmpRoot, entry.name)
       try {
         const st = fs.statSync(fullPath)
@@ -181,6 +187,7 @@ let dockWindow: BrowserWindow | null = null
 let pickerWindow: BrowserWindow | null = null
 let hudWindow: BrowserWindow | null = null
 let teleprompterWindow: BrowserWindow | null = null
+let teleprompterWantedOpen = false
 let annotateWindow: BrowserWindow | null = null
 let isAnnotating = false
 let tray: Tray | null = null
@@ -462,6 +469,31 @@ function applyAppBehaviorSettings(prefs?: Record<string, unknown> | null) {
   } catch {
     // ignore
   }
+  if (app.isPackaged && updaterInitialized) {
+    try {
+      autoUpdater.autoDownload = cfg.autoDownloadUpdates !== false
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function sendStudioNavigate(payload: {
+  view: 'library' | 'editor' | 'settings'
+  videoPath?: string
+  eventsPath?: string
+}) {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  if (mainWindow.webContents.isLoading()) {
+    const targetWin = mainWindow
+    targetWin.webContents.once('did-finish-load', () => {
+      if (!targetWin.isDestroyed()) {
+        safeSend(targetWin, 'studio:navigate', payload)
+      }
+    })
+  } else {
+    safeSend(mainWindow, 'studio:navigate', payload)
+  }
 }
 
 function showAndFocusWindow() {
@@ -577,6 +609,12 @@ function showDockWindow() {
     createDockWindow()
     return
   }
+  dockIgnoreMouseState = true
+  try {
+    dockWindow.setIgnoreMouseEvents(true, { forward: true })
+  } catch {
+    // ignore
+  }
   dockWindow.show()
   dockWindow.setAlwaysOnTop(true, 'screen-saver')
   dockWindow.focus()
@@ -680,7 +718,7 @@ function updateTrayState() {
       label: `Open ${APP_NAME} Library`,
       click: () => {
         showAndFocusWindow()
-        safeSend(mainWindow, 'studio:navigate', { view: 'library' })
+        sendStudioNavigate({ view: 'library' })
         if (dockWindow && !dockWindow.isDestroyed()) dockWindow.hide()
       },
     },
@@ -688,7 +726,7 @@ function updateTrayState() {
       label: 'Settings',
       click: () => {
         showAndFocusWindow()
-        safeSend(mainWindow, 'studio:navigate', { view: 'settings' })
+        sendStudioNavigate({ view: 'settings' })
         if (dockWindow && !dockWindow.isDestroyed()) dockWindow.hide()
       },
     },
@@ -1170,8 +1208,12 @@ function startMouseTracker(fromDock = false): Promise<void> {
       })
       trackChildProcess(mouseTracker)
 
+      let stdoutRemainder = ''
       mouseTracker.stdout?.on('data', (data: Buffer) => {
-        const lines = data.toString().split('\n').filter(Boolean)
+        stdoutRemainder += data.toString()
+        const parts = stdoutRemainder.split('\n')
+        stdoutRemainder = parts.pop() ?? ''
+        const lines = parts.filter(Boolean)
         for (const line of lines) {
           try {
             const ev = JSON.parse(line.trim())
@@ -1342,6 +1384,7 @@ function createHudWindow() {
   hudWindow.setAlwaysOnTop(true, 'screen-saver')
 
   hudWindow.once('ready-to-show', () => {
+    if (!isRecordingActive) return
     hudWindow?.showInactive()
   })
 
@@ -1383,16 +1426,19 @@ function broadcastTeleprompterState(open: boolean) {
 function toggleTeleprompterWindow(): boolean {
   if (teleprompterWindow && !teleprompterWindow.isDestroyed()) {
     if (teleprompterWindow.isVisible()) {
+      teleprompterWantedOpen = false
       teleprompterWindow.hide()
       broadcastTeleprompterState(false)
       return false
     }
+    teleprompterWantedOpen = true
     teleprompterWindow.show()
     teleprompterWindow.setAlwaysOnTop(true, 'screen-saver')
     broadcastTeleprompterState(true)
     return true
   }
 
+  teleprompterWantedOpen = true
   const workArea = screen.getPrimaryDisplay().workArea
   const w = 520
   const h = 280
@@ -1431,12 +1477,14 @@ function toggleTeleprompterWindow(): boolean {
   teleprompterWindow.setAlwaysOnTop(true, 'screen-saver')
 
   teleprompterWindow.once('ready-to-show', () => {
+    if (!teleprompterWantedOpen) return
     teleprompterWindow?.show()
     teleprompterWindow?.setAlwaysOnTop(true, 'screen-saver')
     broadcastTeleprompterState(true)
   })
 
   teleprompterWindow.on('closed', () => {
+    teleprompterWantedOpen = false
     teleprompterWindow = null
     broadcastTeleprompterState(false)
   })
@@ -1452,6 +1500,7 @@ function toggleTeleprompterWindow(): boolean {
 }
 
 function closeTeleprompterWindow(destroy = false) {
+  teleprompterWantedOpen = false
   try {
     if (teleprompterWindow && !teleprompterWindow.isDestroyed()) {
       if (destroy || isQuitting) {
@@ -1578,6 +1627,7 @@ function ensureAnnotateWindow(): BrowserWindow {
 
   annotateWindow.once('ready-to-show', () => {
     if (!annotateWindow || annotateWindow.isDestroyed()) return
+    if (!isRecordingActive && !isAnnotating) return
     annotateWindow.showInactive()
     annotateWindow.setAlwaysOnTop(true, 'screen-saver')
     if (isAnnotating) {
@@ -1947,9 +1997,11 @@ function createWindow() {
       event.preventDefault()
       safeSend(mainWindow, 'studio:before-hide-to-dock')
       setTimeout(() => {
+        if (isQuitting) return
         if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.hide()
         }
+        if (isRecordingActive) return
         if (dockWindow && !dockWindow.isDestroyed()) {
           dockWindow.setContentProtection(false)
         }
@@ -2030,6 +2082,9 @@ function registerLocalMediaProtocol() {
       }
 
       const stat = fs.statSync(filePath)
+      if (!stat.isFile()) {
+        return new Response('File not found', { status: 404 })
+      }
       const fileSize = stat.size
       const ext = path.extname(filePath).toLowerCase()
       const mimeType =
@@ -2046,12 +2101,20 @@ function registerLocalMediaProtocol() {
       const rangeHeader = request.headers.get('range')
       if (rangeHeader) {
         const match = /bytes=(\d*)-(\d*)/.exec(rangeHeader)
-        const start = match?.[1] ? parseInt(match[1], 10) : 0
-        const end = match?.[2]
-          ? Math.min(fileSize - 1, parseInt(match[2], 10))
-          : fileSize - 1
+        const rawStart = match?.[1] ?? ''
+        const rawEnd = match?.[2] ?? ''
+        let start = 0
+        let end = fileSize - 1
+        if (!rawStart && rawEnd) {
+          const suffixLen = parseInt(rawEnd, 10)
+          start = Number.isFinite(suffixLen) ? Math.max(0, fileSize - suffixLen) : 0
+          end = fileSize - 1
+        } else {
+          start = rawStart ? parseInt(rawStart, 10) : 0
+          end = rawEnd ? Math.min(fileSize - 1, parseInt(rawEnd, 10)) : fileSize - 1
+        }
 
-        if (start >= fileSize || end < start) {
+        if (fileSize <= 0 || !Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= fileSize || end < start) {
           return new Response(null, {
             status: 416,
             headers: { 'Content-Range': `bytes */${fileSize}` },
@@ -2335,7 +2398,14 @@ public class WinPicker {
       int h = r.Bottom - r.Top;
       if (w < 48 || h < 48) return true;
 
-      string escaped = title.Replace("\\\\", "\\\\\\\\").Replace("\\"", "\\\\\\"").Replace("\\r", " ").Replace("\\n", " ");
+      var sbEsc = new StringBuilder(title.Length);
+      foreach (char ch in title) {
+        if (ch == '\\\\') sbEsc.Append("\\\\\\\\");
+        else if (ch == '"') sbEsc.Append("\\\\\\"");
+        else if (ch < ' ') sbEsc.Append(' ');
+        else sbEsc.Append(ch);
+      }
+      string escaped = sbEsc.ToString();
       if (!first) sbJson.Append(",");
       first = false;
       sbJson.Append("{\\"hwnd\\":\\"" + hWnd.ToInt64().ToString() + "\\",\\"title\\":\\"" + escaped + "\\",\\"x\\":" + r.Left + ",\\"y\\":" + r.Top + ",\\"w\\":" + w + ",\\"h\\":" + h + "}");
@@ -2391,12 +2461,17 @@ public class WinPicker {
 // ── IPC handlers ──────────────────────────────────────────────────────────────
 
 // Window controls
-ipcMain.handle('window:minimize', () => mainWindow?.minimize())
-ipcMain.handle('window:maximize', () => {
-  if (mainWindow?.isMaximized()) mainWindow.unmaximize()
-  else mainWindow?.maximize()
+ipcMain.handle('window:minimize', () => {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.minimize()
 })
-ipcMain.handle('window:close', () => mainWindow?.close())
+ipcMain.handle('window:maximize', () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  if (mainWindow.isMaximized()) mainWindow.unmaximize()
+  else mainWindow.maximize()
+})
+ipcMain.handle('window:close', () => {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close()
+})
 
 // Floating Dock & Studio navigation
 let dockIgnoreMouseState = true
@@ -2422,12 +2497,12 @@ ipcMain.handle('dock:close', () => {
 
 ipcMain.handle('studio:openLibrary', () => {
   if (!mainWindow || mainWindow.isDestroyed()) createWindow()
-  if (mainWindow && !mainWindow.isMaximized()) {
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isMaximized()) {
     mainWindow.setSize(1120, 760, true)
     mainWindow.center()
   }
   showAndFocusWindow()
-  safeSend(mainWindow, 'studio:navigate', { view: 'library' })
+  sendStudioNavigate({ view: 'library' })
   if (dockWindow && !dockWindow.isDestroyed()) {
     dockWindow.hide()
   }
@@ -3294,7 +3369,7 @@ ipcMain.handle(
       }
     } else {
       createHudWindow()
-      if (mainWindow && !mainWindow.isMinimized()) {
+      if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isMinimized()) {
         mainWindow.minimize()
       }
     }
@@ -3340,7 +3415,7 @@ ipcMain.handle(
     const startTime =
       recordingStartTime > 0
         ? Math.max(0, Date.now() - recordingStartTime - totalPausedMs)
-        : 0
+        : Date.now()
     const endTime = item.mode === 'fade' ? startTime + 3000 : null
     if (isRecordingActive) {
       liveAnnotations.push({
@@ -3465,8 +3540,7 @@ ipcMain.handle('recorder:setPaused', async (_e, paused: boolean) => {
 // Drop Highlight Marker (M) at the current recording timestamp
 ipcMain.handle('recorder:dropMarker', () => {
   if (!isRecordingActive) return { ok: false, ts: 0 }
-  const effectiveNow = isRecordingPaused ? pauseStartedAt : Date.now()
-  const ts = Math.max(0, effectiveNow - recordingStartTime - totalPausedMs)
+  const ts = Math.round(getCurrentRecordingClockMs())
   mouseEvents.push({ type: 'marker', ts })
   return { ok: true, ts }
 })
@@ -4048,7 +4122,8 @@ function setupAutoUpdater() {
   if (updaterInitialized || !app.isPackaged) return
   updaterInitialized = true
 
-  autoUpdater.autoDownload = false
+  const cfg = readAppSettingsSync()
+  autoUpdater.autoDownload = cfg?.autoDownloadUpdates !== false
   autoUpdater.autoInstallOnAppQuit = true
 
   autoUpdater.on('checking-for-update', () => {
@@ -4392,12 +4467,16 @@ ipcMain.handle('recordings:list', async () => {
         // ignore missing or malformed project json
       }
 
-      let hasThumb = false
-      try {
-        await fs.promises.access(thumbPath)
-        hasThumb = true
-      } catch {
-        hasThumb = false
+      const primaryThumbPath = path.join(primaryDir, '.thumbs', `${baseName}.jpg`)
+      let resolvedThumbPath: string | null = null
+      for (const candidateThumb of [thumbPath, primaryThumbPath]) {
+        try {
+          await fs.promises.access(candidateThumb)
+          resolvedThumbPath = candidateThumb
+          break
+        } catch {
+          // ignore missing thumb
+        }
       }
 
       items.push({
@@ -4407,7 +4486,7 @@ ipcMain.handle('recordings:list', async () => {
         eventsPath,
         camPath,
         videoUrl: toMediaUrl(videoPath),
-        thumbnailUrl: hasThumb ? toMediaUrl(thumbPath) : null,
+        thumbnailUrl: resolvedThumbPath ? toMediaUrl(resolvedThumbPath) : null,
         folder: dir,
         createdAtMs: stat.birthtimeMs || stat.mtimeMs,
         lastEditedMs,
@@ -4423,13 +4502,25 @@ ipcMain.handle('recordings:list', async () => {
   return items
 })
 
-// List rendered .mp4 exports inside recordings/exports/ (including fallback & legacy dirs)
+// List rendered .mp4 exports inside recordings/exports/ and custom exportOutputDir
 ipcMain.handle('recordings:listExports', async () => {
   const primaryDir = getDefaultRecordingsDir()
   const fallbackDir = getFallbackRecordingsDir()
   const scanRoots = Array.from(
     new Set([primaryDir, fallbackDir, ...getLegacyFallbackRecordingsDirs()])
   )
+  const cfg = readAppSettingsSync()
+  const customExportDir =
+    typeof cfg?.exportOutputDir === 'string' && cfg.exportOutputDir.trim()
+      ? path.resolve(cfg.exportOutputDir.trim())
+      : null
+  const candidateExportDirs = Array.from(
+    new Set([
+      ...scanRoots.map((dir) => ({ exportsDir: path.join(dir, 'exports'), thumbsDir: path.join(dir, '.thumbs') })),
+      ...(customExportDir ? [{ exportsDir: customExportDir, thumbsDir: path.join(primaryDir, '.thumbs') }] : []),
+    ])
+  )
+  const seenExportDirs = new Set<string>()
   const seenExportPaths = new Set<string>()
   const toMediaUrl = (p: string) =>
     `local-media://media?path=${encodeURIComponent(p)}`
@@ -4445,11 +4536,12 @@ ipcMain.handle('recordings:listExports', async () => {
     sizeBytes: number
   }> = []
 
-  for (const dir of scanRoots) {
-    const exportsDir = path.join(dir, 'exports')
+  for (const { exportsDir, thumbsDir } of candidateExportDirs) {
+    const dirKey = path.resolve(exportsDir).toLowerCase()
+    if (seenExportDirs.has(dirKey)) continue
+    seenExportDirs.add(dirKey)
     if (!fs.existsSync(exportsDir)) continue
 
-    const thumbsDir = path.join(dir, '.thumbs')
     const primaryThumbsDir = path.join(primaryDir, '.thumbs')
     const entries = fs.readdirSync(exportsDir, { withFileTypes: true })
 
@@ -4511,12 +4603,17 @@ ipcMain.handle(
 
 // Open native file picker to import an external .mp4 / .webm into recordings/
 ipcMain.handle('recordings:import', async () => {
-  const win = mainWindow ?? BrowserWindow.getFocusedWindow() ?? undefined
-  const res = await dialog.showOpenDialog(win as BrowserWindow, {
+  const win =
+    (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null) ??
+    BrowserWindow.getFocusedWindow()
+  const dialogOpts: Electron.OpenDialogOptions = {
     title: `Import Video into ${APP_NAME} Library`,
     filters: [{ name: 'Video Files', extensions: ['mp4', 'webm'] }],
     properties: ['openFile'],
-  })
+  }
+  const res = win
+    ? await dialog.showOpenDialog(win, dialogOpts)
+    : await dialog.showOpenDialog(dialogOpts)
   if (res.canceled || !res.filePaths?.length) {
     return { ok: false as const }
   }
@@ -4539,22 +4636,19 @@ ipcMain.handle('recordings:import', async () => {
   const destVideoPath = path.join(dir, `${baseName}${ext}`)
   const destEventsPath = path.join(dir, `${baseName}_events.json`)
 
-  fs.copyFileSync(srcPath, destVideoPath)
-  fs.writeFileSync(
+  await fs.promises.copyFile(srcPath, destVideoPath)
+  await fs.promises.writeFile(
     destEventsPath,
-    JSON.stringify(
-      {
-        recordingStart: Date.now(),
-        durationMs: 0,
-        screenWidth: 1920,
-        screenHeight: 1080,
-        camPath: null,
-        displayName: origBase,
-        events: [],
-      },
-      null,
-      2
-    )
+    JSON.stringify({
+      recordingStart: Date.now(),
+      durationMs: 0,
+      screenWidth: 1920,
+      screenHeight: 1080,
+      camPath: null,
+      displayName: origBase,
+      events: [],
+    }),
+    'utf-8'
   )
 
   return {
@@ -4565,21 +4659,22 @@ ipcMain.handle('recordings:import', async () => {
   }
 })
 
-async function safeUnlinkWithRetry(target: string, retries = 8, delayMs = 80): Promise<void> {
+async function safeUnlinkWithRetry(target: string, retries = 8, delayMs = 80): Promise<boolean> {
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
       await fs.promises.unlink(target)
-      return
+      return true
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code
-      if (code === 'ENOENT') return
+      if (code === 'ENOENT') return true
       if ((code === 'EBUSY' || code === 'EPERM' || code === 'EACCES') && attempt < retries) {
         await new Promise((r) => setTimeout(r, delayMs * (attempt + 1)))
         continue
       }
-      return
+      return false
     }
   }
+  return false
 }
 
 // Delete a recording (or export) and its associated telemetry, webcam & thumbnail files
@@ -4592,13 +4687,29 @@ ipcMain.handle(
     const primaryDir = path.resolve(getDefaultRecordingsDir())
     const fallbackDir = path.resolve(getFallbackRecordingsDir())
     const legacyDirs = getLegacyFallbackRecordingsDirs().map((d) => path.resolve(d))
-    const uniqueDirs = Array.from(new Set([primaryDir, fallbackDir, ...legacyDirs]))
+    const cfg = readAppSettingsSync()
+    const customExportDir =
+      typeof cfg?.exportOutputDir === 'string' && cfg.exportOutputDir.trim()
+        ? path.resolve(cfg.exportOutputDir.trim())
+        : null
+    const uniqueDirs = Array.from(
+      new Set([
+        primaryDir,
+        fallbackDir,
+        ...legacyDirs,
+        ...(customExportDir ? [customExportDir] : []),
+      ])
+    )
     const allowedRoots = uniqueDirs.map((root) =>
       process.platform === 'win32' ? root.toLowerCase() : root
     )
     const isAllowedPath = (resolved: string) => {
       const cmp = process.platform === 'win32' ? resolved.toLowerCase() : resolved
       return allowedRoots.some((root) => cmp === root || cmp.startsWith(root + path.sep))
+    }
+
+    if (!videoPath || !isAllowedPath(path.resolve(videoPath))) {
+      return { ok: false }
     }
 
     const targets: string[] = []
@@ -4609,13 +4720,14 @@ ipcMain.handle(
       targets.push(resolved)
     }
 
+    const primaryResolved = path.resolve(videoPath)
     queueDelete(videoPath)
     queueDelete(eventsPath)
     queueDelete(camPath)
 
     if (videoPath) {
       const base = path.basename(videoPath, path.extname(videoPath))
-      queueDelete(videoPath.replace(/\.(webm|mp4)$/i, '_project.json'))
+      queueDelete(getCompanionProjectPath(videoPath))
       for (const root of uniqueDirs) {
         const thumbsDir = path.join(root, '.thumbs')
         queueDelete(path.join(thumbsDir, `${base}.jpg`))
@@ -4623,14 +4735,17 @@ ipcMain.handle(
       }
     }
 
-    await Promise.all(targets.map((t) => safeUnlinkWithRetry(t)))
-    return { ok: true }
+    const results = await Promise.all(targets.map((t) => safeUnlinkWithRetry(t)))
+    const primaryIdx = targets.indexOf(primaryResolved)
+    const primaryDeleted = primaryIdx >= 0 ? results[primaryIdx] : !fs.existsSync(primaryResolved)
+    return { ok: Boolean(primaryDeleted) }
   }
 )
 
 // Companion rec_<timestamp>_project.json auto-save & restore
 function getCompanionProjectPath(videoPath: string): string {
-  return videoPath.replace(/\.(webm|mp4)$/i, '_project.json')
+  const replaced = videoPath.replace(/\.(webm|mp4)$/i, '_project.json')
+  return replaced.endsWith('_project.json') ? replaced : `${videoPath}_project.json`
 }
 
 ipcMain.handle(
@@ -4750,13 +4865,25 @@ function extractAudioPcmWithFfmpeg(
       )
       trackChildProcess(proc)
       const chunks: Buffer[] = []
+      let settled = false
+      const finish = (buf: Buffer) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timeoutId)
+        resolve(buf)
+      }
+      const timeoutId = setTimeout(() => {
+        terminateChildProcess(proc, true)
+        finish(Buffer.alloc(0))
+      }, 120000)
+
       proc.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk))
-      proc.on('error', () => resolve(Buffer.alloc(0)))
+      proc.on('error', () => finish(Buffer.alloc(0)))
       proc.on('close', (code) => {
         if (code === 0 && chunks.length > 0) {
-          resolve(Buffer.concat(chunks))
+          finish(Buffer.concat(chunks))
         } else {
-          resolve(Buffer.alloc(0))
+          finish(Buffer.alloc(0))
         }
       })
     } catch {
@@ -4801,7 +4928,7 @@ ipcMain.handle('editor:extractAudioPcm', async (_e, videoPath: string) => {
     const pcm = await extractAudioPcmWithFfmpeg(videoPath, sampleRate, channels)
     if (pcm.length < 4) return null
     return {
-      pcm: new Uint8Array(pcm),
+      pcm: new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength),
       sampleRate,
       channels,
     }
@@ -4844,7 +4971,7 @@ ipcMain.handle('music:loadPcm', async (_e, filePath: string) => {
     const pcm = await extractAudioPcmWithFfmpeg(filePath, sampleRate, channels)
     if (pcm.length < 4) return null
     return {
-      pcm: new Uint8Array(pcm),
+      pcm: new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength),
       sampleRate,
       channels,
     }
@@ -4865,7 +4992,7 @@ ipcMain.handle('music:readCachedLoop', async (_e, presetId: string) => {
     const wavPath = path.join(getStudioLoopsDir(), `${safeId}.wav`)
     if (!fs.existsSync(wavPath)) return null
     const wav = fs.readFileSync(wavPath)
-    return new Uint8Array(wav)
+    return new Uint8Array(wav.buffer, wav.byteOffset, wav.byteLength)
   } catch {
     return null
   }
@@ -5481,7 +5608,7 @@ ipcMain.handle(
         const form = new globalThis.FormData()
         form.append(
           'file',
-          new globalThis.Blob([new Uint8Array(fileBytes)], { type: 'audio/mpeg' }),
+          new globalThis.Blob([new Uint8Array(fileBytes.buffer, fileBytes.byteOffset, fileBytes.byteLength)], { type: 'audio/mpeg' }),
           path.basename(chunkPath)
         )
         form.append('model', resolvedModel)
@@ -5497,13 +5624,21 @@ ipcMain.handle(
           form.append('language', resolvedLanguage)
         }
 
-        const resp = await globalThis.fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
-          },
-          body: form,
-        })
+        const fetchAbort = new AbortController()
+        const fetchTimeout = setTimeout(() => fetchAbort.abort(), 90000)
+        let resp: Response
+        try {
+          resp = await globalThis.fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${apiKey}`,
+            },
+            body: form,
+            signal: fetchAbort.signal,
+          })
+        } finally {
+          clearTimeout(fetchTimeout)
+        }
 
         if (!resp.ok) {
           let apiMsg = ''
@@ -6439,7 +6574,7 @@ ipcMain.handle('export:cancel', async () => {
 
 // Resize window cleanly when entering/leaving Editor mode
 ipcMain.handle('window:setMode', (_e, mode: 'recorder' | 'editor') => {
-  if (!mainWindow) return
+  if (!mainWindow || mainWindow.isDestroyed()) return
   if (mainWindow.isMaximized()) return
   if (mode === 'editor') {
     const [w, h] = mainWindow.getSize()

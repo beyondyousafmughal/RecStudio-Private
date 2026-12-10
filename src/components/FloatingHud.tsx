@@ -24,7 +24,15 @@ export default function FloatingHud() {
   const [teleprompterOpen, setTeleprompterOpen] = useState(false)
   const [annotateActive, setAnnotateActive] = useState(false)
   const [fullCamActive, setFullCamActive] = useState(false)
-  const [performanceMode, setPerformanceMode] = useState<'normal' | 'advanced'>('advanced')
+  const [performanceMode, setPerformanceMode] = useState<'normal' | 'advanced'>(() => {
+    try {
+      const c = localStorage.getItem('recstudio_perf_mode_cache')
+      if (c === 'advanced' || c === 'normal') return c
+    } catch {
+      // ignore
+    }
+    return 'normal'
+  })
   const isNormalMode = performanceMode === 'normal'
 
   useEffect(() => {
@@ -87,7 +95,7 @@ export default function FloatingHud() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() === 'm') {
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'm') {
         e.preventDefault()
         triggerMarker()
       }

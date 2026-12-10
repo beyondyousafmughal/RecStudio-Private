@@ -211,15 +211,62 @@ export function extractMiniWaveformBars(buffer: AudioBuffer, barCount = 48): num
   return bars.map((v) => Math.max(0.14, Math.min(1, v / peak)))
 }
 
+function readFourCC(bytes: Uint8Array, offset: number): string {
+  return String.fromCharCode(
+    bytes[offset] ?? 0,
+    bytes[offset + 1] ?? 0,
+    bytes[offset + 2] ?? 0,
+    bytes[offset + 3] ?? 0
+  )
+}
+
 function parsePcmWavIntoAudioBuffer(
   ctx: BaseAudioContext,
   wavBytes: Uint8Array
 ): AudioBuffer | null {
-  if (wavBytes.byteLength <= 44) return null
+  if (wavBytes.byteLength < 44) return null
+  if (readFourCC(wavBytes, 0) !== 'RIFF' || readFourCC(wavBytes, 8) !== 'WAVE') {
+    return null
+  }
   const view = new DataView(wavBytes.buffer, wavBytes.byteOffset, wavBytes.byteLength)
-  const channels = view.getUint16(22, true) || 2
-  const sampleRate = view.getUint32(24, true) || 48000
-  const pcm = wavBytes.subarray(44)
+  let channels = 0
+  let sampleRate = 0
+  let dataOffset = -1
+  let dataSize = 0
+
+  let offset = 12
+  while (offset + 8 <= wavBytes.byteLength) {
+    const chunkId = readFourCC(wavBytes, offset)
+    const chunkSize = view.getUint32(offset + 4, true)
+    const chunkDataStart = offset + 8
+    if (chunkDataStart > wavBytes.byteLength) break
+
+    if (chunkId === 'fmt ' && chunkSize >= 16 && chunkDataStart + 16 <= wavBytes.byteLength) {
+      channels = view.getUint16(chunkDataStart + 2, true)
+      sampleRate = view.getUint32(chunkDataStart + 4, true)
+    } else if (chunkId === 'data') {
+      dataOffset = chunkDataStart
+      dataSize = chunkSize
+      break
+    }
+
+    const paddedSize = chunkSize + (chunkSize & 1)
+    if (paddedSize <= 0) break
+    offset = chunkDataStart + paddedSize
+  }
+
+  if (
+    dataOffset < 0 ||
+    channels <= 0 ||
+    sampleRate <= 0 ||
+    !Number.isFinite(channels) ||
+    !Number.isFinite(sampleRate)
+  ) {
+    return null
+  }
+  const clampedEnd = Math.min(wavBytes.byteLength, dataOffset + dataSize)
+  if (clampedEnd <= dataOffset) return null
+  const pcm = wavBytes.subarray(dataOffset, clampedEnd)
   return pcmBytesToAudioBuffer(ctx, pcm, sampleRate, channels)
 }
 
@@ -339,11 +386,14 @@ export function evaluateMusicGainAtOutputTime(
   editedDurationMs: number,
   duckCurve: SpeechDuckCurve
 ): number {
-  const startMs = Math.max(0, config.startOffsetMs || 0)
-  const endMs = Math.max(
-    startMs + 100,
-    Math.min(editedDurationMs, config.endOffsetMs ?? editedDurationMs)
-  )
+  if (!Number.isFinite(outMs) || !Number.isFinite(editedDurationMs) || editedDurationMs <= 0) {
+    return 0
+  }
+  const startMs = Math.max(0, Number.isFinite(config.startOffsetMs) ? config.startOffsetMs : 0)
+  const rawEnd = config.endOffsetMs !== undefined && Number.isFinite(config.endOffsetMs)
+    ? config.endOffsetMs
+    : editedDurationMs
+  const endMs = Math.max(startMs + 100, Math.min(editedDurationMs, rawEnd))
   if (outMs < startMs || outMs > endMs) return 0
 
   const spanMs = endMs - startMs
@@ -359,14 +409,23 @@ export function evaluateMusicGainAtOutputTime(
   }
 
   let duckMult = 1.0
-  if (config.autoDuck && duckCurve.gains.length > 0) {
-    const exact = outMs / duckCurve.stepMs
+  if (
+    config.autoDuck &&
+    duckCurve.gains.length > 0 &&
+    Number.isFinite(duckCurve.stepMs) &&
+    duckCurve.stepMs > 0
+  ) {
+    const exact = Math.max(0, outMs / duckCurve.stepMs)
     const i0 = Math.max(0, Math.min(duckCurve.gains.length - 1, Math.floor(exact)))
     const i1 = Math.max(0, Math.min(duckCurve.gains.length - 1, i0 + 1))
     const t = Math.max(0, Math.min(1, exact - i0))
-    duckMult = duckCurve.gains[i0] * (1 - t) + duckCurve.gains[i1] * t
+    const g0 = Number.isFinite(duckCurve.gains[i0]) ? duckCurve.gains[i0] : 1
+    const g1 = Number.isFinite(duckCurve.gains[i1]) ? duckCurve.gains[i1] : 1
+    duckMult = g0 * (1 - t) + g1 * t
   }
 
-  const master = Math.max(0, Math.min(1, (config.volume ?? 22) / 100))
-  return Math.max(0, master * Math.max(0, fadeMult) * duckMult)
+  const vol = Number.isFinite(config.volume) ? config.volume : 22
+  const master = Math.max(0, Math.min(1, vol / 100))
+  const out = master * Math.max(0, fadeMult) * Math.max(0, duckMult)
+  return Number.isFinite(out) ? Math.max(0, out) : 0
 }

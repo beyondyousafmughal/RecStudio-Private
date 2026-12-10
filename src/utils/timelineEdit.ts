@@ -153,13 +153,13 @@ export function detectSilenceCutsFromRms(
     if (silent && runStartW === null) {
       runStartW = w
     } else if (!silent && runStartW !== null) {
-      const startMs = runStartW * safeWinMs + 150
-      const endMs = w * safeWinMs - 150
+      const startMs = Math.max(0, runStartW * safeWinMs + 150)
+      const endMs = Math.min(totalDurationMs, w * safeWinMs - 150)
       if (endMs - startMs >= minSilenceMs) {
         cuts.push({
           id: `silence-${cuts.length}`,
-          startMs: Math.max(0, startMs),
-          endMs: Math.min(totalDurationMs, endMs),
+          startMs,
+          endMs,
           reason: 'silence',
         })
       }
@@ -168,12 +168,12 @@ export function detectSilenceCutsFromRms(
   }
 
   if (runStartW !== null) {
-    const startMs = runStartW * safeWinMs + 150
+    const startMs = Math.max(0, runStartW * safeWinMs + 150)
     const endMs = Math.min(totalDurationMs, rmsWindows.length * safeWinMs)
     if (endMs - startMs >= minSilenceMs) {
       cuts.push({
         id: `silence-${cuts.length}`,
-        startMs: Math.max(0, startMs),
+        startMs,
         endMs,
         reason: 'silence',
       })
@@ -211,6 +211,7 @@ export function detectSilenceCutsFromAudio(
   const clickGuardMs = options?.clickGuardMs ?? 350
 
   const sampleRate = audio.sampleRate
+  if (!Number.isFinite(sampleRate) || sampleRate <= 0) return []
   const windowSamples = Math.max(1, Math.floor(sampleRate * 0.05)) // 50ms windows
   const ch0 = audio.getChannelData(0)
   const ch1 = audio.numberOfChannels > 1 ? audio.getChannelData(1) : null
@@ -242,13 +243,13 @@ export function detectSilenceCutsFromAudio(
     if (silent && runStartW === null) {
       runStartW = w
     } else if (!silent && runStartW !== null) {
-      const startMs = runStartW * 50 + 150
-      const endMs = w * 50 - 150
+      const startMs = Math.max(0, runStartW * 50 + 150)
+      const endMs = Math.min(totalDurationMs, w * 50 - 150)
       if (endMs - startMs >= minSilenceMs) {
         cuts.push({
           id: `silence-${cuts.length}`,
-          startMs: Math.max(0, startMs),
-          endMs: Math.min(totalDurationMs, endMs),
+          startMs,
+          endMs,
           reason: 'silence',
         })
       }
@@ -257,12 +258,12 @@ export function detectSilenceCutsFromAudio(
   }
 
   if (runStartW !== null) {
-    const startMs = runStartW * 50 + 150
+    const startMs = Math.max(0, runStartW * 50 + 150)
     const endMs = Math.min(totalDurationMs, numWindows * 50)
     if (endMs - startMs >= minSilenceMs) {
       cuts.push({
         id: `silence-${cuts.length}`,
-        startMs: Math.max(0, startMs),
+        startMs,
         endMs,
         reason: 'silence',
       })
@@ -308,10 +309,10 @@ export function buildEditedTimeline(
   extraSplitsMs: number[] = [],
   freezeFrames: FreezeFrameItem[] = []
 ): { segments: EditedSegment[]; editedDurationMs: number } {
-  const safeDur =
-    Number.isFinite(totalDurationMs) && totalDurationMs > 0
-      ? Math.max(100, totalDurationMs)
-      : 100
+  if (!Number.isFinite(totalDurationMs) || totalDurationMs <= 0) {
+    return { segments: [], editedDurationMs: 0 }
+  }
+  const safeDur = Math.max(100, totalDurationMs)
   const safeCuts = Array.isArray(cuts) ? cuts : []
   const safeSpeeds = Array.isArray(speedRanges) ? speedRanges : []
   const safeFreezes = [...(Array.isArray(freezeFrames) ? freezeFrames : [])]
@@ -378,6 +379,25 @@ export function buildEditedTimeline(
   }
 
   for (const interval of kept) {
+    // Emit any freeze frames anchored at the start boundary of this kept interval (e.g. right after a cut)
+    for (const f of safeFreezes) {
+      if (!emittedFreezeIds.has(f.id) && Math.abs(f.sourceMs - interval.startMs) <= 5) {
+        emittedFreezeIds.add(f.id)
+        const dur = Math.max(100, f.durationMs)
+        segments.push({
+          srcStartMs: f.sourceMs,
+          srcEndMs: f.sourceMs,
+          speed: 1,
+          outStartMs: outCursor,
+          outEndMs: outCursor + dur,
+          isFreeze: true,
+          freezeId: f.id,
+          slowZoomDrift: f.slowZoomDrift,
+        })
+        outCursor += dur
+      }
+    }
+
     const pts = [interval.startMs]
     for (const p of splitPts) {
       if (p > interval.startMs && p < interval.endMs) {
@@ -465,10 +485,11 @@ export function outputTimeToSourceTime(
   freezeProgress: number
   slowZoomDrift?: boolean
 } {
+  const safeOutMs = Number.isFinite(outMs) ? Math.max(0, outMs) : 0
   if (segments.length === 0) {
-    return { srcMs: outMs, speed: 1, isFreeze: false, freezeProgress: 0 }
+    return { srcMs: safeOutMs, speed: 1, isFreeze: false, freezeProgress: 0 }
   }
-  if (outMs <= segments[0].outStartMs) {
+  if (safeOutMs <= segments[0].outStartMs) {
     const first = segments[0]
     return {
       srcMs: first.srcStartMs,
@@ -480,7 +501,7 @@ export function outputTimeToSourceTime(
     }
   }
   for (const seg of segments) {
-    if (outMs <= seg.outEndMs) {
+    if (safeOutMs <= seg.outEndMs) {
       if (seg.isFreeze) {
         const span = Math.max(1, seg.outEndMs - seg.outStartMs)
         return {
@@ -488,11 +509,11 @@ export function outputTimeToSourceTime(
           speed: 1,
           isFreeze: true,
           freezeId: seg.freezeId,
-          freezeProgress: Math.max(0, Math.min(1, (outMs - seg.outStartMs) / span)),
+          freezeProgress: Math.max(0, Math.min(1, (safeOutMs - seg.outStartMs) / span)),
           slowZoomDrift: seg.slowZoomDrift,
         }
       }
-      const delta = Math.max(0, outMs - seg.outStartMs)
+      const delta = Math.max(0, safeOutMs - seg.outStartMs)
       return {
         srcMs: Math.min(seg.srcEndMs, seg.srcStartMs + delta * seg.speed),
         speed: seg.speed,

@@ -628,6 +628,26 @@ function EditorSidebar({
   onAddFullCamAtPlayhead,
   performanceMode = 'advanced',
 }: EditorSidebarProps) {
+  const settingsRef = useRef(settings)
+  settingsRef.current = settings
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const exportedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const presetToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const transcribeUnsubRef = useRef<(() => void) | null>(null)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
+      if (exportedTimerRef.current) clearTimeout(exportedTimerRef.current)
+      if (presetToastTimerRef.current) clearTimeout(presetToastTimerRef.current)
+      transcribeUnsubRef.current?.()
+      transcribeUnsubRef.current = null
+    }
+  }, [])
+
   const isNormalMode = performanceMode === 'normal'
   const [activeTab, setActiveTab] = useState<InspectorTab>(() =>
     performanceMode === 'normal' ? 'camera' : 'scene'
@@ -704,20 +724,31 @@ function EditorSidebar({
   const handleTranscribeExternalMedia = async () => {
     if (externalTranscribing || transcribing || !window.electronAPI?.selectTranscribeMediaFile) return
     setExternalError(null)
-    const picked = await window.electronAPI.selectTranscribeMediaFile()
-    if (!picked) return
+    let picked: { filePath: string; fileName: string } | null = null
+    try {
+      picked = await window.electronAPI.selectTranscribeMediaFile()
+    } catch (err) {
+      if (mountedRef.current) {
+        setExternalError(err instanceof Error ? err.message : 'Could not select media file.')
+      }
+      return
+    }
+    if (!picked || !mountedRef.current) return
 
     setExternalTranscribing(true)
     setExternalProgress({ pct: 6, stage: 'Extracting audio...' })
+    transcribeUnsubRef.current?.()
     const offProg = window.electronAPI.onTranscribeProgress?.((p) => {
-      setExternalProgress(p)
+      if (mountedRef.current) setExternalProgress(p)
     })
+    transcribeUnsubRef.current = offProg ?? null
     try {
       const res = await window.electronAPI.runGroqTranscribe({
         filePath: picked.filePath,
         model: groqModel,
         language: groqLanguage,
       })
+      if (!mountedRef.current) return
       if (res?.ok && Array.isArray(res.segments)) {
         setExternalTranscript({
           fileName: picked.fileName,
@@ -729,10 +760,15 @@ function EditorSidebar({
         setExternalError(res?.error || 'Transcription failed.')
       }
     } catch (err) {
-      setExternalError(err instanceof Error ? err.message : 'Transcription failed.')
+      if (mountedRef.current) {
+        setExternalError(err instanceof Error ? err.message : 'Transcription failed.')
+      }
     } finally {
       offProg?.()
-      setExternalTranscribing(false)
+      if (transcribeUnsubRef.current === offProg) {
+        transcribeUnsubRef.current = null
+      }
+      if (mountedRef.current) setExternalTranscribing(false)
     }
   }
 
@@ -740,8 +776,12 @@ function EditorSidebar({
     if (!text.trim()) return
     try {
       await navigator.clipboard.writeText(text)
+      if (!mountedRef.current) return
       setCopiedNotice(target)
-      setTimeout(() => setCopiedNotice((cur) => (cur === target ? null : cur)), 1600)
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
+      copiedTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setCopiedNotice((cur) => (cur === target ? null : cur))
+      }, 1600)
     } catch {
       // ignore clipboard failures
     }
@@ -753,13 +793,30 @@ function EditorSidebar({
     extension: 'srt' | 'txt'
   ) => {
     if (!content.trim() || !window.electronAPI?.exportTranscriptFile) return
-    const res = await window.electronAPI.exportTranscriptFile({ content, defaultName, extension })
-    if (res?.ok) {
-      setExportedNotice(`Exported .${extension.toUpperCase()}`)
-      setTimeout(() => setExportedNotice(null), 2000)
+    try {
+      const res = await window.electronAPI.exportTranscriptFile({ content, defaultName, extension })
+      if (!mountedRef.current) return
+      if (res?.ok) {
+        setExportedNotice(`Exported .${extension.toUpperCase()}`)
+        if (exportedTimerRef.current) clearTimeout(exportedTimerRef.current)
+        exportedTimerRef.current = setTimeout(() => {
+          if (mountedRef.current) setExportedNotice(null)
+        }, 2000)
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setExternalError(err instanceof Error ? err.message : 'Failed to export transcript.')
+      }
     }
   }
-  const isMobileMode = isMobileAspectRatio(settings.aspectRatio)
+  const activeDims = resolveCanvasDimensions(
+    settings.aspectRatio,
+    undefined,
+    settings.customWidth,
+    settings.customHeight
+  )
+  const isMobileMode =
+    isMobileAspectRatio(settings.aspectRatio) || activeDims.height > activeDims.width
 
   const showBg = settings.showBackground !== false
 
@@ -844,28 +901,66 @@ function EditorSidebar({
 
   const handleUploadImage = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
+    e.target.value = ''
     if (!file) return
+    if (file.size > 15 * 1024 * 1024) {
+      setExternalError('Background image exceeds 15 MB limit.')
+      return
+    }
     const reader = new FileReader()
+    reader.onerror = () => {
+      if (mountedRef.current) setExternalError('Could not read background image file.')
+    }
     reader.onload = () => {
-      if (typeof reader.result === 'string') {
+      if (!mountedRef.current || typeof reader.result !== 'string') return
+      const dataUrl = reader.result
+      const applyBgUrl = (finalUrl: string) => {
+        if (!mountedRef.current) return
         onChange({
-          ...settings,
+          ...settingsRef.current,
           bgType: 'image',
           backgroundId: 'custom',
-          customImageUrl: reader.result,
+          customImageUrl: finalUrl,
         })
         setBgCategory('wallpaper')
       }
+      // Downscale oversized images so localStorage & canvas stay responsive
+      const img = new Image()
+      img.onload = () => {
+        const maxDim = 2560
+        if (img.naturalWidth > maxDim || img.naturalHeight > maxDim) {
+          const scale = Math.min(maxDim / img.naturalWidth, maxDim / img.naturalHeight)
+          const canvas = document.createElement('canvas')
+          canvas.width = Math.max(1, Math.round(img.naturalWidth * scale))
+          canvas.height = Math.max(1, Math.round(img.naturalHeight * scale))
+          const ctx = canvas.getContext('2d')
+          if (ctx) {
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+            const scaled = canvas.toDataURL('image/jpeg', 0.9)
+            canvas.width = 0
+            canvas.height = 0
+            applyBgUrl(scaled)
+            return
+          }
+          canvas.width = 0
+          canvas.height = 0
+        }
+        applyBgUrl(dataUrl)
+      }
+      img.onerror = () => applyBgUrl(dataUrl)
+      img.src = dataUrl
     }
     reader.readAsDataURL(file)
-    e.target.value = ''
   }
 
   const handleSavePreset = () => {
     if (saveBrandPresetToStorage(settings)) {
       setSavedPresetExists(true)
       setPresetSavedToast(true)
-      setTimeout(() => setPresetSavedToast(false), 1800)
+      if (presetToastTimerRef.current) clearTimeout(presetToastTimerRef.current)
+      presetToastTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setPresetSavedToast(false)
+      }, 1800)
     }
   }
 
@@ -3784,6 +3879,9 @@ function EditorSidebar({
                             type="text"
                             dir={effectiveDir}
                             value={cap.text}
+                            onClick={(e) => e.stopPropagation()}
+                            onMouseDown={(e) => e.stopPropagation()}
+                            onPointerDown={(e) => e.stopPropagation()}
                             onChange={(e) => {
                               const txt = e.target.value
                               onUpdateCaption?.(

@@ -727,6 +727,12 @@ export function saveBrandPresetToStorage(settings: EditorSettings): boolean {
     const payload: Partial<EditorSettings> = {
       advancedEnabled: normalizeAdvancedEnabled(settings.advancedEnabled),
       aspectRatio: settings.aspectRatio,
+      ...(typeof settings.customWidth === 'number' && Number.isFinite(settings.customWidth)
+        ? { customWidth: ensureEvenDimension(settings.customWidth) }
+        : {}),
+      ...(typeof settings.customHeight === 'number' && Number.isFinite(settings.customHeight)
+        ? { customHeight: ensureEvenDimension(settings.customHeight) }
+        : {}),
       crop: normalizeSourceCrop(settings.crop),
       autoZoom: settings.autoZoom,
       autoZoomOnClicks: settings.autoZoomOnClicks,
@@ -827,7 +833,6 @@ export function loadBrandPresetFromStorage(): Partial<EditorSettings> | null {
     if (!parsed || typeof parsed !== 'object') return null
     const p = parsed as Record<string, unknown>
     return {
-      ...DEFAULT_EDITOR_SETTINGS,
       ...(p.advancedEnabled && typeof p.advancedEnabled === 'object'
         ? { advancedEnabled: normalizeAdvancedEnabled(p.advancedEnabled as Partial<AdvancedEnabledState>) }
         : {}),
@@ -902,14 +907,16 @@ export function loadBrandPresetFromStorage(): Partial<EditorSettings> | null {
       ...(typeof p.webcamSize === 'number' && Number.isFinite(p.webcamSize)
         ? { webcamSize: Math.max(120, Math.min(340, p.webcamSize)) }
         : {}),
-      ...(typeof p.webcamCorner === 'string' ? { webcamCorner: p.webcamCorner as WebcamCorner } : {}),
+      ...(typeof p.webcamCorner === 'string' && isWebcamCornerPreset(p.webcamCorner)
+        ? { webcamCorner: p.webcamCorner }
+        : {}),
       ...(typeof p.webcamAnchor === 'string' &&
       ['top-left', 'top-right', 'bottom-left', 'bottom-right', 'left', 'right', 'bottom', 'custom'].includes(
         p.webcamAnchor
       )
         ? { webcamAnchor: p.webcamAnchor as WebcamAnchor }
-        : typeof p.webcamCorner === 'string'
-        ? { webcamAnchor: p.webcamCorner as WebcamCorner }
+        : typeof p.webcamCorner === 'string' && isWebcamCornerPreset(p.webcamCorner)
+        ? { webcamAnchor: p.webcamCorner }
         : {}),
       ...(typeof p.camX === 'number' && Number.isFinite(p.camX)
         ? { camX: clamp(p.camX, 0, 1) }
@@ -961,8 +968,8 @@ export function loadBrandPresetFromStorage(): Partial<EditorSettings> | null {
                 : p.watermarkText,
           }
         : {}),
-      ...(typeof p.watermarkCorner === 'string'
-        ? { watermarkCorner: p.watermarkCorner as WebcamCorner }
+      ...(typeof p.watermarkCorner === 'string' && isWebcamCornerPreset(p.watermarkCorner)
+        ? { watermarkCorner: p.watermarkCorner }
         : {}),
       ...(typeof p.customCursorEnabled === 'boolean'
         ? { customCursorEnabled: p.customCursorEnabled }
@@ -1026,7 +1033,12 @@ export function loadBrandPresetFromStorage(): Partial<EditorSettings> | null {
         ? { windowFrameEnabled: p.windowFrameEnabled }
         : {}),
       ...(typeof p.windowFrameTitle === 'string'
-        ? { windowFrameTitle: p.windowFrameTitle }
+        ? {
+            windowFrameTitle:
+              p.windowFrameTitle.trim().toLowerCase() === 'recodely studio'
+                ? APP_STUDIO_TITLE
+                : p.windowFrameTitle,
+          }
         : {}),
       ...(typeof p.dynamicTiltEnabled === 'boolean'
         ? { dynamicTiltEnabled: p.dynamicTiltEnabled }
@@ -1060,6 +1072,9 @@ export function loadBrandPresetFromStorage(): Partial<EditorSettings> | null {
       ...(typeof p.webcamGlowColor === 'string' ? { webcamGlowColor: p.webcamGlowColor } : {}),
       ...(typeof p.frameAudioGlow === 'boolean'
         ? { frameAudioGlow: p.frameAudioGlow }
+        : {}),
+      ...(p.captionDirection === 'auto' || p.captionDirection === 'ltr' || p.captionDirection === 'rtl'
+        ? { captionDirection: p.captionDirection }
         : {}),
     }
   } catch {
@@ -1319,14 +1334,16 @@ export function extractClickPoints(
   const events = Array.isArray(telemetry?.events) ? telemetry.events : []
   if (events.length === 0) return []
 
+  const safeFallbackW = Number.isFinite(fallbackWidth) && fallbackWidth > 0 ? fallbackWidth : 1920
+  const safeFallbackH = Number.isFinite(fallbackHeight) && fallbackHeight > 0 ? fallbackHeight : 1080
   const refW =
     telemetry?.screenWidth && Number.isFinite(telemetry.screenWidth) && telemetry.screenWidth > 0
       ? telemetry.screenWidth
-      : fallbackWidth
+      : safeFallbackW
   const refH =
     telemetry?.screenHeight && Number.isFinite(telemetry.screenHeight) && telemetry.screenHeight > 0
       ? telemetry.screenHeight
-      : fallbackHeight
+      : safeFallbackH
 
   const clicks = events
     .filter(
@@ -1397,14 +1414,16 @@ export function extractScrollNavEvents(
   const events = Array.isArray(telemetry?.events) ? telemetry.events : []
   if (events.length === 0) return []
 
+  const safeFallbackW = Number.isFinite(fallbackWidth) && fallbackWidth > 0 ? fallbackWidth : 1920
+  const safeFallbackH = Number.isFinite(fallbackHeight) && fallbackHeight > 0 ? fallbackHeight : 1080
   const refW =
     telemetry?.screenWidth && Number.isFinite(telemetry.screenWidth) && telemetry.screenWidth > 0
       ? telemetry.screenWidth
-      : fallbackWidth
+      : safeFallbackW
   const refH =
     telemetry?.screenHeight && Number.isFinite(telemetry.screenHeight) && telemetry.screenHeight > 0
       ? telemetry.screenHeight
-      : fallbackHeight
+      : safeFallbackH
 
   const raw = events
     .filter(
@@ -1481,7 +1500,7 @@ export function evaluateCursorWithActivity(
   idleMs: number
   hasData: boolean
 } {
-  if (samples.length === 0) {
+  if (samples.length === 0 || !Number.isFinite(timeMs)) {
     return { normX: 0.5, normY: 0.5, vxPerSec: 0, vyPerSec: 0, idleMs: 99999, hasData: false }
   }
 
@@ -1491,9 +1510,18 @@ export function evaluateCursorWithActivity(
   const vxPerSec = (cur.normX - prev.normX) / (dtLookbackMs / 1000)
   const vyPerSec = (cur.normY - prev.normY) / (dtLookbackMs / 1000)
 
+  // Binary search for latest sample with ts <= timeMs
+  let lo = 0
+  let hi = samples.length - 1
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1
+    if (samples[mid].ts <= timeMs) lo = mid
+    else hi = mid - 1
+  }
+
   // Find latest movement (> 0.0022 normalized delta) or click before timeMs
   let lastActiveTs = samples[0].ts
-  for (let i = samples.length - 1; i >= 0; i--) {
+  for (let i = lo; i >= 0; i--) {
     const s = samples[i]
     if (s.ts > timeMs) continue
     if (Math.hypot(s.normX - cur.normX, s.normY - cur.normY) > 0.0022) {
@@ -1536,14 +1564,16 @@ export function extractCursorSamples(
   const events = Array.isArray(telemetry?.events) ? telemetry.events : []
   if (events.length === 0) return []
 
+  const safeFallbackW = Number.isFinite(fallbackWidth) && fallbackWidth > 0 ? fallbackWidth : 1920
+  const safeFallbackH = Number.isFinite(fallbackHeight) && fallbackHeight > 0 ? fallbackHeight : 1080
   const refW =
     telemetry?.screenWidth && Number.isFinite(telemetry.screenWidth) && telemetry.screenWidth > 0
       ? telemetry.screenWidth
-      : fallbackWidth
+      : safeFallbackW
   const refH =
     telemetry?.screenHeight && Number.isFinite(telemetry.screenHeight) && telemetry.screenHeight > 0
       ? telemetry.screenHeight
-      : fallbackHeight
+      : safeFallbackH
 
   const raw: Array<CursorSample & { isClick: boolean }> = events
     .filter(
@@ -1587,10 +1617,14 @@ export function extractCursorSamples(
   if (strength >= 0.55) {
     const hoverThresh = 0.002 + strength * 0.0045
     let anchor = filtered[0]
+    let cPtr = 0
     for (let i = 1; i < filtered.length - 1; i++) {
       const cur = filtered[i]
+      while (cPtr < clickTimestamps.length && clickTimestamps[cPtr] < cur.ts - 36) {
+        cPtr++
+      }
       const nearClick =
-        cur.isClick || clickTimestamps.some((cts) => Math.abs(cts - cur.ts) <= 36)
+        cur.isClick || (cPtr < clickTimestamps.length && Math.abs(clickTimestamps[cPtr] - cur.ts) <= 36)
       if (nearClick) {
         anchor = cur
         continue
@@ -1608,10 +1642,15 @@ export function extractCursorSamples(
   // Adaptive 5-tap straight-path Gaussian smoothing (Cinematic) vs responsive 3-tap (Focused)
   const smoothed: CursorSample[] = new Array(filtered.length)
   const useFiveTap = strength >= 0.6 && filtered.length >= 5
+  let cPtrSmooth = 0
   for (let i = 0; i < filtered.length; i++) {
     const cur = filtered[i]
+    while (cPtrSmooth < clickTimestamps.length && clickTimestamps[cPtrSmooth] < cur.ts - 24) {
+      cPtrSmooth++
+    }
     const nearClick =
-      cur.isClick || clickTimestamps.some((cts) => Math.abs(cts - cur.ts) <= 24)
+      cur.isClick ||
+      (cPtrSmooth < clickTimestamps.length && Math.abs(clickTimestamps[cPtrSmooth] - cur.ts) <= 24)
     if (nearClick || i === 0 || i === filtered.length - 1) {
       smoothed[i] = { ts: cur.ts, normX: cur.normX, normY: cur.normY }
       continue
@@ -1989,14 +2028,17 @@ export function computeSourceCropNorm(
 
   const effW = vw * boxW
   const effH = vh * boxH
+  const safeAspect = Number.isFinite(frameAspect) && frameAspect > 0 ? frameAspect : effW / Math.max(1, effH)
 
-  // Match effective cropped height first, derive width from target frameAspect
-  let sh = effH / scale
-  let sw = sh * frameAspect
-  if (sw > effW) {
-    sw = effW / scale
-    sh = sw / frameAspect
+  // Compute cover-fit base rectangle inside cropped source bounds before applying zoom scale
+  let baseSh = effH
+  let baseSw = baseSh * safeAspect
+  if (baseSw > effW) {
+    baseSw = effW
+    baseSh = baseSw / safeAspect
   }
+  const sw = baseSw / scale
+  const sh = baseSh / scale
 
   const normSw = clamp(sw / vw, 0.05, boxW)
   const normSh = clamp(sh / vh, 0.05, boxH)
@@ -2040,6 +2082,17 @@ function getSegmentPeakTarget(
   }
 }
 
+function getSegmentEffBounds(seg: ZoomSegment): { effInEnd: number; effOutStart: number } {
+  const span = Math.max(120, seg.outEndMs - seg.inStartMs)
+  const rawInDur = Math.max(1, seg.holdStartMs - seg.inStartMs)
+  const rawOutDur = Math.max(1, seg.outEndMs - seg.holdEndMs)
+  const effInEnd =
+    rawInDur + rawOutDur > span * 0.9 ? seg.inStartMs + span * 0.34 : seg.holdStartMs
+  const effOutStart =
+    rawInDur + rawOutDur > span * 0.9 ? seg.outEndMs - span * 0.38 : seg.holdEndMs
+  return { effInEnd, effOutStart }
+}
+
 function evaluateSingleSegmentCamera(
   seg: ZoomSegment,
   timeMs: number,
@@ -2051,13 +2104,7 @@ function evaluateSingleSegmentCamera(
     return { cam: { scale: 1, focusX: 0.5, focusY: 0.5 }, inProgress: 0 }
   }
 
-  const span = Math.max(120, seg.outEndMs - seg.inStartMs)
-  const rawInDur = Math.max(1, seg.holdStartMs - seg.inStartMs)
-  const rawOutDur = Math.max(1, seg.outEndMs - seg.holdEndMs)
-  const effInEnd =
-    rawInDur + rawOutDur > span * 0.9 ? seg.inStartMs + span * 0.34 : seg.holdStartMs
-  const effOutStart =
-    rawInDur + rawOutDur > span * 0.9 ? seg.outEndMs - span * 0.38 : seg.holdEndMs
+  const { effInEnd, effOutStart } = getSegmentEffBounds(seg)
 
   let zoomProgress = 1
   let inProgress = 1
@@ -2098,13 +2145,20 @@ export function evaluateCameraAtTime(
 
   // Smooth continuous bridge mode ("Connect Zooms")
   if (connectZooms) {
-    const ordered = [...segments].sort((a, b) => a.inStartMs - b.inStartMs)
+    let isSorted = true
+    for (let i = 1; i < segments.length; i++) {
+      if (segments[i].inStartMs < segments[i - 1].inStartMs) {
+        isSorted = false
+        break
+      }
+    }
+    const ordered = isSorted ? segments : [...segments].sort((a, b) => a.inStartMs - b.inStartMs)
     for (let i = 0; i < ordered.length - 1; i++) {
       const a = ordered[i]
       const b = ordered[i + 1]
       if (b.inStartMs - a.outEndMs <= CONNECT_ZOOMS_MAX_GAP_MS) {
-        const bridgeStart = a.holdEndMs
-        const bridgeEnd = Math.max(bridgeStart + 40, b.holdStartMs)
+        const bridgeStart = getSegmentEffBounds(a).effOutStart
+        const bridgeEnd = Math.max(bridgeStart + 40, getSegmentEffBounds(b).effInEnd)
         if (timeMs >= bridgeStart && timeMs <= bridgeEnd) {
           const peakA = getSegmentPeakTarget(a, zoomStrength)
           const peakB = getSegmentPeakTarget(b, zoomStrength)
@@ -2136,6 +2190,7 @@ export function evaluateCameraAtTime(
     return evaluateSingleSegmentCamera(active[0], timeMs, zoomStrength, easeStyle).cam
   }
 
+  active.sort((a, b) => a.inStartMs - b.inStartMs)
   // Smooth blend when a subsequent block starts while previous block is easing out
   const prevSeg = active[active.length - 2]
   const nextSeg = active[active.length - 1]
@@ -2155,8 +2210,10 @@ export function stepSpringCamera(
   dtSeconds: number,
   smoothness = 1.0
 ): CameraState {
-  const dt = clamp(dtSeconds, 0.001, 0.1)
-  const mult = clamp(smoothness, 0.5, 2.0)
+  const safeDt = Number.isFinite(dtSeconds) ? dtSeconds : 1 / 60
+  const safeSmooth = Number.isFinite(smoothness) ? smoothness : 1.0
+  const dt = clamp(safeDt, 0.001, 0.1)
+  const mult = clamp(safeSmooth, 0.5, 2.0)
   // Smooth sub-pixel floating-point spring damping without snap thresholds
   const factor = 1 - Math.exp((-22 / mult) * dt)
 
@@ -2441,7 +2498,8 @@ export function stepWebcamPosition(
   target: { x: number; y: number },
   dtSeconds: number
 ): { x: number; y: number } {
-  const dt = clamp(dtSeconds, 0.001, 0.1)
+  const safeDt = Number.isFinite(dtSeconds) ? dtSeconds : 1 / 60
+  const dt = clamp(safeDt, 0.001, 0.1)
   const factor = 1 - Math.exp(-11 * dt)
   return {
     x: current.x + (target.x - current.x) * factor,

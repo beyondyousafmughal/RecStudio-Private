@@ -5,6 +5,7 @@ interface ErrorBoundaryProps {
   children: React.ReactNode
   title?: string
   onBack?: () => void
+  windowMode?: string
 }
 
 interface ErrorBoundaryState {
@@ -33,6 +34,42 @@ export default class ErrorBoundary extends React.Component<
   componentDidCatch(error: Error, info: React.ErrorInfo) {
     console.error(`[${APP_NAME} ErrorBoundary]`, error, info.componentStack)
     this.setState({ componentStack: info.componentStack ?? null })
+    if (this.props.windowMode === 'dock') {
+      try {
+        window.electronAPI?.setDockIgnoreMouse?.(false)
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private get isOverlayWindow(): boolean {
+    const m = this.props.windowMode
+    return m === 'dock' || m === 'hud' || m === 'teleprompter' || m === 'annotate' || m === 'picker'
+  }
+
+  handleCloseOverlay = () => {
+    try {
+      if (this.props.windowMode === 'picker') {
+        window.electronAPI?.completeVisualPicker?.(null)
+        return
+      }
+      if (this.props.windowMode === 'annotate') {
+        window.electronAPI?.toggleAnnotation?.()
+        return
+      }
+      if (this.props.windowMode === 'teleprompter') {
+        window.electronAPI?.toggleTeleprompter?.()
+        return
+      }
+      window.close()
+    } catch {
+      try {
+        window.close()
+      } catch {
+        // ignore
+      }
+    }
   }
 
   handleBackToRecorder = () => {
@@ -56,9 +93,10 @@ export default class ErrorBoundary extends React.Component<
 
     const message = this.state.error?.message || 'An unexpected rendering error occurred.'
     const stack = this.state.error?.stack || this.state.componentStack || ''
+    const isOverlay = this.isOverlayWindow
 
     return (
-      <div className="studio-light-root min-h-screen w-screen flex items-center justify-center p-6 bg-surface-900 text-slate-100">
+      <div className="studio-light-root h-screen w-screen overflow-y-auto flex items-center justify-center p-6 bg-surface-900 text-slate-100">
         <div className="w-full max-w-lg glass rounded-2xl p-6 border border-red-500/30 bg-surface-800/90 shadow-2xl space-y-4">
           <div className="flex items-start gap-3">
             <div className="w-10 h-10 rounded-xl bg-red-500/20 text-red-400 flex items-center justify-center shrink-0">
@@ -88,10 +126,10 @@ export default class ErrorBoundary extends React.Component<
               Reload App
             </button>
             <button
-              onClick={this.handleBackToRecorder}
+              onClick={isOverlay ? this.handleCloseOverlay : this.handleBackToRecorder}
               className="px-4 py-2 rounded-lg text-xs font-semibold text-white bg-brand-600 hover:bg-brand-500 transition-colors"
             >
-              Back to Recorder
+              {isOverlay ? 'Close Overlay' : 'Back to Recorder'}
             </button>
           </div>
         </div>

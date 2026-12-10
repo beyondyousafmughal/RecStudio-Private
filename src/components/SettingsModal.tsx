@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Activity,
   AlertTriangle,
@@ -11,7 +11,6 @@ import {
   EyeOff,
   FolderOpen,
   Gauge,
-  Globe,
   Info,
   KeyRound,
   Keyboard,
@@ -27,7 +26,6 @@ import {
 import { MOTION_PRESET_CONFIGS, MotionPresetId } from '../utils/autoZoom'
 import { APP_HANDLE, APP_NAME } from '../constants/brand'
 import {
-  AppLanguage,
   AppThemeMode,
   StudioPreferences,
   deriveProfileInitials,
@@ -328,7 +326,20 @@ export default function SettingsModal({
   })
   const [pendingModeSwitch, setPendingModeSwitch] = useState<'normal' | 'advanced' | null>(null)
   const [restartingForMode, setRestartingForMode] = useState(false)
+  const [modeSwitchError, setModeSwitchError] = useState<string | null>(null)
+  const mountedRef = useRef(true)
+  const permsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const groqStatusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const isNormalMode = perfInfo.mode === 'normal'
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (permsTimerRef.current) clearTimeout(permsTimerRef.current)
+      if (groqStatusTimerRef.current) clearTimeout(groqStatusTimerRef.current)
+    }
+  }, [])
 
   useEffect(() => {
     setPerfInfo((prev) =>
@@ -476,12 +487,21 @@ export default function SettingsModal({
       setMicPerm(nextMic)
       setCamPerm(nextCam)
     } finally {
-      setTimeout(() => setCheckingPerms(false), 260)
+      if (permsTimerRef.current) clearTimeout(permsTimerRef.current)
+      permsTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setCheckingPerms(false)
+      }, 260)
     }
   }, [])
 
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      setPendingModeSwitch(null)
+      setModeSwitchError(null)
+      setReleaseNotesOpen(false)
+      setPermHelperOpen(false)
+      return
+    }
     setActiveTab(performanceMode === 'normal' && initialTab === 'motion' ? 'general' : initialTab)
     setPrefs(loadStudioPreferences())
     refreshStorageInfo()
@@ -557,21 +577,32 @@ export default function SettingsModal({
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
-        if (releaseNotesOpen) setReleaseNotesOpen(false)
-        else if (permHelperOpen) setPermHelperOpen(false)
-        else onClose()
+        if (pendingModeSwitch) {
+          if (!restartingForMode) {
+            setPendingModeSwitch(null)
+            setModeSwitchError(null)
+          }
+        } else if (releaseNotesOpen) {
+          setReleaseNotesOpen(false)
+        } else if (permHelperOpen) {
+          setPermHelperOpen(false)
+        } else {
+          onClose()
+        }
       }
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [open, releaseNotesOpen, permHelperOpen, onClose])
+  }, [open, pendingModeSwitch, restartingForMode, releaseNotesOpen, permHelperOpen, onClose])
 
   if (!open) return null
 
   const updatePrefs = (patch: Partial<StudioPreferences>) => {
-    const next = { ...prefs, ...patch }
-    setPrefs(next)
-    saveStudioPreferences(next)
+    setPrefs((prev) => {
+      const next = { ...prev, ...patch }
+      saveStudioPreferences(next)
+      return next
+    })
   }
 
   // General Actions
@@ -627,10 +658,13 @@ export default function SettingsModal({
       } else {
         setUpdateStatusText(`App is up to date (v${appInfo.appVersion}).`)
       }
-    } catch {
-      setUpdateStatusText(`App is up to date (v${appInfo.appVersion}).`)
+    } catch (err) {
+      if (mountedRef.current) {
+        const msg = err instanceof Error ? err.message : 'Unable to reach update server.'
+        setUpdateStatusText(`Update check failed: ${msg}`)
+      }
     } finally {
-      setCheckingUpdates(false)
+      if (mountedRef.current) setCheckingUpdates(false)
     }
   }
 
@@ -652,18 +686,28 @@ export default function SettingsModal({
   const handleSaveGroqSettings = async () => {
     if (!window.electronAPI?.saveGroqConfig) return
     const trimmed = groqApiKey.trim()
-    const res = await window.electronAPI.saveGroqConfig({
-      apiKey: trimmed,
-      model: groqModel,
-    })
-    if (res?.ok) {
-      setGroqApiKey(trimmed)
-      setSavedGroqApiKey(trimmed)
-      setGroqSaveStatus(trimmed ? 'Saved' : 'Cleared')
-      window.dispatchEvent(new Event('recstudio:groq-config-updated'))
-      setTimeout(() => setGroqSaveStatus(null), 1800)
-    } else {
-      setGroqSaveStatus(res?.error || 'Failed to save')
+    try {
+      const res = await window.electronAPI.saveGroqConfig({
+        apiKey: trimmed,
+        model: groqModel,
+      })
+      if (!mountedRef.current) return
+      if (res?.ok) {
+        setGroqApiKey(trimmed)
+        setSavedGroqApiKey(trimmed)
+        setGroqSaveStatus(trimmed ? 'Saved' : 'Cleared')
+        window.dispatchEvent(new Event('recstudio:groq-config-updated'))
+        if (groqStatusTimerRef.current) clearTimeout(groqStatusTimerRef.current)
+        groqStatusTimerRef.current = setTimeout(() => {
+          if (mountedRef.current) setGroqSaveStatus(null)
+        }, 1800)
+      } else {
+        setGroqSaveStatus(res?.error || 'Failed to save')
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setGroqSaveStatus(err instanceof Error ? err.message : 'Failed to save API key')
+      }
     }
   }
 
@@ -689,12 +733,22 @@ export default function SettingsModal({
   const handleConfirmPerformanceModeSwitch = async () => {
     if (!pendingModeSwitch || restartingForMode) return
     setRestartingForMode(true)
+    setModeSwitchError(null)
     try {
-      await window.electronAPI?.setPerformanceMode?.(pendingModeSwitch, true)
+      const res = await window.electronAPI?.setPerformanceMode?.(pendingModeSwitch, true)
+      if (res && (res as { ok?: boolean }).ok === false) {
+        setModeSwitchError('Could not switch Performance Mode. Please try again.')
+        return
+      }
+      if (!mountedRef.current) return
       setPerfInfo((prev) => ({ ...prev, mode: pendingModeSwitch }))
       setPendingModeSwitch(null)
+    } catch (err) {
+      if (mountedRef.current) {
+        setModeSwitchError(err instanceof Error ? err.message : 'Failed to switch Performance Mode.')
+      }
     } finally {
-      setRestartingForMode(false)
+      if (mountedRef.current) setRestartingForMode(false)
     }
   }
 
@@ -809,31 +863,6 @@ export default function SettingsModal({
                       selected={prefs.themeMode === 'system'}
                       onSelect={() => handleSelectTheme('system')}
                     />
-                  </div>
-                </div>
-
-                <div className="px-4 py-3.5 flex items-center justify-between gap-4">
-                  <div>
-                    <div className="text-[13.5px] font-medium text-white">Language</div>
-                    <div className="text-[11.5px] text-[#EBEBF5]/48 mt-0.5">
-                      Choose the language used throughout the app.
-                    </div>
-                  </div>
-                  <div className="relative flex items-center">
-                    <Globe className="w-3.5 h-3.5 text-[#60A5FA] absolute left-2.5 pointer-events-none" />
-                    <select
-                      value={prefs.language}
-                      onChange={(e) => updatePrefs({ language: e.target.value as AppLanguage })}
-                      className="appearance-none bg-[#1B1B20] hover:bg-[#23232A] border border-white/[0.1] rounded-xl pl-8 pr-7 py-1.5 text-[12px] font-medium text-white focus:outline-none focus:border-[#2580FF] cursor-pointer"
-                    >
-                      <option value="en">English</option>
-                      <option value="es">Español</option>
-                      <option value="fr">Français</option>
-                      <option value="de">Deutsch</option>
-                    </select>
-                    <span className="pointer-events-none absolute right-2.5 text-[10px] text-[#EBEBF5]/55">
-                      ⌄
-                    </span>
                   </div>
                 </div>
               </div>
@@ -1815,11 +1844,19 @@ export default function SettingsModal({
                   </span>
                 </div>
               )}
+              {modeSwitchError && (
+                <div className="rounded-xl px-3 py-2 bg-red-500/10 border border-red-500/25 text-[11.5px] text-red-300">
+                  {modeSwitchError}
+                </div>
+              )}
               <div className="flex items-center justify-end gap-2 pt-1">
                 <button
                   type="button"
                   disabled={restartingForMode}
-                  onClick={() => setPendingModeSwitch(null)}
+                  onClick={() => {
+                    setPendingModeSwitch(null)
+                    setModeSwitchError(null)
+                  }}
                   className="px-3.5 py-1.5 rounded-lg bg-[#1D1D22] hover:bg-[#27272E] border border-white/[0.08] text-[12px] font-medium text-[#EBEBF5]/85 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                 >
                   Cancel

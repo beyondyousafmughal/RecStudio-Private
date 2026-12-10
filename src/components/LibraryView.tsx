@@ -252,10 +252,20 @@ const ProjectGridCard = memo(function ProjectGridCard({
               maxLength={48}
               onChange={(e) => onRenameDraftChange(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') onCommitRename(item.id)
-                if (e.key === 'Escape') onCancelRename()
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  ;(e.currentTarget as HTMLInputElement).dataset.handled = '1'
+                  onCommitRename(item.id)
+                } else if (e.key === 'Escape') {
+                  e.preventDefault()
+                  ;(e.currentTarget as HTMLInputElement).dataset.handled = '1'
+                  onCancelRename()
+                }
               }}
-              onBlur={() => onCommitRename(item.id)}
+              onBlur={(e) => {
+                if ((e.currentTarget as HTMLInputElement).dataset.handled === '1') return
+                onCommitRename(item.id)
+              }}
               className="w-full h-6 px-2 rounded-md bg-[#19191C] border border-[#1677FF] text-[13px] font-medium text-white focus:outline-none"
             />
           ) : (
@@ -424,6 +434,9 @@ export default function LibraryView({
   const [thumbMap, setThumbMap] = useState<Record<string, string>>({})
   const [previewExport, setPreviewExport] = useState<ExportedVideoItem | null>(null)
   const previewVideoRef = useRef<HTMLVideoElement | null>(null)
+  const isMountedRef = useRef(true)
+  const attemptedThumbsRef = useRef<Set<string>>(new Set())
+  const newFolderHandledRef = useRef(false)
 
   const closePreviewExport = useCallback(() => {
     const el = previewVideoRef.current
@@ -440,7 +453,9 @@ export default function LibraryView({
   }, [])
 
   useEffect(() => {
+    isMountedRef.current = true
     return () => {
+      isMountedRef.current = false
       const el = previewVideoRef.current
       if (el) {
         try {
@@ -487,20 +502,24 @@ export default function LibraryView({
   // Queue background thumbnail extraction for any project or export without a cached JPEG thumbnail
   useEffect(() => {
     for (const p of projects) {
-      if (!p.thumbnailUrl && !thumbMap[p.id] && p.videoUrl) {
+      if (!p.thumbnailUrl && !attemptedThumbsRef.current.has(p.id) && p.videoUrl) {
+        attemptedThumbsRef.current.add(p.id)
         enqueueThumbnailExtraction(p.id, p.videoUrl, p.durationMs, (id, url) => {
+          if (!isMountedRef.current) return
           setThumbMap((prev) => (prev[id] ? prev : { ...prev, [id]: url }))
         })
       }
     }
     for (const ex of exportsList) {
-      if (!ex.thumbnailUrl && !thumbMap[ex.id] && ex.videoUrl) {
+      if (!ex.thumbnailUrl && !attemptedThumbsRef.current.has(ex.id) && ex.videoUrl) {
+        attemptedThumbsRef.current.add(ex.id)
         enqueueThumbnailExtraction(ex.id, ex.videoUrl, 2000, (id, url) => {
+          if (!isMountedRef.current) return
           setThumbMap((prev) => (prev[id] ? prev : { ...prev, [id]: url }))
         })
       }
     }
-  }, [projects, exportsList, thumbMap])
+  }, [projects, exportsList])
 
   // Close menus on outside click
   useEffect(() => {
@@ -588,8 +607,17 @@ export default function LibraryView({
       if (!q) return true
       return ex.name.toLowerCase().includes(q)
     })
-    return sortAsc ? [...list].reverse() : list
-  }, [exportsList, searchQuery, sortAsc])
+    list.sort((a, b) => {
+      let cmp = 0
+      if (sortKey === 'name') {
+        cmp = a.name.localeCompare(b.name)
+      } else {
+        cmp = b.createdAtMs - a.createdAtMs
+      }
+      return sortAsc ? -cmp : cmp
+    })
+    return list
+  }, [exportsList, searchQuery, sortKey, sortAsc])
 
   // Tiny / short <5s test recordings for 1-click Clean up
   const tinyRecordings = useMemo(
@@ -634,9 +662,21 @@ export default function LibraryView({
   const handleDeleteOne = useCallback(
     async (item: RecordingLibraryItem) => {
       setOpenMenuId(null)
-      await window.electronAPI.deleteRecording(item.videoPath, item.eventsPath, item.camPath)
-      setMetaMap(removeProjectMetaIds([item.id]))
-      await refreshLibrary()
+      try {
+        const res = await window.electronAPI.deleteRecording(
+          item.videoPath,
+          item.eventsPath,
+          item.camPath
+        )
+        if (res && res.ok === false) {
+          console.warn('[Library] Failed to delete recording:', item.videoPath)
+          return
+        }
+        setMetaMap(removeProjectMetaIds([item.id]))
+        await refreshLibrary()
+      } catch (err) {
+        console.warn('[Library] Delete recording failed:', err)
+      }
     },
     [refreshLibrary]
   )
@@ -692,11 +732,33 @@ export default function LibraryView({
   }, [])
 
   const handleBulkDelete = async () => {
-    const targets = projects.filter((p) => selectedIds.has(p.id))
-    for (const item of targets) {
-      await window.electronAPI.deleteRecording(item.videoPath, item.eventsPath, item.camPath)
+    const targets = filteredProjects.filter((p) => selectedIds.has(p.id))
+    if (targets.length === 0) return
+    if (
+      !window.confirm(
+        `Delete ${targets.length} selected recording${targets.length === 1 ? '' : 's'} permanently?`
+      )
+    ) {
+      return
     }
-    setMetaMap(removeProjectMetaIds(targets.map((t) => t.id)))
+    const deletedIds: string[] = []
+    for (const item of targets) {
+      try {
+        const res = await window.electronAPI.deleteRecording(
+          item.videoPath,
+          item.eventsPath,
+          item.camPath
+        )
+        if (!res || res.ok !== false) {
+          deletedIds.push(item.id)
+        }
+      } catch (err) {
+        console.warn('[Library] Bulk delete failed for item:', item.videoPath, err)
+      }
+    }
+    if (deletedIds.length > 0) {
+      setMetaMap(removeProjectMetaIds(deletedIds))
+    }
     setSelectedIds(new Set())
     setSelectMode(false)
     await refreshLibrary()
@@ -716,10 +778,22 @@ export default function LibraryView({
   const handleConfirmCleanup = async () => {
     setCleaningUp(true)
     try {
+      const deletedIds: string[] = []
       for (const item of tinyRecordings) {
-        await window.electronAPI.deleteRecording(item.videoPath, item.eventsPath, item.camPath)
+        try {
+          const res = await window.electronAPI.deleteRecording(
+            item.videoPath,
+            item.eventsPath,
+            item.camPath
+          )
+          if (!res || res.ok !== false) deletedIds.push(item.id)
+        } catch (err) {
+          console.warn('[Library] Cleanup delete failed for item:', item.videoPath, err)
+        }
       }
-      setMetaMap(removeProjectMetaIds(tinyRecordings.map((t) => t.id)))
+      if (deletedIds.length > 0) {
+        setMetaMap(removeProjectMetaIds(deletedIds))
+      }
       await refreshLibrary()
     } finally {
       setCleaningUp(false)
@@ -727,11 +801,23 @@ export default function LibraryView({
     }
   }
 
-  const handleDeleteExport = async (item: ExportedVideoItem) => {
-    await window.electronAPI.deleteRecording(item.filePath)
-    if (previewExport?.id === item.id) setPreviewExport(null)
-    await refreshLibrary()
-  }
+  const previewExportId = previewExport?.id ?? null
+  const handleDeleteExport = useCallback(
+    async (item: ExportedVideoItem) => {
+      try {
+        const res = await window.electronAPI.deleteRecording(item.filePath)
+        if (res && res.ok === false) {
+          console.warn('[Library] Failed to delete export:', item.filePath)
+          return
+        }
+        if (previewExportId === item.id) closePreviewExport()
+        await refreshLibrary()
+      } catch (err) {
+        console.warn('[Library] Delete export failed:', err)
+      }
+    },
+    [previewExportId, closePreviewExport, refreshLibrary]
+  )
 
   const activeFolderObj = folders.find((f) => f.id === activeFolderId) ?? null
   const sectionHeading =
@@ -767,6 +853,9 @@ export default function LibraryView({
             onClick={() => {
               setSection('home')
               setActiveFolderId(null)
+              setSelectedIds(new Set())
+              setSelectMode(false)
+              setBulkMoveOpen(false)
             }}
             className={`w-full h-9 px-3 rounded-xl text-[13px] font-medium flex items-center gap-2.5 transition-colors ${
               section === 'home'
@@ -811,6 +900,7 @@ export default function LibraryView({
             </span>
             <button
               onClick={() => {
+                newFolderHandledRef.current = false
                 setCreatingFolder(true)
                 setTimeout(() => newFolderInputRef.current?.focus(), 20)
               }}
@@ -831,13 +921,22 @@ export default function LibraryView({
                 placeholder="Folder name…"
                 onChange={(e) => setNewFolderName(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleCreateFolderSubmit()
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    newFolderHandledRef.current = true
+                    handleCreateFolderSubmit()
+                  }
                   if (e.key === 'Escape') {
+                    e.preventDefault()
+                    newFolderHandledRef.current = true
                     setCreatingFolder(false)
                     setNewFolderName('')
                   }
                 }}
-                onBlur={handleCreateFolderSubmit}
+                onBlur={() => {
+                  if (newFolderHandledRef.current) return
+                  handleCreateFolderSubmit()
+                }}
                 className="w-full h-8 px-2.5 rounded-lg bg-[#19191C] border border-[#1677FF] text-xs text-white focus:outline-none"
               />
             </div>
@@ -862,6 +961,9 @@ export default function LibraryView({
                       onClick={() => {
                         setSection('folder')
                         setActiveFolderId(f.id)
+                        setSelectedIds(new Set())
+                        setSelectMode(false)
+                        setBulkMoveOpen(false)
                       }}
                       className="flex-1 flex items-center gap-2 min-w-0 text-left text-[12.5px] font-medium"
                     >

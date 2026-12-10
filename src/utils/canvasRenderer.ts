@@ -85,8 +85,10 @@ let cachedBgKey = ''
 
 let lastValidFrameCanvas: HTMLCanvasElement | null = null
 let lastValidFrameSrc = ''
+let lastValidFrameTime = -1
 let lastValidCamFrameCanvas: HTMLCanvasElement | null = null
 let lastValidCamFrameSrc = ''
+let lastValidCamFrameTime = -1
 
 function zeroOffscreenCanvas(c: HTMLCanvasElement | null): void {
   if (c) {
@@ -97,7 +99,9 @@ function zeroOffscreenCanvas(c: HTMLCanvasElement | null): void {
 
 export function resetLastValidFrameCache() {
   lastValidFrameSrc = ''
+  lastValidFrameTime = -1
   lastValidCamFrameSrc = ''
+  lastValidCamFrameTime = -1
   zeroOffscreenCanvas(lastValidFrameCanvas)
   zeroOffscreenCanvas(lastValidCamFrameCanvas)
 }
@@ -173,20 +177,29 @@ function resolveVideoFrameSource(
 
   if (kind === 'main') {
     if (isLive && !video.seeking) {
-      if (!lastValidFrameCanvas) {
-        lastValidFrameCanvas = document.createElement('canvas')
-      }
       if (
+        !lastValidFrameCanvas ||
         lastValidFrameCanvas.width !== video.videoWidth ||
-        lastValidFrameCanvas.height !== video.videoHeight
+        lastValidFrameCanvas.height !== video.videoHeight ||
+        lastValidFrameSrc !== vSrc ||
+        Math.abs(lastValidFrameTime - video.currentTime) > 1e-4
       ) {
-        lastValidFrameCanvas.width = video.videoWidth
-        lastValidFrameCanvas.height = video.videoHeight
-      }
-      const lCtx = lastValidFrameCanvas.getContext('2d')
-      if (lCtx) {
-        lCtx.drawImage(video, 0, 0, video.videoWidth, video.videoHeight)
-        lastValidFrameSrc = vSrc
+        if (!lastValidFrameCanvas) {
+          lastValidFrameCanvas = document.createElement('canvas')
+        }
+        if (
+          lastValidFrameCanvas.width !== video.videoWidth ||
+          lastValidFrameCanvas.height !== video.videoHeight
+        ) {
+          lastValidFrameCanvas.width = video.videoWidth
+          lastValidFrameCanvas.height = video.videoHeight
+        }
+        const lCtx = lastValidFrameCanvas.getContext('2d')
+        if (lCtx) {
+          lCtx.drawImage(video, 0, 0, video.videoWidth, video.videoHeight)
+          lastValidFrameSrc = vSrc
+          lastValidFrameTime = video.currentTime
+        }
       }
       return { source: video, width: video.videoWidth, height: video.videoHeight, isLive: true }
     }
@@ -210,20 +223,29 @@ function resolveVideoFrameSource(
   }
 
   if (isLive && !video.seeking) {
-    if (!lastValidCamFrameCanvas) {
-      lastValidCamFrameCanvas = document.createElement('canvas')
-    }
     if (
+      !lastValidCamFrameCanvas ||
       lastValidCamFrameCanvas.width !== video.videoWidth ||
-      lastValidCamFrameCanvas.height !== video.videoHeight
+      lastValidCamFrameCanvas.height !== video.videoHeight ||
+      lastValidCamFrameSrc !== vSrc ||
+      Math.abs(lastValidCamFrameTime - video.currentTime) > 1e-4
     ) {
-      lastValidCamFrameCanvas.width = video.videoWidth
-      lastValidCamFrameCanvas.height = video.videoHeight
-    }
-    const cCtx = lastValidCamFrameCanvas.getContext('2d')
-    if (cCtx) {
-      cCtx.drawImage(video, 0, 0, video.videoWidth, video.videoHeight)
-      lastValidCamFrameSrc = vSrc
+      if (!lastValidCamFrameCanvas) {
+        lastValidCamFrameCanvas = document.createElement('canvas')
+      }
+      if (
+        lastValidCamFrameCanvas.width !== video.videoWidth ||
+        lastValidCamFrameCanvas.height !== video.videoHeight
+      ) {
+        lastValidCamFrameCanvas.width = video.videoWidth
+        lastValidCamFrameCanvas.height = video.videoHeight
+      }
+      const cCtx = lastValidCamFrameCanvas.getContext('2d')
+      if (cCtx) {
+        cCtx.drawImage(video, 0, 0, video.videoWidth, video.videoHeight)
+        lastValidCamFrameSrc = vSrc
+        lastValidCamFrameTime = video.currentTime
+      }
     }
     return { source: video, width: video.videoWidth, height: video.videoHeight, isLive: true }
   }
@@ -609,16 +631,19 @@ function drawBackground(
 }
 
 function hexToRgba(hex: string, alpha: number): string {
-  const clean = hex.replace('#', '')
-  const full =
-    clean.length === 3
+  const clean = hex.trim().replace('#', '')
+  const rgb =
+    clean.length === 3 || clean.length === 4
       ? clean
+          .slice(0, 3)
           .split('')
           .map((c) => c + c)
           .join('')
-      : clean
-  const num = parseInt(full, 16)
-  if (Number.isNaN(num)) return `rgba(129, 140, 248, ${alpha})`
+      : clean.length >= 6
+      ? clean.slice(0, 6)
+      : ''
+  if (!/^[0-9a-fA-F]{6}$/.test(rgb)) return `rgba(129, 140, 248, ${alpha})`
+  const num = parseInt(rgb, 16)
   const r = (num >> 16) & 255
   const g = (num >> 8) & 255
   const b = num & 255
@@ -945,7 +970,7 @@ export function computeFrameLayout(
     )
 
     const frameAspect = frameW / Math.max(1, frameH)
-    const crop = computeSourceCropNorm(vw, vh, frameAspect, camera)
+    const crop = computeSourceCropNorm(vw, vh, frameAspect, camera, userCrop)
 
     return {
       canvasW,
@@ -2236,7 +2261,7 @@ function drawSingleLiveAnnotation(
     const h = Math.max(18, ((ann.normH * vh) / sh) * frameH)
     ctx.shadowColor = ann.color
     ctx.shadowBlur = 14 * uiScale
-    ctx.fillStyle = `${ann.color}18`
+    ctx.fillStyle = hexToRgba(ann.color, 0.094)
     drawRoundedRectPath(ctx, c.x - w / 2, c.y - h / 2, w, h, 10 * uiScale)
     ctx.fill()
     ctx.strokeStyle = ann.color
@@ -4014,6 +4039,8 @@ export function renderEditorFrame({
   if (settings.captionsEnabled && captions.length > 0) {
     const capY = mobileZones?.isMobile
       ? mobileZones.captionCenterY
+      : settings.captionPosition === 'center-low'
+      ? Math.round(canvasH * 0.72)
       : canvasH - Math.max(76 * uiScale, (settings.captionVerticalOffset ?? 96) * 0.65 * uiScale)
     drawCaptionsLayer(ctx, canvasW, canvasH, captions, settings, effOverlayMs, uiScale, capY)
   }

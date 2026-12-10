@@ -72,6 +72,7 @@ export default function SourcePickerOverlay() {
   }
 
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return
     if ((e.target as HTMLElement).closest('[data-picker-toolbar="true"]')) return
 
     if (mode === 'window' && hoveredWin) {

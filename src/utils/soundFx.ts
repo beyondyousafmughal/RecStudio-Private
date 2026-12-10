@@ -27,7 +27,7 @@ const cachedBuffers = new Map<string, AudioBuffer>()
 let cachedSwoosh: AudioBuffer | null = null
 
 function getSharedAudioCtx(): AudioContext {
-  if (!sharedAudioCtx) {
+  if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
     sharedAudioCtx = new AudioContext({ sampleRate: 48000 })
   }
   if (sharedAudioCtx.state === 'suspended') {
@@ -212,6 +212,14 @@ export function playClickSoundPreview(
     src.buffer = buf
     src.connect(gain)
     gain.connect(ctx.destination)
+    src.onended = () => {
+      try {
+        src.disconnect()
+        gain.disconnect()
+      } catch {
+        // ignore
+      }
+    }
     src.start()
   } catch {
     // ignore audio playback error
@@ -236,6 +244,14 @@ export function playSwooshSound(volumePct = 55) {
     src.buffer = cachedSwoosh
     src.connect(gain)
     gain.connect(ctx.destination)
+    src.onended = () => {
+      try {
+        src.disconnect()
+        gain.disconnect()
+      } catch {
+        // ignore
+      }
+    }
     src.start()
   } catch {
     // ignore audio playback error
@@ -252,7 +268,15 @@ export function pcmBytesToAudioBuffer(
   sampleRate: number,
   channels: number
 ): AudioBuffer | null {
-  const safeChannels = Math.max(1, Math.min(2, channels))
+  if (
+    !Number.isFinite(sampleRate) ||
+    sampleRate <= 0 ||
+    !Number.isFinite(channels) ||
+    channels <= 0
+  ) {
+    return null
+  }
+  const safeChannels = Math.max(1, Math.min(2, Math.floor(channels)))
   const totalSamples = Math.floor(pcmBytes.byteLength / (2 * safeChannels))
   if (totalSamples <= 0) return null
 
@@ -331,47 +355,49 @@ export async function buildEditedAudioWav(params: {
   const { pcmAudio, segments, editedDurationMs } = params
 
   const hasPcm = pcmAudio !== null && pcmAudio.pcm.byteLength > 0
-  if (!hasPcm || !pcmAudio) {
+  if (!hasPcm || !pcmAudio || !Number.isFinite(editedDurationMs) || editedDurationMs <= 0) {
     return null
   }
 
-  const sampleRate = pcmAudio.sampleRate || 48000
+  const sampleRate = Number.isFinite(pcmAudio.sampleRate) && pcmAudio.sampleRate > 0 ? pcmAudio.sampleRate : 48000
   const totalSamples = Math.max(1, Math.ceil((editedDurationMs / 1000) * sampleRate))
   const offline = new OfflineAudioContext(2, totalSamples, sampleRate)
 
   const sourceAudio = pcmBytesToAudioBuffer(
     offline,
     pcmAudio.pcm,
-    pcmAudio.sampleRate,
+    sampleRate,
     pcmAudio.channels
   )
 
-  if (sourceAudio && sourceAudio.duration > 0) {
-    for (const seg of segments) {
-      if (seg.isFreeze) continue
-      const srcOffsetSec = seg.srcStartMs / 1000
-      const srcDurSec = Math.max(0.01, (seg.srcEndMs - seg.srcStartMs) / 1000)
-      if (srcOffsetSec >= sourceAudio.duration) continue
+  if (!sourceAudio || sourceAudio.duration <= 0) {
+    return null
+  }
 
-      const clampedSrcDur = Math.min(srcDurSec, sourceAudio.duration - srcOffsetSec)
-      const outStartSec = seg.outStartMs / 1000
-      const outDurSec = clampedSrcDur / seg.speed
+  for (const seg of segments) {
+    if (seg.isFreeze) continue
+    const srcOffsetSec = seg.srcStartMs / 1000
+    const srcDurSec = Math.max(0.01, (seg.srcEndMs - seg.srcStartMs) / 1000)
+    if (srcOffsetSec >= sourceAudio.duration) continue
 
-      const srcNode = offline.createBufferSource()
-      srcNode.buffer = sourceAudio
-      srcNode.playbackRate.value = seg.speed
+    const clampedSrcDur = Math.min(srcDurSec, sourceAudio.duration - srcOffsetSec)
+    const outStartSec = seg.outStartMs / 1000
+    const outDurSec = clampedSrcDur / seg.speed
 
-      const gain = offline.createGain()
-      const fade = Math.min(0.006, outDurSec * 0.25)
-      gain.gain.setValueAtTime(0.0001, outStartSec)
-      gain.gain.linearRampToValueAtTime(1, outStartSec + fade)
-      gain.gain.setValueAtTime(1, Math.max(outStartSec + fade, outStartSec + outDurSec - fade))
-      gain.gain.linearRampToValueAtTime(0.0001, outStartSec + outDurSec)
+    const srcNode = offline.createBufferSource()
+    srcNode.buffer = sourceAudio
+    srcNode.playbackRate.value = seg.speed
 
-      srcNode.connect(gain)
-      gain.connect(offline.destination)
-      srcNode.start(outStartSec, srcOffsetSec, clampedSrcDur)
-    }
+    const gain = offline.createGain()
+    const fade = Math.min(0.006, outDurSec * 0.25)
+    gain.gain.setValueAtTime(0.0001, outStartSec)
+    gain.gain.linearRampToValueAtTime(1, outStartSec + fade)
+    gain.gain.setValueAtTime(1, Math.max(outStartSec + fade, outStartSec + outDurSec - fade))
+    gain.gain.linearRampToValueAtTime(0.0001, outStartSec + outDurSec)
+
+    srcNode.connect(gain)
+    gain.connect(offline.destination)
+    srcNode.start(outStartSec, srcOffsetSec, clampedSrcDur)
   }
 
   const rendered = await offline.startRendering()
@@ -417,18 +443,20 @@ export async function buildSfxTrackWav(params: {
     swooshSoundEnabled && vol > 0.005 && (zoomSegments.length > 0 || scrollNavEvents.length > 0)
   const hasMusic = Boolean(musicConfig && musicBuffer && (musicConfig.volume ?? 0) > 0.5)
 
-  if (!hasClicks && !hasSwooshes && !hasMusic) return null
+  if ((!hasClicks && !hasSwooshes && !hasMusic) || !Number.isFinite(editedDurationMs) || editedDurationMs <= 0) {
+    return null
+  }
 
   const sampleRate = 48000
   const totalSamples = Math.max(1, Math.ceil((editedDurationMs / 1000) * sampleRate))
   const offline = new OfflineAudioContext(2, totalSamples, sampleRate)
 
   if (hasMusic && musicConfig && musicBuffer) {
-    const startMs = Math.max(0, musicConfig.startOffsetMs || 0)
-    const endMs = Math.max(
-      startMs + 50,
-      Math.min(editedDurationMs, musicConfig.endOffsetMs ?? editedDurationMs)
-    )
+    const startMs = Math.max(0, Number.isFinite(musicConfig.startOffsetMs) ? musicConfig.startOffsetMs! : 0)
+    const rawEndMs = musicConfig.endOffsetMs !== undefined && Number.isFinite(musicConfig.endOffsetMs)
+      ? musicConfig.endOffsetMs
+      : editedDurationMs
+    const endMs = Math.max(startMs + 50, Math.min(editedDurationMs, rawEndMs))
     const trackDurSec = (endMs - startMs) / 1000
     if (trackDurSec > 0.05) {
       const mSrc = offline.createBufferSource()
@@ -437,12 +465,29 @@ export async function buildSfxTrackWav(params: {
 
       const mGain = offline.createGain()
       const curve = duckCurve ?? { stepMs: 50, gains: [] }
-      mGain.gain.setValueAtTime(0, 0)
+      let lastScheduledTimeSec = -1
+      if (startMs > 0) {
+        mGain.gain.setValueAtTime(0, 0)
+        lastScheduledTimeSec = 0
+      }
       for (let tMs = startMs; tMs <= endMs; tMs += 50) {
         const g = evaluateMusicGainAtOutputTime(tMs, musicConfig, editedDurationMs, curve)
-        mGain.gain.linearRampToValueAtTime(g, tMs / 1000)
+        const safeG = Number.isFinite(g) ? Math.max(0, g) : 0
+        const tSec = tMs / 1000
+        if (lastScheduledTimeSec < 0) {
+          mGain.gain.setValueAtTime(safeG, tSec)
+          lastScheduledTimeSec = tSec
+        } else if (tSec > lastScheduledTimeSec) {
+          mGain.gain.linearRampToValueAtTime(safeG, tSec)
+          lastScheduledTimeSec = tSec
+        }
       }
-      mGain.gain.linearRampToValueAtTime(0, endMs / 1000)
+      const endSec = endMs / 1000
+      if (endSec > lastScheduledTimeSec) {
+        mGain.gain.linearRampToValueAtTime(0, endSec)
+      } else {
+        mGain.gain.setValueAtTime(0, endSec + 0.001)
+      }
 
       mSrc.connect(mGain)
       mGain.connect(offline.destination)

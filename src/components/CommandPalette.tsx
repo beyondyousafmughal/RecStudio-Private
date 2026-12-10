@@ -23,6 +23,7 @@ export default function CommandPalette({ open, onClose, actions }: CommandPalett
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
   const inputRef = useRef<HTMLInputElement | null>(null)
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -44,11 +45,24 @@ export default function CommandPalette({ open, onClose, actions }: CommandPalett
   }, [open])
 
   useEffect(() => {
+    setActiveIndex((prev) =>
+      filtered.length === 0 ? 0 : Math.max(0, Math.min(filtered.length - 1, prev))
+    )
+  }, [filtered.length])
+
+  useEffect(() => {
+    if (!open) return
+    const targetBtn = itemRefs.current[activeIndex]
+    targetBtn?.scrollIntoView({ block: 'nearest' })
+  }, [open, activeIndex])
+
+  useEffect(() => {
     setActiveIndex(0)
   }, [query])
 
   useEffect(() => {
     if (!open) return
+    const safeIdx = filtered.length === 0 ? 0 : Math.max(0, Math.min(filtered.length - 1, activeIndex))
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault()
@@ -61,9 +75,9 @@ export default function CommandPalette({ open, onClose, actions }: CommandPalett
         setActiveIndex((i) =>
           filtered.length > 0 ? (i - 1 + filtered.length) % filtered.length : 0
         )
-      } else if (e.key === 'Enter' && filtered[activeIndex]) {
+      } else if (e.key === 'Enter' && filtered[safeIdx]) {
         e.preventDefault()
-        const target = filtered[activeIndex]
+        const target = filtered[safeIdx]
         onClose()
         target.onRun()
       }
@@ -119,6 +133,9 @@ export default function CommandPalette({ open, onClose, actions }: CommandPalett
                   return (
                     <button
                       key={action.id}
+                      ref={(el) => {
+                        itemRefs.current[idx] = el
+                      }}
                       onMouseEnter={() => setActiveIndex(idx)}
                       onClick={() => {
                         onClose()

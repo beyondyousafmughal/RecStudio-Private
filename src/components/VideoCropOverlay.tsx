@@ -68,7 +68,11 @@ export default function VideoCropOverlay({
     return () => obs.disconnect()
   }, [srcW, srcH])
 
-  // Render full 1.0x uncropped video frame synchronized with playhead & seeked events
+  // Render preview video frame sized to stageSize * dpr, synchronized with loadeddata & seeked events
+  const previewDpr = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2)
+  const previewCanvasW = Math.max(120, Math.round(stageSize.w * previewDpr))
+  const previewCanvasH = Math.max(90, Math.round(stageSize.h * previewDpr))
+
   useEffect(() => {
     const canvas = previewCanvasRef.current
     if (!canvas || !sourceVideo) return
@@ -76,18 +80,27 @@ export default function VideoCropOverlay({
       if (sourceVideo.readyState < 2) return
       const ctx = canvas.getContext('2d')
       if (!ctx) return
-      ctx.clearRect(0, 0, srcW, srcH)
-      ctx.drawImage(sourceVideo, 0, 0, srcW, srcH)
+      ctx.clearRect(0, 0, previewCanvasW, previewCanvasH)
+      ctx.drawImage(sourceVideo, 0, 0, previewCanvasW, previewCanvasH)
     }
     drawFrame()
+    sourceVideo.addEventListener('loadeddata', drawFrame)
     sourceVideo.addEventListener('seeked', drawFrame)
-    return () => sourceVideo.removeEventListener('seeked', drawFrame)
-  }, [sourceVideo, currentTimeMs, srcW, srcH])
+    return () => {
+      sourceVideo.removeEventListener('loadeddata', drawFrame)
+      sourceVideo.removeEventListener('seeked', drawFrame)
+    }
+  }, [sourceVideo, currentTimeMs, previewCanvasW, previewCanvasH])
 
   const startDrag = (e: React.PointerEvent, mode: CropHandleMode) => {
+    if (e.button !== 0) return
     e.stopPropagation()
     e.preventDefault()
-    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+    try {
+      ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+    } catch {
+      // ignore capture errors
+    }
     setIsDragging(true)
     dragRef.current = {
       mode,
@@ -143,18 +156,46 @@ export default function VideoCropOverlay({
     // Hold Shift while dragging any corner handle to lock aspect ratio
     if (e.shiftKey && (mode === 'nw' || mode === 'ne' || mode === 'sw' || mode === 'se')) {
       const targetRatio = drag.aspectRatio
-      const newW = Math.max(0.15, 1 - left - right)
-      const targetNormH = clamp((newW * srcW) / Math.max(1, targetRatio * srcH), 0.15, 1)
-      if (mode === 'nw' || mode === 'ne') {
-        const candidateTop = 1 - bottom - targetNormH
-        if (candidateTop >= 0 && candidateTop <= 0.45) {
-          top = candidateTop
+      const maxH = mode === 'nw' || mode === 'ne' ? 1 - bottom : 1 - top
+      const minHLimit = Math.min(0.45, Math.max(0.15, maxH - 0.45))
+      let nextW = Math.max(0.15, 1 - left - right)
+      let targetNormH = (nextW * srcW) / Math.max(1, targetRatio * srcH)
+
+      const maxAllowedH = maxH
+      const minAllowedH = Math.max(0.15, maxH - 0.45)
+      if (targetNormH > maxAllowedH || targetNormH < minAllowedH) {
+        targetNormH = clamp(targetNormH, Math.min(minAllowedH, maxAllowedH), maxAllowedH)
+        nextW = clamp((targetNormH * targetRatio * srcH) / Math.max(1, srcW), 0.15, 1)
+      }
+
+      if (mode === 'nw' || mode === 'sw') {
+        const minLeft = Math.max(0, 1 - right - 0.85)
+        const maxLeft = Math.min(0.45, 1 - right - 0.15)
+        const desiredLeft = 1 - right - nextW
+        if (desiredLeft < minLeft || desiredLeft > maxLeft) {
+          left = clamp(desiredLeft, minLeft, maxLeft)
+          nextW = Math.max(0.15, 1 - left - right)
+          targetNormH = clamp((nextW * srcW) / Math.max(1, targetRatio * srcH), minHLimit, maxH)
+        } else {
+          left = desiredLeft
         }
       } else {
-        const candidateBottom = 1 - top - targetNormH
-        if (candidateBottom >= 0 && candidateBottom <= 0.45) {
-          bottom = candidateBottom
+        const minRight = Math.max(0, 1 - left - 0.85)
+        const maxRight = Math.min(0.45, 1 - left - 0.15)
+        const desiredRight = 1 - left - nextW
+        if (desiredRight < minRight || desiredRight > maxRight) {
+          right = clamp(desiredRight, minRight, maxRight)
+          nextW = Math.max(0.15, 1 - left - right)
+          targetNormH = clamp((nextW * srcW) / Math.max(1, targetRatio * srcH), minHLimit, maxH)
+        } else {
+          right = desiredRight
         }
+      }
+
+      if (mode === 'nw' || mode === 'ne') {
+        top = clamp(1 - bottom - targetNormH, 0, Math.min(0.45, 1 - 0.15 - bottom))
+      } else {
+        bottom = clamp(1 - top - targetNormH, 0, Math.min(0.45, 1 - 0.15 - top))
       }
     }
 
@@ -195,12 +236,13 @@ export default function VideoCropOverlay({
           onPointerMove={handlePointerMove}
           onPointerUp={endDrag}
           onPointerCancel={endDrag}
+          onLostPointerCapture={endDrag}
           className="relative rounded-xl overflow-hidden shadow-2xl border border-white/[0.12] bg-black"
         >
           <canvas
             ref={previewCanvasRef}
-            width={srcW}
-            height={srcH}
+            width={previewCanvasW}
+            height={previewCanvasH}
             className="w-full h-full block pointer-events-none"
           />
 

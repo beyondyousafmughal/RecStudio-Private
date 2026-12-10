@@ -47,7 +47,12 @@ function waitForOffscreenVideoReady(video: HTMLVideoElement, signal?: AbortSigna
   }
   return new Promise((resolve, reject) => {
     let settled = false
+    let timeoutId: ReturnType<typeof setTimeout> | null = null
     const cleanup = () => {
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId)
+        timeoutId = null
+      }
       video.removeEventListener('loadeddata', onReady)
       video.removeEventListener('canplay', onReady)
       video.removeEventListener('error', onError)
@@ -75,7 +80,7 @@ function waitForOffscreenVideoReady(video: HTMLVideoElement, signal?: AbortSigna
     video.addEventListener('canplay', onReady)
     video.addEventListener('error', onError)
     signal?.addEventListener('abort', onAbort)
-    setTimeout(() => {
+    timeoutId = setTimeout(() => {
       if (settled) return
       settled = true
       cleanup()
@@ -96,8 +101,14 @@ function seekOffscreenVideo(
   }
   return new Promise((resolve, reject) => {
     let settled = false
+    let timeoutId: ReturnType<typeof setTimeout> | null = null
     const cleanup = () => {
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId)
+        timeoutId = null
+      }
       video.removeEventListener('seeked', onSeeked)
+      video.removeEventListener('error', onError)
       signal?.removeEventListener('abort', onAbort)
     }
     const onSeeked = () => {
@@ -106,6 +117,12 @@ function seekOffscreenVideo(
       cleanup()
       resolve()
     }
+    const onError = () => {
+      if (settled) return
+      settled = true
+      cleanup()
+      reject(new Error('Offscreen video error while seeking'))
+    }
     const onAbort = () => {
       if (settled) return
       settled = true
@@ -113,14 +130,15 @@ function seekOffscreenVideo(
       reject(new DOMException('Blur range detection cancelled', 'AbortError'))
     }
     video.addEventListener('seeked', onSeeked)
+    video.addEventListener('error', onError)
     signal?.addEventListener('abort', onAbort)
     video.currentTime = Math.max(0, targetSec)
-    setTimeout(() => {
+    timeoutId = setTimeout(() => {
       if (settled) return
       settled = true
       cleanup()
-      resolve()
-    }, 600)
+      reject(new Error('Timed out seeking offscreen video'))
+    }, 1000)
   })
 }
 
@@ -158,7 +176,6 @@ export async function autoDetectBlurRange({
   const maxSourceSec = Math.max(0.05, sourceDurationMs / 1000)
 
   const video = document.createElement('video')
-  video.src = videoUrl
   video.muted = true
   video.preload = 'auto'
   video.playsInline = true
@@ -167,11 +184,12 @@ export async function autoDetectBlurRange({
   canvas.width = SAMPLE_SIZE
   canvas.height = SAMPLE_SIZE
   const ctx = canvas.getContext('2d', { willReadFrequently: true })
-  if (!ctx) {
-    throw new Error('Could not initialize offscreen analysis canvas')
-  }
 
   try {
+    if (!ctx) {
+      throw new Error('Could not initialize offscreen analysis canvas')
+    }
+    video.src = videoUrl
     await waitForOffscreenVideoReady(video, signal)
     throwIfAborted(signal)
 
@@ -197,7 +215,7 @@ export async function autoDetectBlurRange({
       throwIfAborted(signal)
 
       ctx.drawImage(video, sx, sy, sw, sh, 0, 0, SAMPLE_SIZE, SAMPLE_SIZE)
-      const data = new Uint8ClampedArray(ctx.getImageData(0, 0, SAMPLE_SIZE, SAMPLE_SIZE).data)
+      const data = ctx.getImageData(0, 0, SAMPLE_SIZE, SAMPLE_SIZE).data
       pixelCache.set(roundedSrcMs, data)
       await yieldToMainThread()
       return data

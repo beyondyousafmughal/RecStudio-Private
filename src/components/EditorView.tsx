@@ -107,6 +107,7 @@ import {
   mapSourceToTimelineTime,
   mapTimelineToSourceTime,
   outputTimeToSourceTime,
+  sourceTimeToOutputTime,
 } from '../utils/timelineEdit'
 import {
   buildEditedAudioWav,
@@ -723,6 +724,7 @@ export default function EditorView({
   const camFilePathRef = useRef<string | null>(null)
   const customBgImageRef = useRef<HTMLImageElement | null>(null)
   const bgImageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map())
+  const pendingSeekedCleanupRef = useRef<(() => void) | null>(null)
   const cameraRef = useRef<CameraState>({ scale: 1, focusX: 0.5, focusY: 0.5 })
   const tiltRef = useRef<{ pitch: number; yaw: number }>({ pitch: 0, yaw: 0 })
   const webcamCornerRef = useRef<WebcamCorner>(DEFAULT_EDITOR_SETTINGS.webcamCorner)
@@ -1386,6 +1388,8 @@ export default function EditorView({
   const loadCachedBgImage = useCallback((url: string): Promise<HTMLImageElement | null> => {
     const cached = bgImageCacheRef.current.get(url)
     if (cached && cached.complete && cached.naturalWidth > 0) {
+      bgImageCacheRef.current.delete(url)
+      bgImageCacheRef.current.set(url, cached)
       return Promise.resolve(cached)
     }
     return new Promise((resolve) => {
@@ -1395,6 +1399,12 @@ export default function EditorView({
         if (settled) return
         settled = true
         if (result && result.naturalWidth > 0) {
+          bgImageCacheRef.current.delete(url)
+          while (bgImageCacheRef.current.size >= 6) {
+            const oldestKey = bgImageCacheRef.current.keys().next().value
+            if (oldestKey === undefined) break
+            bgImageCacheRef.current.delete(oldestKey)
+          }
           bgImageCacheRef.current.set(url, result)
           resolve(result)
         } else {
@@ -1416,9 +1426,14 @@ export default function EditorView({
     })
   }, [])
 
-  // Load custom / preset wallpaper image and trigger immediate redraw
+  // Load custom / preset wallpaper image and trigger immediate redraw (skip in Normal Mode)
   useEffect(() => {
     let active = true
+    if (isNormalMode) {
+      customBgImageRef.current = null
+      if (!isPlayingRef.current) drawStaticFrame()
+      return
+    }
     const isImageBg = settings.bgType === 'image' || settings.backgroundId === 'custom'
     if (isImageBg && settings.customImageUrl) {
       const url = settings.customImageUrl
@@ -1441,7 +1456,7 @@ export default function EditorView({
       active = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings.bgType, settings.backgroundId, settings.customImageUrl, loadCachedBgImage])
+  }, [isNormalMode, settings.bgType, settings.backgroundId, settings.customImageUrl, loadCachedBgImage])
 
   useEffect(() => {
     cancelWebcamGlide()
@@ -1663,6 +1678,17 @@ export default function EditorView({
             camVid.addEventListener('error', onErr)
             setTimeout(() => done(camVid.readyState >= 1), 1500)
           })
+
+          if (cancelled) {
+            try {
+              camVid.pause()
+              camVid.removeAttribute('src')
+              camVid.load()
+            } catch {
+              // ignore
+            }
+            return
+          }
 
           if (camLoaded && camVid.videoWidth > 0 && camVid.videoHeight > 0) {
             camVideoRef.current = camVid
@@ -2119,7 +2145,11 @@ export default function EditorView({
       transcribeOffRef.current?.()
       transcribeOffRef.current = null
       videoUrlRef.current = ''
+      pendingSeekedCleanupRef.current?.()
+      pendingSeekedCleanupRef.current = null
       cleanupMediaListeners?.()
+      bgImageCacheRef.current.clear()
+      customBgImageRef.current = null
       releaseRendererCaches()
       if (musicPlayNodeRef.current) {
         try {
@@ -2183,6 +2213,7 @@ export default function EditorView({
     captions,
     effectiveShowMobileSafeZone,
     speedRanges,
+    performanceMode,
     drawStaticFrame,
   ])
 
@@ -2214,14 +2245,17 @@ export default function EditorView({
       return
     }
 
+    let ctx: AudioContext | null = null
     try {
-      const ctx = new AudioContext({ sampleRate: buf.sampleRate || 48000 })
+      ctx = new AudioContext({ sampleRate: buf.sampleRate || 48000 })
       const source = ctx.createBufferSource()
       source.buffer = buf
       source.loop = effectiveMusicConfig.loop !== false
       const gain = ctx.createGain()
 
-      const initOutMs = Math.max(0, vNow)
+      const mappedVNow = mapTimelineToSourceTime(vNow, freezeFramesRef.current)
+      const initOutMs =
+        sourceTimeToOutputTime(mappedVNow.srcMs, editedTimelineRef.current.segments) ?? Math.max(0, vNow)
       const initGain = evaluateMusicGainAtOutputTime(
         initOutMs,
         effectiveMusicConfig,
@@ -2237,6 +2271,9 @@ export default function EditorView({
       source.start(ctx.currentTime + delaySec, delaySec > 0 ? 0 : trackPosSec)
       musicPlayNodeRef.current = { ctx, source, gain }
     } catch {
+      if (ctx) {
+        ctx.close().catch(() => {})
+      }
       stopMusic()
     }
 
@@ -2339,7 +2376,9 @@ export default function EditorView({
             }
           }
           video.play().catch(() => {})
-          if (camVid && settingsRef.current.webcamEnabled) camVid.play().catch(() => {})
+          if (camVid && (effectiveSettingsRef.current.webcamEnabled || fullCamSegmentsRef.current.length > 0)) {
+            camVid.play().catch(() => {})
+          }
           wasFrozen = false
         } else {
           // Gentle sync correction against browser media clock drift
@@ -2357,10 +2396,12 @@ export default function EditorView({
       const mCfg = effectiveMusicConfigRef.current
       const mPlayer = musicPlayNodeRef.current
       if (mCfg && mPlayer) {
+        const duckOutMs =
+          sourceTimeToOutputTime(tMs, editedTimelineRef.current.segments) ?? playTimelineMs
         const g = evaluateMusicGainAtOutputTime(
-          playTimelineMs,
+          duckOutMs,
           mCfg,
-          totalTimelineDurationMsRef.current,
+          editedTimelineRef.current.editedDurationMs,
           duckCurveRef.current
         )
         mPlayer.gain.gain.setTargetAtTime(g, mPlayer.ctx.currentTime, 0.03)
@@ -2548,8 +2589,30 @@ export default function EditorView({
       rafId = requestAnimationFrame(tick)
     }
 
+    const onVisibilityChange = () => {
+      if (!document.hidden) return
+      const v = videoRef.current
+      const cv = camVideoRef.current
+      if (v) {
+        v.pause()
+        v.playbackRate = 1
+      }
+      if (cv) {
+        cv.pause()
+        cv.playbackRate = 1
+      }
+      currentTimeMsRef.current = playTimelineMs
+      playheadSubscribersRef.current.forEach((cb) => cb(playTimelineMs))
+      setCurrentTimeMs(playTimelineMs)
+      setIsPlaying(false)
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+
     rafId = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(rafId)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      cancelAnimationFrame(rafId)
+    }
   }, [loading, isPlaying, computeWebcamTarget])
 
   const handleTogglePlay = useCallback(async () => {
@@ -2609,7 +2672,7 @@ export default function EditorView({
         const initMap = mapTimelineToSourceTime(currentTimeMsRef.current, freezeFramesRef.current)
         if (!initMap.isFreeze) {
           await video.play()
-          if (camVid && effectiveSettingsRef.current.webcamEnabled) {
+          if (camVid && (effectiveSettingsRef.current.webcamEnabled || fullCamSegmentsRef.current.length > 0)) {
             camVid.play().catch(() => {})
           }
         }
@@ -2640,12 +2703,24 @@ export default function EditorView({
         setCurrentTimeMs(clampedMs)
       }
 
-      const onSeeked = () => {
-        video.removeEventListener('seeked', onSeeked)
+      pendingSeekedCleanupRef.current?.()
+      pendingSeekedCleanupRef.current = null
+
+      if (!isPlayingRef.current) {
+        const onSeeked = () => {
+          video.removeEventListener('seeked', onSeeked)
+          if (pendingSeekedCleanupRef.current === cleanup) {
+            pendingSeekedCleanupRef.current = null
+          }
+          if (!isPlayingRef.current) {
+            drawStaticFrame()
+          }
+        }
+        const cleanup = () => video.removeEventListener('seeked', onSeeked)
+        pendingSeekedCleanupRef.current = cleanup
+        video.addEventListener('seeked', onSeeked)
         drawStaticFrame()
       }
-      video.addEventListener('seeked', onSeeked)
-      drawStaticFrame()
     },
     [drawStaticFrame]
   )
@@ -3197,7 +3272,7 @@ export default function EditorView({
 
       if (draft) {
         const curMs = Math.max(0, currentTimeMsRef.current)
-        const maxDur = Math.max(1000, durationMsRef.current)
+        const maxDur = Math.max(1000, totalTimelineDurationMsRef.current)
         const endMs = Math.min(maxDur, curMs + 3000)
         const startMs = Math.max(0, Math.min(curMs, endMs - 400))
 
@@ -3239,7 +3314,7 @@ export default function EditorView({
 
   const handleCanvasDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (performanceModeRef.current === 'normal') return
-    if (blurToolActive || calloutToolKind) return
+    if (blurToolActive || spotlightToolActive || calloutToolKind) return
     const pt = pointerToSourceNorm(e.clientX, e.clientY)
     if (!pt) return
     const uiScale = pt.layout.canvasW / Math.max(1, canvasDimsRef.current.width)
@@ -3274,17 +3349,28 @@ export default function EditorView({
   // Timeline Speed / Split / Cut / Zoom Block handlers
   const handleApplySpeed = (speed: SpeedMultiplier) => {
     if (!selection || selection.endMs - selection.startMs < 150) return
+    const dur = durationMsRef.current
+    const srcStart = Math.max(
+      0,
+      Math.min(dur, mapTimelineToSourceTime(selection.startMs, freezeFramesRef.current).srcMs)
+    )
+    const srcEnd = Math.max(
+      srcStart,
+      Math.min(dur, mapTimelineToSourceTime(selection.endMs, freezeFramesRef.current).srcMs)
+    )
+    if (srcEnd - srcStart < 150) {
+      setSelection(null)
+      return
+    }
     setSpeedRanges((prev) => {
-      const filtered = prev.filter(
-        (sr) => sr.endMs <= selection.startMs || sr.startMs >= selection.endMs
-      )
+      const filtered = prev.filter((sr) => sr.endMs <= srcStart || sr.startMs >= srcEnd)
       if (speed === 1) return filtered
       return [
         ...filtered,
         {
           id: `spd-${Date.now()}`,
-          startMs: selection.startMs,
-          endMs: selection.endMs,
+          startMs: srcStart,
+          endMs: srcEnd,
           speed,
         },
       ]
@@ -3294,12 +3380,25 @@ export default function EditorView({
 
   const handleCutSelection = () => {
     if (!selection || selection.endMs - selection.startMs < 150) return
+    const dur = durationMsRef.current
+    const srcStart = Math.max(
+      0,
+      Math.min(dur, mapTimelineToSourceTime(selection.startMs, freezeFramesRef.current).srcMs)
+    )
+    const srcEnd = Math.max(
+      srcStart,
+      Math.min(dur, mapTimelineToSourceTime(selection.endMs, freezeFramesRef.current).srcMs)
+    )
+    if (srcEnd - srcStart < 150) {
+      setSelection(null)
+      return
+    }
     setManualCuts((prev) => [
       ...prev,
       {
         id: `cut-${Date.now()}`,
-        startMs: selection.startMs,
-        endMs: selection.endMs,
+        startMs: srcStart,
+        endMs: srcEnd,
         reason: 'manual',
       },
     ])
@@ -3309,7 +3408,8 @@ export default function EditorView({
   const handleSplitAtPlayhead = useCallback((timeMs: number) => {
     const dur = durationMsRef.current
     if (!Number.isFinite(dur) || dur < 300) return
-    const clamped = Math.max(80, Math.min(dur - 80, timeMs))
+    const srcMs = mapTimelineToSourceTime(timeMs, freezeFramesRef.current).srcMs
+    const clamped = Math.max(80, Math.min(dur - 80, srcMs))
     setSplitPointsMs((prev) => {
       if (prev.some((p) => Math.abs(p - clamped) < 80)) return prev
       return [...prev, clamped].sort((a, b) => a - b)
@@ -3351,9 +3451,13 @@ export default function EditorView({
 
   const handleAddZoomAtPlayhead = useCallback((timeMs: number) => {
     const dur = durationMsRef.current
-    const cur = evaluateCursorAtTime(timeMs, cursorSamplesRef.current)
+    const srcMs = Math.max(
+      0,
+      Math.min(dur, mapTimelineToSourceTime(timeMs, freezeFramesRef.current).srcMs)
+    )
+    const cur = evaluateCursorAtTime(srcMs, cursorSamplesRef.current)
     const created = createManualZoomSegment(
-      timeMs,
+      srcMs,
       dur,
       cur.normX,
       cur.normY,
@@ -4164,7 +4268,7 @@ export default function EditorView({
           }
         } finally {
           if (inFlightMjpegWrite) {
-            inFlightMjpegWrite.catch(() => {})
+            await inFlightMjpegWrite.catch(() => {})
             inFlightMjpegWrite = null
           }
           decFrames.main?.close()
@@ -4306,10 +4410,15 @@ export default function EditorView({
       }
       releaseRendererCaches()
       if (!isUnmountedRef.current && videoRef.current === video) {
-        await seekVideoSafely(
-          video,
+        const restoreSec =
           mapTimelineToSourceTime(currentTimeMsRef.current, freezeFramesRef.current).srcMs / 1000
-        ).catch(() => {})
+        await seekVideoSafely(video, restoreSec).catch(() => {})
+        if (camVideoRef.current) {
+          const camDur = Number.isFinite(camVideoRef.current.duration)
+            ? camVideoRef.current.duration
+            : restoreSec
+          await seekVideoSafely(camVideoRef.current, Math.min(restoreSec, camDur)).catch(() => {})
+        }
         if (!isUnmountedRef.current && videoRef.current === video) {
           drawStaticFrame()
         }
@@ -5579,7 +5688,7 @@ export default function EditorView({
   }, [])
 
   const isCroppedActive = hasActiveSourceCrop(settings.crop)
-  const isDrawingMode = blurToolActive || calloutToolKind !== null
+  const isDrawingMode = blurToolActive || spotlightToolActive || calloutToolKind !== null
   const api = window.electronAPI
 
   return (

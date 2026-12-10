@@ -284,7 +284,7 @@ export function useRecorder(options?: { fromDock?: boolean }) {
                 chromeMediaSourceId: source.id,
                 maxWidth: 1920,
                 maxHeight: 1080,
-                maxFrameRate: 30,
+                maxFrameRate: effectiveCaptureFps,
               },
             } as any,
           })
@@ -327,11 +327,11 @@ export function useRecorder(options?: { fromDock?: boolean }) {
             if (ctx) {
               ctx.drawImage(vid, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height)
               cropTimerRef.current = setInterval(() => {
-                if (vid.readyState >= 2) {
+                if (!isPausedRef.current && vid.readyState >= 2) {
                   ctx.drawImage(vid, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height)
                 }
-              }, 33)
-              const croppedStream = canvas.captureStream(30)
+              }, Math.round(1000 / effectiveCaptureFps))
+              const croppedStream = canvas.captureStream(effectiveCaptureFps)
               extraStreamsRef.current.push(croppedStream)
               videoSourceStream = new MediaStream([
                 ...croppedStream.getVideoTracks(),
@@ -497,7 +497,13 @@ export function useRecorder(options?: { fromDock?: boolean }) {
               ])
             : videoSourceStream
 
-          const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+          const mimeType = isNormalMode
+            ? MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus')
+              ? 'video/webm;codecs=vp8,opus'
+              : MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
+              ? 'video/webm;codecs=vp8'
+              : 'video/webm'
+            : MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
             ? 'video/webm;codecs=vp9'
             : MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
             ? 'video/webm;codecs=vp8'
@@ -505,7 +511,7 @@ export function useRecorder(options?: { fromDock?: boolean }) {
 
           mr = new MediaRecorder(finalStream, {
             mimeType,
-            videoBitsPerSecond: 8_000_000,
+            videoBitsPerSecond: isNormalMode ? 4_000_000 : 8_000_000,
           })
         }
 
@@ -748,13 +754,6 @@ export function useRecorder(options?: { fromDock?: boolean }) {
 
         try {
           if (recorder.state === 'recording' || recorder.state === 'paused') {
-            if (recorder.state === 'recording') {
-              try {
-                recorder.requestData()
-              } catch {
-                // ignore flush error before stop
-              }
-            }
             recorder.stop()
           } else {
             done()
@@ -950,10 +949,22 @@ export function useRecorder(options?: { fromDock?: boolean }) {
     })
   }, [stopRecording, togglePause, dropMarker])
 
-  // Guarantee hardware streams, AudioContext, and timers release if hook unmounts cleanly
+  // Guarantee hardware streams, AudioContext, recorders, and timers release if hook unmounts cleanly
   useEffect(() => {
     return () => {
       clearTimers()
+      for (const r of [mediaRecorderRef.current, camRecorderRef.current]) {
+        if (r) {
+          try {
+            r.ondataavailable = null
+            if (r.state !== 'inactive') r.stop()
+          } catch {
+            // ignore
+          }
+        }
+      }
+      mediaRecorderRef.current = null
+      camRecorderRef.current = null
       cleanupStreams()
     }
   }, [clearTimers, cleanupStreams])

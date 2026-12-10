@@ -40,8 +40,10 @@ export function rebuildWordsFromText(
 ): CaptionWord[] {
   const cleanTokens = text.trim().split(/\s+/).filter(Boolean)
   if (cleanTokens.length === 0) return []
-  const safeStart = Math.max(0, startMs)
-  const safeEnd = Math.max(safeStart + 180, endMs)
+  const safeStart = Number.isFinite(startMs) ? Math.max(0, Math.round(startMs)) : 0
+  const safeEnd = Number.isFinite(endMs)
+    ? Math.max(safeStart + 180, Math.round(endMs))
+    : safeStart + 180
   const span = safeEnd - safeStart
 
   const weights = cleanTokens.map((t) => Math.max(2, t.length))
@@ -51,13 +53,15 @@ export function rebuildWordsFromText(
   let cursor = safeStart
   for (let i = 0; i < cleanTokens.length; i++) {
     const share = (weights[i] / totalWeight) * span
-    const wEnd = i === cleanTokens.length - 1 ? safeEnd : Math.round(cursor + share)
+    const wStart = Math.max(safeStart, Math.min(safeEnd, Math.round(cursor)))
+    const rawEnd = i === cleanTokens.length - 1 ? safeEnd : Math.round(cursor + share)
+    const wEnd = Math.max(wStart, Math.min(safeEnd, rawEnd))
     words.push({
       word: cleanTokens[i],
-      start: Math.round(cursor),
-      end: Math.max(Math.round(cursor) + 40, wEnd),
+      start: wStart,
+      end: i === cleanTokens.length - 1 ? safeEnd : Math.max(wStart, Math.min(safeEnd, Math.max(wStart + 1, wEnd))),
     })
-    cursor = wEnd
+    cursor += share
   }
   return words
 }
@@ -70,10 +74,13 @@ export function rescaleCaptionSegment(
   nextStartMs: number,
   nextEndMs: number
 ): CaptionSegment {
-  const safeStart = Math.max(0, Math.round(nextStartMs))
-  const safeEnd = Math.max(safeStart + 220, Math.round(nextEndMs))
-  const oldStart = seg.startTime
-  const oldSpan = Math.max(1, seg.endTime - oldStart)
+  const safeStart = Number.isFinite(nextStartMs) ? Math.max(0, Math.round(nextStartMs)) : 0
+  const safeEnd = Number.isFinite(nextEndMs)
+    ? Math.max(safeStart + 220, Math.round(nextEndMs))
+    : safeStart + 220
+  const oldStart = Number.isFinite(seg.startTime) ? seg.startTime : safeStart
+  const oldEnd = Number.isFinite(seg.endTime) ? seg.endTime : safeEnd
+  const oldSpan = Math.max(1, oldEnd - oldStart)
   const newSpan = safeEnd - safeStart
 
   if (!Array.isArray(seg.words) || seg.words.length === 0) {
@@ -85,15 +92,28 @@ export function rescaleCaptionSegment(
     }
   }
 
+  let prevEnd = safeStart
+  const mappedWords = seg.words.map((w, idx) => {
+    const rawS = Number.isFinite(w.start) ? safeStart + ((w.start - oldStart) / oldSpan) * newSpan : prevEnd
+    const rawE = Number.isFinite(w.end) ? safeStart + ((w.end - oldStart) / oldSpan) * newSpan : rawS
+    const clampedStart = Math.max(prevEnd, Math.min(safeEnd, Math.round(rawS)))
+    const clampedEnd =
+      idx === seg.words.length - 1
+        ? safeEnd
+        : Math.max(clampedStart, Math.min(safeEnd, Math.round(rawE)))
+    prevEnd = clampedEnd
+    return {
+      word: w.word,
+      start: clampedStart,
+      end: clampedEnd,
+    }
+  })
+
   return {
     ...seg,
     startTime: safeStart,
     endTime: safeEnd,
-    words: seg.words.map((w) => ({
-      word: w.word,
-      start: Math.round(safeStart + ((w.start - oldStart) / oldSpan) * newSpan),
-      end: Math.round(safeStart + ((w.end - oldStart) / oldSpan) * newSpan),
-    })),
+    words: mappedWords,
   }
 }
 
@@ -120,6 +140,7 @@ function parseSrtTimestampToMs(raw: string): number {
  */
 export function parseSrtToCaptions(srtText: string): CaptionSegment[] {
   const blocks = srtText
+    .replace(/^\uFEFF/, '')
     .replace(/\r\n/g, '\n')
     .replace(/^WEBVTT[^\n]*\n*/i, '')
     .trim()
@@ -132,6 +153,7 @@ export function parseSrtToCaptions(srtText: string): CaptionSegment[] {
       .map((l) => l.trim())
       .filter(Boolean)
     if (lines.length === 0) continue
+    if (/^(?:NOTE|STYLE|REGION)\b/i.test(lines[0])) continue
 
     const arrowIdx = lines.findIndex((l) => l.includes('-->'))
     if (arrowIdx === -1) continue
@@ -158,7 +180,7 @@ export function parseSrtToCaptions(srtText: string): CaptionSegment[] {
 }
 
 function formatMsToSrtTimestamp(msInput: number): string {
-  const safeMs = Math.max(0, Math.round(msInput))
+  const safeMs = Number.isFinite(msInput) ? Math.max(0, Math.round(msInput)) : 0
   const hrs = Math.floor(safeMs / 3600000)
   const mins = Math.floor((safeMs % 3600000) / 60000)
   const secs = Math.floor((safeMs % 60000) / 1000)
@@ -175,7 +197,7 @@ function formatMsToSrtTimestamp(msInput: number): string {
 }
 
 export function formatSecTimestampShort(secInput: number): string {
-  const safeSec = Math.max(0, secInput)
+  const safeSec = Number.isFinite(secInput) ? Math.max(0, secInput) : 0
   const hrs = Math.floor(safeSec / 3600)
   const mins = Math.floor((safeSec % 3600) / 60)
   const secs = Math.floor(safeSec % 60)
@@ -219,7 +241,8 @@ export function detectSpeechIntervalsFromRms(
   windowMs: number,
   durationMs: number
 ): Array<{ startMs: number; endMs: number }> {
-  const safeDur = Math.max(1000, durationMs)
+  const safeDur = Number.isFinite(durationMs) && durationMs > 0 ? Math.max(1000, durationMs) : 1000
+  const safeWinMs = Number.isFinite(windowMs) && windowMs > 0 ? windowMs : 50
   if (!Array.isArray(rmsWindows) || rmsWindows.length === 0) {
     // Even 3.5s chunks if no waveform is present
     const segs: Array<{ startMs: number; endMs: number }> = []
@@ -231,7 +254,8 @@ export function detectSpeechIntervalsFromRms(
 
   let peak = 0
   for (let i = 0; i < rmsWindows.length; i++) {
-    if (rmsWindows[i] > peak) peak = rmsWindows[i]
+    const val = rmsWindows[i]
+    if (Number.isFinite(val) && val > peak) peak = val
   }
   const threshold = Math.max(0.012, peak * 0.14)
 
@@ -240,13 +264,14 @@ export function detectSpeechIntervalsFromRms(
   let quietRunMs = 0
 
   for (let i = 0; i < rmsWindows.length; i++) {
-    const tMs = i * windowMs
-    const isVoice = rmsWindows[i] >= threshold
+    const tMs = i * safeWinMs
+    const val = rmsWindows[i]
+    const isVoice = Number.isFinite(val) && val >= threshold
     if (isVoice) {
       if (activeStart === null) activeStart = Math.max(0, tMs - 80)
       quietRunMs = 0
     } else if (activeStart !== null) {
-      quietRunMs += windowMs
+      quietRunMs += safeWinMs
       if (quietRunMs >= 420) {
         const endMs = Math.min(safeDur, tMs - quietRunMs + 140)
         if (endMs - activeStart >= 350) {

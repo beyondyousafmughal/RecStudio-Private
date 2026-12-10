@@ -61,19 +61,34 @@ export default function TeleprompterWindow() {
   const scrollAccumRef = useRef(0)
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs))
-    } catch {
-      // ignore storage quota errors
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs))
+      } catch {
+        // ignore storage quota errors
+      }
+    }, 300)
+    return () => {
+      clearTimeout(timer)
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs))
+      } catch {
+        // ignore storage quota errors
+      }
     }
   }, [prefs])
 
   // Smooth auto-scroll via requestAnimationFrame
   useEffect(() => {
     if (!scrolling) return
+    const initEl = textAreaRef.current
+    if (!initEl || initEl.scrollHeight - initEl.clientHeight <= 0) {
+      setScrolling(false)
+      return
+    }
     let rafId = 0
     let last = performance.now()
-    scrollAccumRef.current = textAreaRef.current?.scrollTop ?? 0
+    scrollAccumRef.current = initEl.scrollTop
 
     const step = (now: number) => {
       const dt = Math.min(0.1, (now - last) / 1000)
@@ -81,13 +96,15 @@ export default function TeleprompterWindow() {
       const el = textAreaRef.current
       if (el) {
         const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight)
-        if (maxScroll > 0) {
-          scrollAccumRef.current = Math.min(maxScroll, scrollAccumRef.current + prefs.speed * dt)
-          el.scrollTop = scrollAccumRef.current
-          if (scrollAccumRef.current >= maxScroll - 0.5) {
-            setScrolling(false)
-            return
-          }
+        if (maxScroll <= 0) {
+          setScrolling(false)
+          return
+        }
+        scrollAccumRef.current = Math.min(maxScroll, scrollAccumRef.current + prefs.speed * dt)
+        el.scrollTop = scrollAccumRef.current
+        if (scrollAccumRef.current >= maxScroll - 0.5) {
+          setScrolling(false)
+          return
         }
       }
       rafId = requestAnimationFrame(step)
@@ -220,6 +237,11 @@ export default function TeleprompterWindow() {
           ref={textAreaRef}
           value={prefs.script}
           onChange={(e) => setPrefs((p) => ({ ...p, script: e.target.value }))}
+          onScroll={() => {
+            if (textAreaRef.current) {
+              scrollAccumRef.current = textAreaRef.current.scrollTop
+            }
+          }}
           onWheel={() => {
             if (textAreaRef.current) {
               scrollAccumRef.current = textAreaRef.current.scrollTop

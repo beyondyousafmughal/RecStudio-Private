@@ -180,7 +180,6 @@ export default function AnnotationOverlay() {
     const unsubMap = window.electronAPI?.onAnnotationTransform?.((m) => {
       if (m && typeof m.scaleX === 'number') captureMapRef.current = m
     })
-
     return () => {
       unsubMode?.()
       unsubMap?.()
@@ -421,8 +420,12 @@ export default function AnnotationOverlay() {
   }, [])
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!active) return
-    e.currentTarget.setPointerCapture(e.pointerId)
+    if (!active || e.button !== 0) return
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {
+      // ignore pointer capture failure
+    }
 
     const id = `live-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
     const pt = { x: e.clientX, y: e.clientY }
@@ -591,6 +594,17 @@ export default function AnnotationOverlay() {
     }
   }
 
+  const cancelShape = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    activeItemRef.current = null
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId)
+      }
+    } catch {
+      // ignore pointer release error
+    }
+  }
+
   return (
     <div
       className={`fixed inset-0 bg-transparent overflow-hidden ${
@@ -614,7 +628,7 @@ export default function AnnotationOverlay() {
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={finishShape}
-        onPointerCancel={finishShape}
+        onPointerCancel={cancelShape}
         onPointerLeave={handleCanvasPointerLeave}
         className="w-full h-full block"
       />

@@ -22,12 +22,16 @@ export default function PerformanceModeModal({
 }: PerformanceModeModalProps) {
   const [selected, setSelected] = useState<PerformanceMode>(recommendedMode)
   const [saving, setSaving] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   const handleContinue = async () => {
     if (saving) return
     setSaving(true)
+    setErrorMsg(null)
     try {
       await onComplete(selected)
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to save Performance Mode preference.')
     } finally {
       setSaving(false)
     }
@@ -185,18 +189,23 @@ export default function PerformanceModeModal({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 bg-[#0E1014] border-t border-white/[0.07] flex items-center justify-between gap-4">
-          <p className="text-[11.5px] text-[#EBEBF5]/45">
-            You can switch modes anytime later in Settings → General.
-          </p>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={handleContinue}
-            className="px-5 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white text-[13px] font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
-          >
-            {saving ? 'Applying…' : 'Continue'}
-          </button>
+        <div className="px-6 py-4 bg-[#0E1014] border-t border-white/[0.07] space-y-2">
+          {errorMsg && (
+            <p className="text-[11.5px] text-red-400 font-medium">{errorMsg}</p>
+          )}
+          <div className="flex items-center justify-between gap-4">
+            <p className="text-[11.5px] text-[#EBEBF5]/45">
+              You can switch modes anytime later in Settings → General.
+            </p>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleContinue}
+              className="px-5 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white text-[13px] font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
+            >
+              {saving ? 'Applying…' : 'Continue'}
+            </button>
+          </div>
         </div>
       </div>
     </div>

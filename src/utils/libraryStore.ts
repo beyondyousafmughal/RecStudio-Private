@@ -87,6 +87,15 @@ const LEGACY_META_KEY = 'recodely_library_project_meta_v1'
 const PREFS_KEY = 'recstudio_studio_preferences_v1'
 const LEGACY_PREFS_KEY = 'recodely_studio_preferences_v1'
 
+function hashStoragePath(input: string): string {
+  let h = 2166136261
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return (h >>> 0).toString(36)
+}
+
 function readWithLegacyFallback(newKey: string, legacyKey: string): string | null {
   const cur = localStorage.getItem(newKey)
   if (cur !== null) return cur
@@ -94,6 +103,7 @@ function readWithLegacyFallback(newKey: string, legacyKey: string): string | nul
   if (legacy !== null) {
     try {
       localStorage.setItem(newKey, legacy)
+      localStorage.removeItem(legacyKey)
     } catch {
       // ignore storage quota errors
     }
@@ -326,8 +336,11 @@ export function applyDocumentTheme(mode: AppThemeMode) {
   }
 }
 
+let themeSyncInitialized = false
+
 export function initWindowThemeSync() {
-  if (typeof window === 'undefined') return
+  if (typeof window === 'undefined' || themeSyncInitialized) return
+  themeSyncInitialized = true
   applyDocumentTheme(loadStudioPreferences().themeMode)
   window.electronAPI?.getThemeMode?.().then((res) => {
     if (!res) return
@@ -415,6 +428,12 @@ export interface SavedProjectEditorState {
 
 function getEditorStateKey(videoPath: string): string {
   const file = videoPath.split(/[\\/]/).pop() ?? videoPath
+  const cleanBase = file.replace(/\.(webm|mp4)$/i, '')
+  return `recstudio_editor_autosave_v2_${hashStoragePath(videoPath)}_${cleanBase}`
+}
+
+function getLegacyV1EditorStateKey(videoPath: string): string {
+  const file = videoPath.split(/[\\/]/).pop() ?? videoPath
   return `recstudio_editor_autosave_v1_${file.replace(/\.(webm|mp4)$/i, '')}`
 }
 
@@ -425,10 +444,23 @@ function getLegacyEditorStateKey(videoPath: string): string {
 
 export function loadProjectEditorState(videoPath: string): SavedProjectEditorState | null {
   try {
-    const raw = readWithLegacyFallback(
-      getEditorStateKey(videoPath),
-      getLegacyEditorStateKey(videoPath)
-    )
+    const v2Key = getEditorStateKey(videoPath)
+    let raw = localStorage.getItem(v2Key)
+    if (raw === null) {
+      const v1Key = getLegacyV1EditorStateKey(videoPath)
+      const legacyKey = getLegacyEditorStateKey(videoPath)
+      const v1Raw = localStorage.getItem(v1Key)
+      if (v1Raw !== null) {
+        raw = v1Raw
+        try {
+          localStorage.setItem(v2Key, v1Raw)
+        } catch {
+          // ignore storage quota errors
+        }
+      } else {
+        raw = readWithLegacyFallback(v2Key, legacyKey)
+      }
+    }
     if (!raw) return null
     const parsed = JSON.parse(raw)
     return parsed && typeof parsed === 'object' ? (parsed as SavedProjectEditorState) : null
@@ -438,13 +470,46 @@ export function loadProjectEditorState(videoPath: string): SavedProjectEditorSta
 }
 
 export function saveProjectEditorState(videoPath: string, state: Omit<SavedProjectEditorState, 'savedAtMs'>) {
+  const key = getEditorStateKey(videoPath)
+  const payload = JSON.stringify({ ...state, savedAtMs: Date.now() })
   try {
-    localStorage.setItem(
-      getEditorStateKey(videoPath),
-      JSON.stringify({ ...state, savedAtMs: Date.now() })
-    )
+    localStorage.setItem(key, payload)
   } catch {
-    // ignore storage limits
+    // Evict oldest autosave entries on QuotaExceededError and retry once
+    try {
+      const autosaveEntries: Array<{ key: string; savedAtMs: number }> = []
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i)
+        if (
+          k &&
+          k !== key &&
+          (k.startsWith('recstudio_editor_autosave_') || k.startsWith('recodely_editor_autosave_'))
+        ) {
+          let savedAtMs = 0
+          try {
+            const parsed = JSON.parse(localStorage.getItem(k) || '{}') as { savedAtMs?: unknown }
+            if (typeof parsed.savedAtMs === 'number' && Number.isFinite(parsed.savedAtMs)) {
+              savedAtMs = parsed.savedAtMs
+            }
+          } catch {
+            // keep 0
+          }
+          autosaveEntries.push({ key: k, savedAtMs })
+        }
+      }
+      autosaveEntries.sort((a, b) => a.savedAtMs - b.savedAtMs)
+      for (let i = 0; i < Math.min(5, autosaveEntries.length); i++) {
+        localStorage.removeItem(autosaveEntries[i].key)
+        try {
+          localStorage.setItem(key, payload)
+          return
+        } catch {
+          // continue evicting oldest
+        }
+      }
+    } catch {
+      // ignore storage limits
+    }
   }
 }
 
@@ -465,10 +530,15 @@ async function captureAndCacheThumbnail(
     video.playsInline = true
 
     let settled = false
+    let seekDelayTimer: ReturnType<typeof setTimeout> | null = null
     const cleanup = (result: string | null) => {
       if (settled) return
       settled = true
       clearTimeout(hardTimer)
+      if (seekDelayTimer !== null) {
+        clearTimeout(seekDelayTimer)
+        seekDelayTimer = null
+      }
       video.removeEventListener('loadeddata', onLoadedData)
       video.removeEventListener('seeked', onSeeked)
       video.removeEventListener('error', onError)
@@ -487,6 +557,7 @@ async function captureAndCacheThumbnail(
     const onError = () => cleanup(null)
 
     const captureFrame = () => {
+      if (settled) return
       try {
         const vw = video.videoWidth || 1280
         const vh = video.videoHeight || 720
@@ -497,6 +568,8 @@ async function captureAndCacheThumbnail(
         canvas.height = targetH
         const ctx = canvas.getContext('2d')
         if (!ctx) {
+          canvas.width = 0
+          canvas.height = 0
           cleanup(null)
           return
         }
@@ -509,6 +582,9 @@ async function captureAndCacheThumbnail(
 
         canvas.toBlob(
           async (blob) => {
+            canvas.width = 0
+            canvas.height = 0
+            if (settled) return
             if (!blob) {
               cleanup(null)
               return
@@ -530,7 +606,8 @@ async function captureAndCacheThumbnail(
     }
 
     const onSeeked = () => {
-      setTimeout(captureFrame, 40)
+      if (settled) return
+      seekDelayTimer = setTimeout(captureFrame, 40)
     }
 
     const onLoadedData = () => {
@@ -559,12 +636,16 @@ export function enqueueThumbnailExtraction(
   if (inFlightIds.has(id)) return
   inFlightIds.add(id)
 
-  thumbQueueChain = thumbQueueChain.then(async () => {
-    try {
-      const url = await captureAndCacheThumbnail(id, videoUrl, durationMsHint)
-      if (url) onReady(id, url)
-    } finally {
+  thumbQueueChain = thumbQueueChain
+    .then(async () => {
+      try {
+        const url = await captureAndCacheThumbnail(id, videoUrl, durationMsHint)
+        if (url) onReady(id, url)
+      } finally {
+        inFlightIds.delete(id)
+      }
+    })
+    .catch(() => {
       inFlightIds.delete(id)
-    }
-  })
+    })
 }
