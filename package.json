@@ -1,6 +1,6 @@
 {
   "name": "recstudio",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "productName": "RecStudio",
   "description": "RecStudio — Pro Desktop Screen Recorder & Studio Editor",
   "main": "dist-electron/main.js",
@@ -19,12 +19,13 @@
     "productName": "RecStudio",
     "artifactName": "RecStudio-Setup-${version}.${ext}",
     "publish": [
-      {
-        "provider": "github",
-        "owner": "beyondyousafmughal",
-        "repo": "RecStudio"
-      }
-    ],
+  {
+    "provider": "github",
+    "owner": "beyondyousafmughal",
+    "repo": "RecStudio",
+    "releaseType": "release"
+  }
+],
     "directories": {
       "output": "release"
     },
