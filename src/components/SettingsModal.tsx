@@ -25,8 +25,11 @@ import {
 import { MOTION_PRESET_CONFIGS, MotionPresetId } from '../utils/autoZoom'
 import { APP_HANDLE, APP_NAME } from '../constants/brand'
 import {
+  AppAccentColor,
   AppThemeMode,
+  STUDIO_ACCENT_PRESETS,
   StudioPreferences,
+  applyDocumentAccent,
   deriveProfileInitials,
   loadStudioPreferences,
   saveStudioPreferences,
@@ -82,13 +85,7 @@ function AppleBlueSwitch({
       onClick={() => {
         if (!disabled) onToggle()
       }}
-      className={`toggle focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
-        disabled
-          ? 'bg-[#2C2C2E] border-white/10 opacity-45 cursor-not-allowed'
-          : checked
-          ? 'bg-[#2580FF] border-[#2580FF]/60'
-          : 'bg-[#2C2C2E] border-white/10'
-      }`}
+      className={`toggle ${disabled ? 'opacity-45 cursor-not-allowed' : ''}`}
     >
       <span className={`toggle-thumb ${checked ? 'translate-x-4' : 'translate-x-0'}`} />
     </button>
@@ -104,11 +101,11 @@ function InfoTooltipBadge({ text }: { text: string }) {
       onMouseLeave={() => setHover(false)}
     >
       <Info
-        className="w-3.5 h-3.5 text-[#EBEBF5]/38 hover:text-[#60A5FA] cursor-help transition-colors"
+        className="w-3.5 h-3.5 text-[#8E929B]/70 hover:text-white cursor-help transition-colors"
         strokeWidth={1.6}
       />
       {hover && (
-        <div className="absolute left-0 top-full mt-2 w-60 p-2.5 rounded-xl bg-[#1A1A20] border border-white/[0.12] text-[11px] text-[#EBEBF5]/90 shadow-2xl z-30 pointer-events-none leading-relaxed">
+        <div className="mac-menu absolute left-0 top-full mt-1.5 w-60 p-2 text-[11.5px] text-[#F4F4F6] z-30 pointer-events-none leading-relaxed">
           {text}
         </div>
       )}
@@ -131,52 +128,73 @@ function AppearanceCard({
     const isLight = variant === 'light'
     return (
       <div
-        className="w-full h-full flex flex-col p-1.5"
-        style={{ backgroundColor: isLight ? '#F5F5F7' : '#111114' }}
+        className="w-full h-full flex flex-col p-1.5 gap-1"
+        style={{ backgroundColor: isLight ? '#F4F4F2' : '#08090B' }}
       >
-        <div className="flex items-center gap-0.5 mb-1">
-          <span className="w-1 h-1 rounded-full" style={{ backgroundColor: '#FF5F57' }} />
-          <span className="w-1 h-1 rounded-full" style={{ backgroundColor: '#FEBC2E' }} />
-          <span className="w-1 h-1 rounded-full" style={{ backgroundColor: '#28C840' }} />
+        {/* Top floating capsule mini bar */}
+        <div
+          className="h-2 rounded-[3px] px-1 flex items-center justify-between"
+          style={{
+            backgroundColor: isLight ? '#FFFFFF' : '#111215',
+            border: isLight
+              ? '1px solid rgba(17, 18, 21, 0.08)'
+              : '1px solid rgba(255, 255, 255, 0.08)',
+          }}
+        >
+          <span
+            className="w-1 h-1 rounded-full"
+            style={{
+              backgroundColor: 'var(--accent)',
+            }}
+          />
+          <span
+            className="w-3 h-0.5 rounded-full"
+            style={{
+              backgroundColor: isLight ? 'rgba(17, 18, 21, 0.25)' : 'rgba(255, 255, 255, 0.22)',
+            }}
+          />
         </div>
         <div className="flex-1 flex gap-1 min-h-0">
           <div
             className="w-3.5 rounded-[3px] p-0.5 space-y-0.5"
-            style={{ backgroundColor: isLight ? '#E5E7EB' : '#1C1C21' }}
+            style={{
+              backgroundColor: isLight ? '#FFFFFF' : '#111215',
+              border: isLight
+                ? '1px solid rgba(17, 18, 21, 0.08)'
+                : '1px solid rgba(255, 255, 255, 0.08)',
+            }}
           >
             <div
               className="h-0.5 w-full rounded-full"
-              style={{ backgroundColor: isLight ? 'rgba(37, 128, 255, 0.7)' : '#2580FF' }}
+              style={{ backgroundColor: isLight ? '#18181B' : '#E4E4E7' }}
             />
             <div
               className="h-0.5 w-2/3 rounded-full"
               style={{
                 backgroundColor: isLight
-                  ? 'rgba(156, 163, 175, 0.65)'
-                  : 'rgba(255, 255, 255, 0.2)',
+                  ? 'rgba(17, 18, 21, 0.18)'
+                  : 'rgba(255, 255, 255, 0.18)',
               }}
             />
           </div>
           <div
             className="flex-1 rounded-[3px] p-1 flex flex-col justify-between"
             style={{
-              backgroundColor: isLight ? '#FFFFFF' : '#18181D',
+              backgroundColor: isLight ? '#FFFFFF' : '#111215',
               border: isLight
-                ? '1px solid rgba(0, 0, 0, 0.06)'
+                ? '1px solid rgba(17, 18, 21, 0.08)'
                 : '1px solid rgba(255, 255, 255, 0.08)',
             }}
           >
             <div
               className="h-1 w-4/5 rounded-full"
-              style={{ backgroundColor: isLight ? '#CBD5E1' : '#2C2C34' }}
+              style={{ backgroundColor: isLight ? '#D4D4D8' : '#1F2229' }}
             />
             <div
-              className="h-2.5 w-full rounded-[2px]"
+              className="h-2 w-full rounded-[2px]"
               style={{
-                backgroundColor: isLight ? '#DBEAFE' : 'rgba(37, 128, 255, 0.18)',
-                border: isLight
-                  ? '1px solid #93C5FD'
-                  : '1px solid rgba(37, 128, 255, 0.45)',
+                backgroundColor: 'var(--accent-soft)',
+                border: '1px solid var(--accent-border)',
               }}
             />
           </div>
@@ -189,13 +207,13 @@ function AppearanceCard({
     <button
       type="button"
       onClick={onSelect}
-      className="flex flex-col items-center gap-1.5 group focus:outline-none"
+      className="flex flex-col items-center gap-1 group focus:outline-none"
     >
       <div
-        className={`theme-preview-locked w-[82px] h-[54px] rounded-xl overflow-hidden relative border transition-all ${
+        className={`theme-preview-locked w-[76px] h-[48px] rounded-[8px] overflow-hidden relative border transition-all duration-150 group-hover:scale-[1.03] group-active:scale-[0.97] ${
           selected
-            ? 'border-[#2580FF] ring-2 ring-[#2580FF]/35 shadow-[0_0_0_1px_rgba(37,128,255,0.4)]'
-            : 'border-white/[0.12] group-hover:border-white/30'
+            ? 'border-[var(--accent)] ring-2 ring-[var(--accent-soft)]'
+            : 'border-white/[0.10] group-hover:border-white/30'
         }`}
       >
         {mode === 'system' ? (
@@ -216,14 +234,17 @@ function AppearanceCard({
         )}
 
         {selected && (
-          <div className="absolute bottom-1 right-1 w-4 h-4 rounded-full bg-[#2580FF] text-white flex items-center justify-center shadow-md">
-            <Check className="w-2.5 h-2.5" strokeWidth={2.75} />
+          <div
+            className="animate-check-spring absolute bottom-1 right-1 w-3.5 h-3.5 rounded-full flex items-center justify-center shadow"
+            style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+          >
+            <Check className="w-2.5 h-2.5" strokeWidth={3} />
           </div>
         )}
       </div>
       <span
         className={`text-[11px] font-medium transition-colors ${
-          selected ? 'text-[#60A5FA]' : 'text-[#EBEBF5]/60 group-hover:text-white'
+          selected ? 'text-white' : 'text-[#8E929B] group-hover:text-white'
         }`}
       >
         {label}
@@ -235,24 +256,23 @@ function AppearanceCard({
 function PresetMiniPreview({ preset }: { preset: MotionPresetId }) {
   const isFocused = preset === 'focused'
   return (
-    <div className="w-[78px] h-[50px] rounded-lg bg-[#1A1A1E] border border-white/[0.08] overflow-hidden relative shrink-0 select-none">
+    <div className="w-[78px] h-[50px] rounded-[8px] bg-[#0C0D10] border border-white/[0.08] overflow-hidden relative shrink-0 select-none">
       <div
         className={`w-full h-full origin-center relative ${
           isFocused ? 'motion-focused-stage' : 'motion-cinematic-stage'
         }`}
       >
         <div className="h-2.5 px-1.5 flex items-center gap-0.5 bg-white/[0.04] border-b border-white/[0.06]">
-          <span className="w-1 h-1 rounded-full bg-white/25" />
+          <span className="w-1 h-1 rounded-full bg-white" />
           <span className="w-1 h-1 rounded-full bg-white/20" />
-          <span className="w-1 h-1 rounded-full bg-white/15" />
         </div>
         <div className="p-1.5 space-y-1">
           <div className="h-1.5 w-8 rounded-full bg-white/12" />
           <div className="flex items-center justify-between pt-0.5">
             <div className="h-2 w-6 rounded-[2px] bg-white/[0.07]" />
-            <div className="w-5 h-2.5 rounded-[3px] bg-[#2580FF]/55 border border-[#60A5FA]/60 relative flex items-center justify-center">
+            <div className="w-5 h-2.5 rounded-[3px] bg-white/25 border border-white/50 relative flex items-center justify-center">
               <span
-                className={`absolute inset-0 rounded-[3px] border border-[#60A5FA] pointer-events-none ${
+                className={`absolute inset-0 rounded-[3px] border border-white pointer-events-none ${
                   isFocused ? 'motion-focused-ring' : 'motion-cinematic-ring'
                 }`}
               />
@@ -269,8 +289,8 @@ function PresetMiniPreview({ preset }: { preset: MotionPresetId }) {
       >
         <path
           d="M2 1.5 L2 17 L6.2 13 L9.3 19.5 L11.8 18.2 L8.8 12 L14.5 11.5 Z"
-          fill="#3B82F6"
-          stroke="#FFFFFF"
+          fill="#FFFFFF"
+          stroke="#090A0C"
           strokeWidth="1.5"
           strokeLinejoin="round"
         />
@@ -282,22 +302,22 @@ function PresetMiniPreview({ preset }: { preset: MotionPresetId }) {
 function PermissionBadge({ status }: { status: PermissionState }) {
   if (status === 'granted') {
     return (
-      <span className="inline-flex items-center gap-1.5 text-[11.5px] font-medium px-2.5 py-0.5 rounded-full bg-[#30D158]/15 text-[#30D158] border border-[#30D158]/30">
-        <span className="w-1.5 h-1.5 rounded-full bg-[#30D158]" />
+      <span className="inline-flex items-center gap-1.5 text-[11px] font-mono font-medium px-2.5 py-0.5 rounded-[6px] bg-[#34D399]/14 text-[#34D399] border border-[#34D399]/30">
+        <span className="w-1.5 h-1.5 rounded-full bg-[#34D399]" />
         Granted
       </span>
     )
   }
   if (status === 'denied') {
     return (
-      <span className="inline-flex items-center gap-1.5 text-[11.5px] font-medium px-2.5 py-0.5 rounded-full bg-[#FF453A]/15 text-[#FF453A] border border-[#FF453A]/30">
-        <span className="w-1.5 h-1.5 rounded-full bg-[#FF453A]" />
+      <span className="inline-flex items-center gap-1.5 text-[11px] font-mono font-medium px-2.5 py-0.5 rounded-[6px] bg-[#FF3B4E]/15 text-[#FF3B4E] border border-[#FF3B4E]/30">
+        <span className="w-1.5 h-1.5 rounded-full bg-[#FF3B4E]" />
         Denied
       </span>
     )
   }
   return (
-    <span className="inline-flex items-center gap-1.5 text-[11.5px] font-medium px-2.5 py-0.5 rounded-full bg-white/[0.06] text-[#EBEBF5]/55 border border-white/[0.08]">
+    <span className="inline-flex items-center gap-1.5 text-[11px] font-mono font-medium px-2.5 py-0.5 rounded-[6px] bg-white/[0.06] text-[#8B8E98] border border-white/[0.08]">
       {status === 'not-detected' ? 'Not detected' : 'Status unavailable'}
     </span>
   )
@@ -613,6 +633,11 @@ export default function SettingsModal({
     await window.electronAPI?.setThemeMode?.(mode)?.catch?.(() => {})
   }
 
+  const handleSelectAccent = (accent: AppAccentColor) => {
+    applyDocumentAccent(accent)
+    updatePrefs({ accentColor: accent })
+  }
+
   const handleToggleTaskbar = async () => {
     const next = !prefs.showInTaskbar
     updatePrefs({ showInTaskbar: next })
@@ -761,29 +786,33 @@ export default function SettingsModal({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-5 animate-fade-in"
+      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-5 animate-backdrop-enter"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="settings-modal-shell w-full max-w-[860px] h-[min(610px,calc(100vh-40px))] bg-[#09090B] border border-white/[0.08] rounded-2xl shadow-[0_32px_90px_rgba(0,0,0,0.9)] overflow-hidden flex text-[#F5F5F7] relative"
+        className="bento-island settings-modal-shell w-full max-w-[830px] h-[min(596px,calc(100vh-44px))] bg-[#131419] border border-white/[0.10] rounded-[14px] shadow-[0_28px_80px_rgba(0,0,0,0.78)] overflow-hidden flex text-[#F4F4F6] relative animate-modal-enter"
       >
         {/* Top-Right Close (X) anchored to modal shell */}
         <button
           type="button"
           onClick={onClose}
           title="Close Settings (Esc)"
-          className="absolute top-4 right-4 w-8 h-8 rounded-lg bg-[#131316] hover:bg-[#1E1E24] border border-white/[0.07] text-[#EBEBF5]/65 hover:text-white flex items-center justify-center transition-colors z-20"
+          className="mac-toolbar-btn absolute top-3 right-3 z-20"
         >
-          <X className="w-4 h-4" strokeWidth={1.75} />
+          <X className="w-3.5 h-3.5" strokeWidth={1.75} />
         </button>
-        {/* ── Left Navigation Rail (220px) ─────────────────────────────────────────── */}
-        <aside className="w-[220px] shrink-0 bg-[#09090B] border-r border-white/[0.06] flex flex-col justify-between p-4">
-          <div>
-            <h1 className="text-[22px] font-bold text-white tracking-[-0.025em] px-2.5 pt-1 pb-4">
-              Settings
-            </h1>
 
-            <nav className="space-y-1">
+        {/* ── Left Category Rail (208px) ───────────────────────────────────────── */}
+        <aside className="w-[208px] shrink-0 flex flex-col justify-between p-3 bg-[#0E1015] border-r border-white/[0.07]">
+          <div>
+            <div className="flex items-center gap-2 px-2.5 pt-1 pb-3">
+              <span className="w-2 h-2 rounded-full brand-accent-dot shrink-0" />
+              <h1 className="text-[14px] font-semibold text-white tracking-tight">
+                Settings
+              </h1>
+            </div>
+
+            <nav className="space-y-0.5">
               {navItems.map((item) => {
                 const Icon = item.icon
                 const active = activeTab === item.id
@@ -791,62 +820,81 @@ export default function SettingsModal({
                   <button
                     key={item.id}
                     type="button"
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => setActiveTab(item.id)}
-                    className={`w-full h-9 px-3 rounded-xl flex items-center gap-2.5 text-[13px] font-medium transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
+                    className={`relative w-full h-[30px] px-2.5 rounded-[8px] flex items-center gap-2 text-[13px] font-medium transition-all duration-150 active:scale-[0.98] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                       active
-                        ? 'bg-[#13233B] text-[#60A5FA] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]'
-                        : 'text-[#EBEBF5]/65 hover:text-white hover:bg-white/[0.04]'
+                        ? 'mac-sidebar-active bg-[var(--accent-soft)] text-white'
+                        : 'text-[#8B8E98] hover:text-white hover:bg-white/[0.05]'
                     }`}
                   >
-                    <Icon className="w-4 h-4 shrink-0" strokeWidth={1.5} />
-                    <span>{item.label}</span>
+                    {active && (
+                      <span className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-[var(--accent)]" />
+                    )}
+                    <Icon
+                      className={`w-3.5 h-3.5 shrink-0 transition-colors ${
+                        active ? 'text-[var(--accent-light)]' : 'text-[#8E929B]'
+                      }`}
+                      strokeWidth={1.75}
+                    />
+                    <span className="truncate">{item.label}</span>
                   </button>
                 )
               })}
             </nav>
           </div>
 
-          {/* Bottom-Pinned Local Profile Pill */}
+          {/* Bottom-Pinned Local Profile Row */}
           <button
             type="button"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => setActiveTab('account')}
-            className={`w-full p-2 rounded-xl border flex items-center justify-between transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
+            className={`relative w-full px-2.5 py-2 rounded-[10px] border flex items-center justify-between transition-all duration-150 active:scale-[0.98] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
               activeTab === 'account'
-                ? 'bg-[#13233B] border-[#2580FF]/40 text-white'
-                : 'bg-[#131316] border-white/[0.06] hover:border-white/[0.14] text-[#EBEBF5]/85'
+                ? 'mac-sidebar-active bg-[var(--accent-soft)] border-[var(--accent-border)] text-white'
+                : 'bg-[#171920] border-white/[0.08] hover:bg-[#242731] text-[#F4F4F6]/90'
             }`}
           >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-7 h-7 rounded-full bg-[#2580FF] text-white text-[11px] font-bold flex items-center justify-center shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <div
+                className="w-6 h-6 rounded-full text-[10px] font-bold flex items-center justify-center shrink-0"
+                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+              >
                 {initials}
               </div>
               <span className="text-[12.5px] font-medium truncate">
                 {prefs.profileName || 'Local profile'}
               </span>
             </div>
-            <ChevronRight className="w-3.5 h-3.5 text-[#EBEBF5]/40 shrink-0" strokeWidth={1.75} />
+            <ChevronRight
+              className={`w-3.5 h-3.5 shrink-0 ${
+                activeTab === 'account' ? 'text-[var(--accent-light)]' : 'text-[#8E929B]'
+              }`}
+              strokeWidth={1.75}
+            />
           </button>
         </aside>
 
         {/* ── Right Content Pane ───────────────────────────────────────────────────── */}
-        <section className="flex-1 bg-[#09090B] relative overflow-y-auto px-8 py-7 pr-12">
+        <section className="flex-1 bg-[#131419] relative overflow-y-auto px-6 py-5 pr-10">
+          <div key={activeTab} className="animate-tab-enter">
 
           {/* ───────── GENERAL TAB ───────── */}
           {activeTab === 'general' && (
-            <div className="max-w-[560px] space-y-6 pr-4 pb-6">
+            <div className="max-w-[540px] space-y-4 pr-2 pb-6">
               <div>
-                <h2 className="text-[19px] font-semibold text-white tracking-[-0.02em]">General</h2>
-                <p className="text-[12.5px] text-[#EBEBF5]/48 mt-1">
+                <h2 className="text-[16px] font-semibold text-white tracking-tight">General</h2>
+                <p className="text-[12px] text-[#8B8E98] mt-0.5">
                   Customize {APP_HANDLE} appearance, desktop integration, storage locations, and
                   updates.
                 </p>
               </div>
 
-              {/* Appearance & Language Grouped Card */}
-              <div className="bg-[#131316] border border-white/[0.06] rounded-2xl divide-y divide-white/[0.06]">
-                <div className="px-4 py-4 flex items-center justify-between gap-4">
-                  <div className="text-[13.5px] font-medium text-white">Appearance</div>
-                  <div className="flex items-center gap-3">
+              {/* Appearance & Studio Accent Card */}
+              <div className="studio-card divide-y divide-white/[0.07]">
+                <div className="px-3.5 py-3 flex items-center justify-between gap-4">
+                  <div className="text-[13px] font-medium text-white">Appearance</div>
+                  <div className="flex items-center gap-2.5">
                     <AppearanceCard
                       mode="light"
                       label="Light"
@@ -867,27 +915,84 @@ export default function SettingsModal({
                     />
                   </div>
                 </div>
+
+                {/* 4-Color Studio Accent Picker */}
+                <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-medium text-white">Accent Color</div>
+                    <div className="text-[11px] text-[#8B8E98] mt-0.5">
+                      {STUDIO_ACCENT_PRESETS.find((a) => a.id === prefs.accentColor)?.label ??
+                        'Rec Blue'}{' '}
+                      studio highlight across CTAs, sliders &amp; tabs
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0" role="radiogroup" aria-label="Accent Color">
+                    {STUDIO_ACCENT_PRESETS.map((preset) => {
+                      const active = prefs.accentColor === preset.id
+                      const darkCheck = preset.id === 'amber'
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          aria-label={preset.label}
+                          title={`${preset.label} (${preset.hex})`}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => handleSelectAccent(preset.id)}
+                          style={{ backgroundColor: preset.hex }}
+                          className={`w-6 h-6 rounded-full flex items-center justify-center transition-all duration-150 hover:scale-110 active:scale-95 ${
+                            active
+                              ? 'ring-2 ring-white ring-offset-2 ring-offset-[#171920] scale-105 shadow-md'
+                              : 'opacity-85 hover:opacity-100 ring-1 ring-white/20'
+                          }`}
+                        >
+                          {active && (
+                            <Check
+                              className={`w-3 h-3 animate-check-spring ${
+                                darkCheck ? 'keep-ink-text text-[#090A0C]' : 'keep-white-text text-white'
+                              }`}
+                              strokeWidth={3}
+                            />
+                          )}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
               </div>
 
               {/* Performance Mode Section */}
-              <div className="space-y-2.5">
-                <div className="text-[12px] font-semibold uppercase tracking-wider text-[#EBEBF5]/45 px-0.5">
-                  Performance mode
+              <div className="space-y-1.5">
+                <div className="text-[10.5px] font-mono uppercase tracking-[0.06em] text-[#8B8E98] px-0.5">
+                  Performance Mode
                 </div>
-                <div className="bg-[#131316] border border-white/[0.06] rounded-2xl p-4 space-y-3">
+                <div className="studio-card px-3.5 py-3 space-y-2.5">
                   <div className="flex items-center justify-between gap-4">
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <Gauge className="w-3.5 h-3.5 text-[#60A5FA] shrink-0" />
-                        <span className="text-[13.5px] font-medium text-white">
+                        <Gauge className="w-3.5 h-3.5 text-[#D4D4D8] shrink-0" />
+                        <span className="text-[13px] font-medium text-white">
                           {perfInfo.mode === 'normal'
                             ? 'Normal — Low-End PC'
                             : 'Advanced — High-End Pro'}
                         </span>
+                        {perfInfo.mode === perfInfo.recommendedMode && (
+                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-[5px] bg-[#34D399]/14 text-[#34D399] border border-[#34D399]/30">
+                            Recommended
+                          </span>
+                        )}
                       </div>
-                      <div className="text-[11px] font-mono text-[#EBEBF5]/48 mt-1">
-                        Detected: {perfInfo.specs.ramGB} GB RAM • {perfInfo.specs.cpuCores} Cores •{' '}
-                        {perfInfo.specs.gpuLabel}
+                      <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
+                        <span className="text-[10.5px] font-mono tabular-nums px-1.5 py-0.5 rounded-[5px] bg-white/[0.05] border border-white/[0.08] text-[#8B8E98]">
+                          {perfInfo.specs.ramGB} GB RAM
+                        </span>
+                        <span className="text-[10.5px] font-mono tabular-nums px-1.5 py-0.5 rounded-[5px] bg-white/[0.05] border border-white/[0.08] text-[#8B8E98]">
+                          {perfInfo.specs.cpuCores} Cores
+                        </span>
+                        <span className="text-[10.5px] font-mono truncate max-w-[200px] px-1.5 py-0.5 rounded-[5px] bg-white/[0.05] border border-white/[0.08] text-[#8B8E98]">
+                          {perfInfo.specs.gpuLabel}
+                        </span>
                       </div>
                     </div>
 
@@ -908,13 +1013,14 @@ export default function SettingsModal({
                                 setPendingModeSwitch(opt.id)
                               }
                             }}
-                            className={`px-3 py-1 rounded-[6px] text-[11.5px] font-medium transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
+                            className={`h-[24px] px-2.5 text-[12px] font-medium transition-colors flex items-center gap-1.5 ${
                               active
                                 ? 'apple-segmented-active'
-                                : 'text-[#EBEBF5]/60 hover:text-white'
+                                : 'text-[#8B8E98] hover:text-white rounded-[6px]'
                             }`}
                           >
-                            {opt.label}
+                            {active && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
+                            <span>{opt.label}</span>
                           </button>
                         )
                       })}
@@ -922,8 +1028,8 @@ export default function SettingsModal({
                   </div>
 
                   {perfInfo.recommendedMode === 'normal' && perfInfo.mode === 'advanced' && (
-                    <div className="rounded-xl px-3 py-2 bg-[#F59E0B]/10 border border-[#F59E0B]/25 text-[11.5px] text-[#FCD34D] flex items-start gap-2 leading-snug">
-                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#FBBF24]" />
+                    <div className="rounded-[8px] px-2.5 py-1.5 bg-[#F59E0B]/12 border border-[#F59E0B]/30 text-[11.5px] text-[#FCD34D] flex items-start gap-2 leading-snug">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#F59E0B]" />
                       <span>
                         Normal Mode is recommended for this PC. Running Advanced Mode may cause
                         overheating, lag, or slow exports.
@@ -934,13 +1040,13 @@ export default function SettingsModal({
               </div>
 
               {/* App Behavior Section */}
-              <div className="space-y-2.5">
-                <div className="text-[12px] font-semibold uppercase tracking-wider text-[#EBEBF5]/45 px-0.5">
-                  App behavior
+              <div className="space-y-1.5">
+                <div className="text-[10.5px] font-mono uppercase tracking-[0.06em] text-[#8B8E98] px-0.5">
+                  App Behavior
                 </div>
-                <div className="bg-[#131316] border border-white/[0.06] rounded-2xl divide-y divide-white/[0.06]">
-                  <div className="px-4 py-3.5 flex items-center justify-between gap-4">
-                    <div className="text-[13.5px] font-medium text-white">
+                <div className="studio-card divide-y divide-white/[0.07]">
+                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
+                    <div className="text-[13px] font-medium text-white">
                       Show app in the taskbar
                     </div>
                     <AppleBlueSwitch
@@ -950,12 +1056,12 @@ export default function SettingsModal({
                     />
                   </div>
 
-                  <div className="px-4 py-3.5 flex items-center justify-between gap-4">
+                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
                     <div>
-                      <div className="text-[13.5px] font-medium text-white">
+                      <div className="text-[13px] font-medium text-white">
                         Hide from taskbar while recording
                       </div>
-                      <div className="text-[11.5px] text-[#EBEBF5]/48 mt-0.5">
+                      <div className="text-[11px] text-[#8B8E98] mt-0.5">
                         Recording controls stay available in the system tray and on screen.
                       </div>
                     </div>
@@ -970,10 +1076,10 @@ export default function SettingsModal({
                     />
                   </div>
 
-                  <div className="px-4 py-3.5 flex items-center justify-between gap-4">
+                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
                     <div>
-                      <div className="text-[13.5px] font-medium text-white">Launch at login</div>
-                      <div className="text-[11.5px] text-[#EBEBF5]/48 mt-0.5">
+                      <div className="text-[13px] font-medium text-white">Launch at login</div>
+                      <div className="text-[11px] text-[#8B8E98] mt-0.5">
                         Open automatically when you sign in to your computer.
                       </div>
                     </div>
@@ -987,151 +1093,162 @@ export default function SettingsModal({
               </div>
 
               {/* Storage Section */}
-              <div className="space-y-2.5">
+              <div className="space-y-1.5">
                 <div>
-                  <div className="text-[12px] font-semibold uppercase tracking-wider text-[#EBEBF5]/45 px-0.5">
+                  <div className="text-[10.5px] font-mono uppercase tracking-[0.06em] text-[#8B8E98] px-0.5">
                     Storage
                   </div>
-                  <p className="text-[11.5px] text-[#EBEBF5]/46 mt-0.5 px-0.5">
+                  <p className="text-[11px] text-[#8B8E98]/85 mt-0.5 px-0.5">
                     Changing this location affects future recordings. Existing files stay in their
                     current folders.
                   </p>
                 </div>
 
-                <div className="bg-[#131316] border border-white/[0.06] rounded-2xl divide-y divide-white/[0.06]">
-                  <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+                <div className="studio-card divide-y divide-white/[0.07]">
+                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
-                        <span className="text-[13.5px] font-medium text-white">
-                          Recordings folder
+                        <span className="text-[13px] font-medium text-white">
+                          Recordings Folder
                         </span>
                         <InfoTooltipBadge text="Destination folder where newly captured video, webcam, and event telemetry files are saved." />
                       </div>
-                      <div className="text-[11px] font-mono text-[#EBEBF5]/48 mt-1 truncate">
+                      <div className="text-[11px] font-mono text-[#8B8E98] mt-0.5 truncate">
                         {appInfo.recordingsDir}
                       </div>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
                         onClick={() => window.electronAPI?.openFolder?.(appInfo.recordingsDir)}
-                        className="px-3 py-1.5 rounded-lg bg-[#1D1D22] hover:bg-[#27272E] border border-white/[0.08] text-[11.5px] font-medium text-[#EBEBF5]/90 transition-colors"
+                        className="btn-studio-secondary h-[28px] px-2.5 text-[12px]"
                       >
-                        Open folder
+                        Open…
                       </button>
                       <button
                         type="button"
                         onClick={handleChangeRecordingsFolder}
-                        className="px-3 py-1.5 rounded-lg bg-[#1D1D22] hover:bg-[#27272E] border border-white/[0.08] text-[11.5px] font-medium text-white transition-colors"
+                        className="btn-studio-secondary h-[28px] px-2.5 text-[12px]"
                       >
-                        Change folder
+                        Change…
                       </button>
                     </div>
                   </div>
 
-                  <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
-                        <span className="text-[13.5px] font-medium text-white">
-                          Projects folder
+                        <span className="text-[13px] font-medium text-white">
+                          Projects Folder
                         </span>
                         <InfoTooltipBadge text="Contains rendered MP4 exports and companion project state files." />
                       </div>
-                      <div className="text-[11px] font-mono text-[#EBEBF5]/48 mt-1 truncate">
+                      <div className="text-[11px] font-mono text-[#8B8E98] mt-0.5 truncate">
                         {appInfo.projectsDir}
                       </div>
                     </div>
                     <button
                       type="button"
                       onClick={() => window.electronAPI?.openFolder?.(appInfo.projectsDir)}
-                      className="px-3 py-1.5 rounded-lg bg-[#1D1D22] hover:bg-[#27272E] border border-white/[0.08] text-[11.5px] font-medium text-[#EBEBF5]/90 transition-colors shrink-0"
+                      className="btn-studio-secondary h-[28px] px-2.5 text-[12px] shrink-0"
                     >
-                      Open folder
+                      Open…
                     </button>
                   </div>
                 </div>
               </div>
 
               {/* Updates Section */}
-              <div className="space-y-2.5">
+              <div className="space-y-1.5">
                 <div className="flex items-center gap-1.5 px-0.5">
-                  <span className="text-[12px] font-semibold uppercase tracking-wider text-[#EBEBF5]/45">
-                    Updates
+                  <span className="text-[10.5px] font-mono uppercase tracking-[0.06em] text-[#8B8E98]">
+                    Software Update
                   </span>
                   <InfoTooltipBadge
                     text={`${APP_HANDLE} keeps builds verified locally with optional background checks and release channel control.`}
                   />
                 </div>
 
-                <div className="bg-[#131316] border border-white/[0.06] rounded-2xl divide-y divide-white/[0.06]">
-                  <div className="px-4 py-3.5 flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="text-[13.5px] font-medium text-white">
-                        Installed version{' '}
-                        <span className="font-mono text-[#EBEBF5]/70 ml-1">
-                          v{appInfo.appVersion}
-                        </span>
+                <div className="studio-card divide-y divide-white/[0.07]">
+                  <div className="px-3.5 py-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-[13px] font-medium text-white">
+                            Installed Version
+                          </span>
+                          <span className="font-mono tabular-nums text-[11px] font-medium px-1.5 py-0.5 rounded-[5px] bg-white/[0.06] border border-white/[0.08] text-[#F4F4F6]/85">
+                            v{appInfo.appVersion}
+                          </span>
+                        </div>
+                        <div
+                          className={`flex items-center gap-1.5 text-[11px] mt-1 ${
+                            updaterState.status === 'error'
+                              ? 'text-[#FF3B4E]'
+                              : 'text-[#34D399]'
+                          }`}
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          <span className="tabular-nums">{updateStatusText}</span>
+                        </div>
                       </div>
-                      <div
-                        className={`flex items-center gap-1.5 text-[11.5px] mt-0.5 ${
-                          updaterState.status === 'error'
-                            ? 'text-[#FF453A]'
-                            : updaterState.status === 'available' || updaterState.status === 'downloading'
-                            ? 'text-[#60A5FA]'
-                            : 'text-[#30D158]'
-                        }`}
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                        <span>{updateStatusText}</span>
+
+                      <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0 max-w-[270px]">
+                        {updaterState.status === 'available' && (
+                          <button
+                            type="button"
+                            onClick={() => window.electronAPI?.downloadUpdate?.()}
+                            className="btn-studio-primary h-[28px] px-2.5 text-[12px]"
+                          >
+                            Download
+                          </button>
+                        )}
+                        {updaterState.status === 'downloaded' && (
+                          <button
+                            type="button"
+                            onClick={() => window.electronAPI?.installUpdate?.()}
+                            className="btn-studio-primary h-[28px] px-2.5 text-[12px]"
+                          >
+                            Restart &amp; Update
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={handleCheckUpdates}
+                          disabled={checkingUpdates || updaterState.status === 'downloading'}
+                          className="btn-studio-secondary h-[28px] px-2.5 disabled:opacity-60 text-[12px]"
+                        >
+                          <RefreshCw
+                            className={`w-3 h-3 ${checkingUpdates ? 'animate-spin' : ''}`}
+                          />
+                          <span>{checkingUpdates ? 'Checking…' : 'Check Now'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setReleaseNotesOpen(true)}
+                          className="btn-studio-secondary h-[28px] px-2.5 text-[12px] text-white"
+                        >
+                          Release Notes
+                        </button>
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0 max-w-[260px]">
-                      {updaterState.status === 'available' && (
-                        <button
-                          type="button"
-                          onClick={() => window.electronAPI?.downloadUpdate?.()}
-                          className="px-2.5 py-1.5 rounded-lg bg-[#2580FF] hover:bg-[#3A8EFF] text-[11px] font-semibold text-white transition-colors"
-                        >
-                          Download
-                        </button>
-                      )}
-                      {updaterState.status === 'downloaded' && (
-                        <button
-                          type="button"
-                          onClick={() => window.electronAPI?.installUpdate?.()}
-                          className="px-2.5 py-1.5 rounded-lg bg-[#30D158] hover:bg-[#34D85E] text-[11px] font-semibold text-[#051B0B] transition-colors"
-                        >
-                          Restart &amp; Update
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={handleCheckUpdates}
-                        disabled={checkingUpdates || updaterState.status === 'downloading'}
-                        className="px-2.5 py-1.5 rounded-lg bg-[#1D1D22] hover:bg-[#27272E] disabled:opacity-60 border border-white/[0.08] text-[11px] font-medium text-white flex items-center gap-1.5 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
-                      >
-                        <RefreshCw
-                          className={`w-3 h-3 ${checkingUpdates ? 'animate-spin' : ''}`}
+                    {updaterState.status === 'downloading' && (
+                      <div className="w-full h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-white transition-all duration-150"
+                          style={{ width: `${Math.max(4, Math.min(100, updaterState.percent ?? 0))}%` }}
                         />
-                        <span>{checkingUpdates ? 'Checking…' : 'Check for Updates'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setReleaseNotesOpen(true)}
-                        className="px-2.5 py-1.5 rounded-lg bg-[#1D1D22] hover:bg-[#27272E] border border-white/[0.08] text-[11px] font-medium text-[#60A5FA] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
-                      >
-                        Release notes
-                      </button>
-                    </div>
+                      </div>
+                    )}
                   </div>
 
-                  <div className="px-4 py-3.5 flex items-center justify-between gap-4">
+                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
                     <div>
-                      <div className="text-[13.5px] font-medium text-white">
+                      <div className="text-[13px] font-medium text-white">
                         Automatically download updates
                       </div>
-                      <div className="text-[11.5px] text-[#EBEBF5]/48 mt-0.5">
+                      <div className="text-[11px] text-[#8B8E98] mt-0.5">
                         Download new updates in the background. You choose when to restart.
                       </div>
                     </div>
@@ -1150,10 +1267,10 @@ export default function SettingsModal({
 
           {/* ───────── RECORDING TAB ───────── */}
           {activeTab === 'recording' && (
-            <div className="max-w-[560px] space-y-6 pr-4 pb-6">
+            <div className="max-w-[540px] space-y-4 pr-2 pb-6">
               <div>
                 <div className="flex items-center gap-2">
-                  <h2 className="text-[19px] font-semibold text-white tracking-[-0.02em]">
+                  <h2 className="text-[16px] font-semibold text-white tracking-tight">
                     Recording
                   </h2>
                   <InfoTooltipBadge
@@ -1163,11 +1280,11 @@ export default function SettingsModal({
               </div>
 
               {/* Permissions Section */}
-              <div className="space-y-3">
+              <div className="space-y-2">
                 <div className="flex items-start justify-between gap-4">
                   <div>
-                    <div className="text-[14px] font-semibold text-white">Permissions</div>
-                    <div className="text-[12px] text-[#EBEBF5]/52 mt-0.5">
+                    <div className="text-[10.5px] font-mono uppercase tracking-[0.06em] text-[#8B8E98]">Permissions</div>
+                    <div className="text-[11.5px] text-[#8B8E98] mt-0.5">
                       Manage access to your screen, microphone and camera.
                     </div>
                   </div>
@@ -1175,39 +1292,34 @@ export default function SettingsModal({
                     type="button"
                     onClick={checkMediaPermissions}
                     disabled={checkingPerms}
-                    className="px-3 py-1.5 rounded-lg bg-[#1D1D22] hover:bg-[#27272E] disabled:opacity-60 border border-white/[0.08] text-[11.5px] font-medium text-white flex items-center gap-1.5 shrink-0 transition-colors"
+                    className="btn-studio-secondary h-[28px] px-2.5 disabled:opacity-60 text-[12px] shrink-0"
                   >
                     <RefreshCw className={`w-3 h-3 ${checkingPerms ? 'animate-spin' : ''}`} />
-                    <span>{checkingPerms ? 'Checking…' : 'Check again'}</span>
+                    <span>{checkingPerms ? 'Checking…' : 'Check Again'}</span>
                   </button>
                 </div>
 
-                <p className="text-[11.5px] text-[#EBEBF5]/45 leading-relaxed">
-                  Choose what to capture when you start a recording. Device access is managed by
-                  your operating system.
-                </p>
-
-                <div className="bg-[#131316] border border-white/[0.06] rounded-2xl divide-y divide-white/[0.06]">
-                  <div className="px-4 py-3.5 flex items-center justify-between gap-4">
+                <div className="studio-card divide-y divide-white/[0.07]">
+                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
                     <div className="flex items-center gap-2.5">
-                      <div className="w-7 h-7 rounded-lg bg-white/[0.05] flex items-center justify-center text-[#EBEBF5]/75">
+                      <div className="w-6 h-6 rounded-[6px] bg-white/[0.06] flex items-center justify-center text-[#F4F4F6]/80">
                         <Mic className="w-3.5 h-3.5" />
                       </div>
                       <div className="flex items-center gap-1.5">
-                        <span className="text-[13.5px] font-medium text-white">Microphone</span>
+                        <span className="text-[13px] font-medium text-white">Microphone</span>
                         <InfoTooltipBadge text="Required for capturing voiceover audio and generating Audio Captions." />
                       </div>
                     </div>
                     <PermissionBadge status={micPerm} />
                   </div>
 
-                  <div className="px-4 py-3.5 flex items-center justify-between gap-4">
+                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
                     <div className="flex items-center gap-2.5">
-                      <div className="w-7 h-7 rounded-lg bg-white/[0.05] flex items-center justify-center text-[#EBEBF5]/75">
+                      <div className="w-6 h-6 rounded-[6px] bg-white/[0.06] flex items-center justify-center text-[#F4F4F6]/80">
                         <Camera className="w-3.5 h-3.5" />
                       </div>
                       <div className="flex items-center gap-1.5">
-                        <span className="text-[13.5px] font-medium text-white">Camera</span>
+                        <span className="text-[13px] font-medium text-white">Camera</span>
                         <InfoTooltipBadge
                           text={
                             isNormalMode
@@ -1224,22 +1336,21 @@ export default function SettingsModal({
                 <button
                   type="button"
                   onClick={() => setPermHelperOpen(true)}
-                  className="px-3.5 py-2 rounded-xl bg-[#1D1D22] hover:bg-[#27272E] border border-white/[0.08] text-[12px] font-medium text-white flex items-center gap-2 transition-colors"
+                  className="btn-studio-secondary h-[28px] px-2.5 text-[12px]"
                 >
-                  <ShieldCheck className="w-3.5 h-3.5 text-[#60A5FA]" />
-                  <span>Review permission setup</span>
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#34D399]" />
+                  <span>Review Permission Setup</span>
                 </button>
               </div>
 
               {/* Hide Recording Controls Card */}
-              <div className="bg-[#131316] border border-white/[0.06] rounded-2xl px-4 py-3.5 flex items-center justify-between gap-4">
+              <div className="studio-card px-3.5 py-2.5 flex items-center justify-between gap-4">
                 <div>
-                  <div className="text-[13.5px] font-medium text-white">
+                  <div className="text-[13px] font-medium text-white">
                     Hide recording controls from captured video
                   </div>
-                  <div className="text-[11.5px] text-[#EBEBF5]/48 mt-0.5 leading-relaxed">
-                    While recording, the controls stay visible on your desktop and are hidden from
-                    the video. They may also disappear from screen sharing and remote desktop apps.
+                  <div className="text-[11px] text-[#8B8E98] mt-0.5 leading-relaxed">
+                    Controls stay visible on your desktop and are hidden from captured video.
                   </div>
                 </div>
                 <AppleBlueSwitch
@@ -1252,16 +1363,16 @@ export default function SettingsModal({
               </div>
 
               {/* Capture Engine & Defaults Card */}
-              <div className="space-y-2.5">
-                <div className="text-[12px] font-semibold uppercase tracking-wider text-[#EBEBF5]/45 px-0.5">
-                  Capture defaults
+              <div className="space-y-1.5">
+                <div className="text-[10.5px] font-mono uppercase tracking-[0.06em] text-[#8B8E98] px-0.5">
+                  Capture Defaults
                 </div>
-                <div className="bg-[#131316] border border-white/[0.06] rounded-2xl divide-y divide-white/[0.06]">
-                  <div className="px-4 py-3.5 flex items-center justify-between gap-4">
+                <div className="studio-card divide-y divide-white/[0.07]">
+                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
                     <div>
-                      <div className="text-[13.5px] font-medium text-white">Default Countdown</div>
-                      <div className="text-[11.5px] text-[#EBEBF5]/48 mt-0.5">
-                        Applied automatically to the Floating Dock timer.
+                      <div className="text-[13px] font-medium text-white">Default Countdown</div>
+                      <div className="text-[11px] text-[#8B8E98] mt-0.5">
+                        Applied automatically to the capture timer.
                       </div>
                     </div>
                     <div className="apple-segmented flex items-center gap-0.5">
@@ -1269,11 +1380,15 @@ export default function SettingsModal({
                         <button
                           key={sec}
                           type="button"
-                          onClick={() => updatePrefs({ defaultCountdown: sec })}
-                          className={`px-2.5 py-1 rounded-[6px] text-[11px] font-mono transition-all ${
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={(e) => {
+                            e.currentTarget.blur()
+                            updatePrefs({ defaultCountdown: sec })
+                          }}
+                          className={`h-[22px] px-2.5 text-[11.5px] font-mono transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                             prefs.defaultCountdown === sec
                               ? 'apple-segmented-active'
-                              : 'text-[#EBEBF5]/55 hover:text-white'
+                              : 'text-[#8B8E98] hover:text-white rounded-[6px]'
                           }`}
                         >
                           {sec}s
@@ -1282,23 +1397,23 @@ export default function SettingsModal({
                     </div>
                   </div>
 
-                  <div className="px-4 py-3.5 flex items-center justify-between gap-4">
+                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
                     <div>
                       <div className="flex items-center gap-2">
-                        <span className="text-[13.5px] font-medium text-white">
+                        <span className="text-[13px] font-medium text-white">
                           Cursor-Free Capture (FFmpeg)
                         </span>
                         <span
-                          className={`text-[10px] font-mono px-1.5 py-0.5 rounded-md ${
+                          className={`text-[10px] font-mono px-1.5 py-0.5 rounded-[5px] ${
                             prefs.preferFfmpegCapture
-                              ? 'bg-[#30D158]/15 text-[#30D158] border border-[#30D158]/30'
-                              : 'bg-white/[0.06] text-[#EBEBF5]/50'
+                              ? 'bg-[#34D399]/14 text-[#34D399] border border-[#34D399]/30'
+                              : 'bg-white/[0.06] text-[#8B8E98]'
                           }`}
                         >
                           -draw_mouse 0
                         </span>
                       </div>
-                      <div className="text-[11.5px] text-[#EBEBF5]/48 mt-0.5">
+                      <div className="text-[11px] text-[#8B8E98] mt-0.5">
                         Excludes native OS cursor from raw capture to eliminate double cursors.
                       </div>
                     </div>
@@ -1313,19 +1428,19 @@ export default function SettingsModal({
 
                   {!isNormalMode && (
                     <>
-                      <div className="px-4 py-3.5 flex items-center justify-between gap-4">
+                      <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-[13.5px] font-medium text-white">
+                            <span className="text-[13px] font-medium text-white">
                               Hardware Acceleration (GPU)
                             </span>
                             <span
-                              className={`text-[10.5px] font-mono px-2 py-0.5 rounded-full border ${
+                              className={`text-[10.5px] font-mono px-1.5 py-0.5 rounded-[5px] border ${
                                 hwEncoder.loading
-                                  ? 'bg-white/[0.06] text-[#EBEBF5]/55 border-white/[0.08]'
+                                  ? 'bg-white/[0.06] text-[#8B8E98] border-white/[0.08]'
                                   : hwEncoder.available
-                                  ? 'bg-[#30D158]/15 text-[#30D158] border-[#30D158]/30'
-                                  : 'bg-white/[0.06] text-[#EBEBF5]/55 border-white/[0.08]'
+                                  ? 'bg-[#34D399]/14 text-[#34D399] border-[#34D399]/30'
+                                  : 'bg-white/[0.06] text-[#8B8E98] border-white/[0.08]'
                               }`}
                             >
                               {hwEncoder.loading
@@ -1335,7 +1450,7 @@ export default function SettingsModal({
                                 : 'CPU Only (x264)'}
                             </span>
                           </div>
-                          <div className="text-[11.5px] text-[#EBEBF5]/48 mt-0.5">
+                          <div className="text-[11px] text-[#8B8E98] mt-0.5">
                             Use your graphics card for smoother recording and faster exports.
                           </div>
                         </div>
@@ -1353,12 +1468,12 @@ export default function SettingsModal({
                         />
                       </div>
 
-                      <div className="px-4 py-3.5 flex items-center justify-between gap-4">
+                      <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
                         <div>
-                          <div className="text-[13.5px] font-medium text-white">
+                          <div className="text-[13px] font-medium text-white">
                             Capture Frame Rate
                           </div>
-                          <div className="text-[11.5px] text-[#EBEBF5]/48 mt-0.5">
+                          <div className="text-[11px] text-[#8B8E98] mt-0.5">
                             FFmpeg grabber frame rate (30 FPS or 60 FPS).
                           </div>
                         </div>
@@ -1368,10 +1483,10 @@ export default function SettingsModal({
                               key={fps}
                               type="button"
                               onClick={() => updatePrefs({ captureFps: fps })}
-                              className={`px-2.5 py-1 rounded-[6px] text-[11px] font-mono transition-all ${
+                              className={`h-[22px] px-2.5 text-[11.5px] font-mono transition-colors ${
                                 prefs.captureFps === fps
                                   ? 'apple-segmented-active'
-                                  : 'text-[#EBEBF5]/55 hover:text-white'
+                                  : 'text-[#8B8E98] hover:text-white rounded-[6px]'
                               }`}
                             >
                               {fps} FPS
@@ -1388,27 +1503,27 @@ export default function SettingsModal({
 
           {/* ───────── MOTION TAB ───────── */}
           {activeTab === 'motion' && !isNormalMode && (
-            <div className="max-w-[540px] space-y-5 pr-4 pb-6">
+            <div className="max-w-[540px] space-y-4 pr-2 pb-6">
               <div>
                 <div className="flex items-center gap-2">
-                  <h2 className="text-[19px] font-semibold text-white tracking-[-0.02em]">
+                  <h2 className="text-[16px] font-semibold text-white tracking-tight">
                     Motion
                   </h2>
                   <InfoTooltipBadge text="Motion presets configure click zoom timing, easing curves, cursor size, hover dampening, and click bounce together." />
                 </div>
-                <p className="text-[12.5px] text-[#EBEBF5]/50 mt-1 leading-relaxed">
+                <p className="text-[12px] text-[#8B8E98] mt-0.5 leading-relaxed">
                   Changes affect this project and are remembered for new projects. Saved projects keep
                   their own settings.
                 </p>
               </div>
 
-              <div className="bg-[#131316] border border-white/[0.06] rounded-2xl divide-y divide-white/[0.06]">
-                <div className="px-4 py-3.5 flex items-center justify-between gap-4">
+              <div className="studio-card divide-y divide-white/[0.07]">
+                <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
                   <div>
-                    <div className="text-[13.5px] font-medium text-white">
+                    <div className="text-[13px] font-medium text-white">
                       Automatically add zooms
                     </div>
-                    <div className="text-[11.5px] text-[#EBEBF5]/48 mt-0.5">
+                    <div className="text-[11px] text-[#8B8E98] mt-0.5">
                       Add zooms on new recordings. Turning this off won&apos;t remove existing zooms.
                     </div>
                   </div>
@@ -1420,13 +1535,8 @@ export default function SettingsModal({
                 </div>
               </div>
 
-              <p className="text-[11.5px] text-[#EBEBF5]/42 leading-relaxed px-0.5">
-                Applying a preset replaces zoom timing, cursor size, smoothing and click bounce.
-                Preview each movement below.
-              </p>
-
-              <div className="space-y-2.5">
-                <div className="text-[12px] font-semibold uppercase tracking-wider text-[#EBEBF5]/45 px-0.5">
+              <div className="space-y-1.5">
+                <div className="text-[10.5px] font-mono uppercase tracking-[0.06em] text-[#8B8E98] px-0.5">
                   Presets
                 </div>
 
@@ -1446,25 +1556,30 @@ export default function SettingsModal({
                           handleSelectMotionPreset(presetId)
                         }
                       }}
-                      className={`bg-[#131316] border rounded-2xl p-4 cursor-pointer transition-all flex items-center justify-between gap-4 ${
+                      className={`studio-card p-3 cursor-pointer transition-all duration-150 flex items-center justify-between gap-4 ${
                         selected
-                          ? 'border-[#2580FF] ring-1 ring-[#2580FF]/40 bg-[#131A26]'
-                          : 'border-white/[0.07] hover:border-white/[0.16]'
+                          ? 'border-[var(--accent-border)] ring-1 ring-[var(--accent-soft)]'
+                          : 'border-white/[0.08] hover:border-white/[0.16]'
                       }`}
                     >
-                      <div className="flex items-start gap-3 min-w-0">
+                      <div className="flex items-start gap-2.5 min-w-0">
                         <div
                           className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
                             selected
-                              ? 'bg-[#2580FF] border-[#2580FF]'
+                              ? 'bg-[var(--accent)] border-[var(--accent)]'
                               : 'bg-transparent border-white/25'
                           }`}
                         >
-                          {selected && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
+                          {selected && (
+                            <span
+                              className="w-1.5 h-1.5 rounded-full"
+                              style={{ backgroundColor: 'var(--accent-fg)' }}
+                            />
+                          )}
                         </div>
                         <div className="min-w-0">
-                          <div className="text-[13.5px] font-semibold text-white">{cfg.name}</div>
-                          <div className="text-[11.5px] text-[#EBEBF5]/52 mt-0.5 leading-snug">
+                          <div className="text-[13px] font-semibold text-white">{cfg.name}</div>
+                          <div className="text-[11px] text-[#8B8E98] mt-0.5 leading-snug">
                             {cfg.description}
                           </div>
                         </div>
@@ -1480,46 +1595,44 @@ export default function SettingsModal({
 
           {/* ───────── AI TRANSCRIPTION (GROQ) TAB ───────── */}
           {activeTab === 'transcription' && (
-            <div className="max-w-[560px] space-y-6 pr-4 pb-6">
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <div className="flex items-center gap-2.5">
-                    <h2 className="text-[19px] font-semibold text-white tracking-[-0.02em]">
-                      AI Transcription (Groq)
-                    </h2>
-                    {savedGroqApiKey ? (
-                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-[#30D158]/15 text-[#30D158] border border-[#30D158]/30">
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#30D158]" />
-                        Connected
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-white/[0.06] text-[#EBEBF5]/55 border border-white/[0.08]">
-                        Not set
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-[12.5px] text-[#EBEBF5]/50 mt-1 leading-relaxed">
-                    Configure your Groq Whisper API key once to enable synced captions and fast
-                    transcription for recordings and pre-made videos.
-                  </p>
+            <div className="max-w-[540px] space-y-4 pr-2 pb-6">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-[16px] font-semibold text-white tracking-tight">
+                    AI Transcription (Groq)
+                  </h2>
+                  {savedGroqApiKey ? (
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-mono font-medium px-2 py-0.5 rounded-[5px] bg-[#34D399]/14 text-[#34D399] border border-[#34D399]/30">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#34D399]" />
+                      Connected
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-mono font-medium px-2 py-0.5 rounded-[5px] bg-white/[0.06] text-[#8B8E98] border border-white/[0.08]">
+                      Not set
+                    </span>
+                  )}
                 </div>
+                <p className="text-[12px] text-[#8B8E98] mt-0.5 leading-relaxed">
+                  Configure your Groq Whisper API key once to enable synced captions and fast
+                  transcription for recordings and pre-made videos.
+                </p>
               </div>
 
               {/* Groq API Key Card */}
-              <div className="bg-[#131316] border border-white/[0.06] rounded-2xl p-4 space-y-3">
+              <div className="studio-card p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-4">
                   <div className="flex items-center gap-2">
-                    <KeyRound className="w-4 h-4 text-[#22D3EE]" />
-                    <span className="text-[13.5px] font-medium text-white">Groq API Key</span>
+                    <KeyRound className="w-3.5 h-3.5 text-[#D4D4D8]" />
+                    <span className="text-[13px] font-medium text-white">Groq API Key</span>
                   </div>
                   <button
                     type="button"
                     onClick={() =>
                       window.electronAPI?.openExternalUrl?.('https://console.groq.com/keys')
                     }
-                    className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[#60A5FA] hover:text-[#93C5FD] transition-colors"
+                    className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[#D4D4D8] hover:text-white hover:underline"
                   >
-                    <span>Get key at console.groq.com/keys</span>
+                    <span>console.groq.com/keys</span>
                     <ExternalLink className="w-3 h-3" />
                   </button>
                 </div>
@@ -1533,13 +1646,13 @@ export default function SettingsModal({
                       placeholder="gsk_..."
                       spellCheck={false}
                       autoComplete="off"
-                      className="w-full bg-[#09090B] border border-white/[0.1] rounded-xl pl-3 pr-9 py-2 text-[12.5px] font-mono text-white placeholder:text-[#EBEBF5]/35 focus:outline-none focus:border-[#2580FF]"
+                      className="mac-input w-full pl-2.5 pr-8 text-[12.5px] font-mono"
                     />
                     <button
                       type="button"
                       onClick={() => setShowGroqKey((v) => !v)}
                       title={showGroqKey ? 'Hide API key' : 'Show API key'}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#EBEBF5]/45 hover:text-white p-0.5"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-[#8B8E98] hover:text-white p-0.5"
                     >
                       {showGroqKey ? (
                         <EyeOff className="w-3.5 h-3.5" />
@@ -1551,7 +1664,7 @@ export default function SettingsModal({
                   <button
                     type="button"
                     onClick={handleSaveGroqSettings}
-                    className="px-4 py-2 rounded-xl bg-[#2580FF] hover:bg-[#3A8EFF] text-white text-[12.5px] font-semibold shrink-0 transition-colors"
+                    className="btn-studio-primary h-[28px] px-3.5 text-[12.5px] shrink-0"
                   >
                     Save
                   </button>
@@ -1560,10 +1673,10 @@ export default function SettingsModal({
                 {groqSaveStatus && (
                   <div className="flex items-center">
                     <span
-                      className={`inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-0.5 rounded-full border ${
+                      className={`inline-flex items-center gap-1.5 text-[11px] font-mono font-medium px-2 py-0.5 rounded-[5px] border ${
                         groqSaveStatus === 'Saved'
-                          ? 'bg-[#30D158]/15 text-[#30D158] border-[#30D158]/30'
-                          : 'bg-[#FF453A]/15 text-[#FF453A] border-[#FF453A]/30'
+                          ? 'bg-[#34D399]/14 text-[#34D399] border-[#34D399]/30'
+                          : 'bg-[#FF3B4E]/15 text-[#FF3B4E] border-[#FF3B4E]/30'
                       }`}
                     >
                       {groqSaveStatus}
@@ -1571,18 +1684,18 @@ export default function SettingsModal({
                   </div>
                 )}
 
-                <p className="text-[11px] text-[#EBEBF5]/45">
+                <p className="text-[11px] text-[#8B8E98]">
                   Stored locally in your {APP_HANDLE} settings file and never shared anywhere except
                   official Groq Whisper API requests.
                 </p>
               </div>
 
               {/* Default Whisper Model Selector */}
-              <div className="space-y-2.5">
-                <div className="text-[12px] font-semibold uppercase tracking-wider text-[#EBEBF5]/45 px-0.5">
+              <div className="space-y-1.5">
+                <div className="text-[10.5px] font-mono uppercase tracking-[0.06em] text-[#8B8E98] px-0.5">
                   Default Whisper Model
                 </div>
-                <div className="bg-[#131316] border border-white/[0.06] rounded-2xl divide-y divide-white/[0.06]">
+                <div className="studio-card divide-y divide-white/[0.07]">
                   {(
                     [
                       {
@@ -1603,22 +1716,22 @@ export default function SettingsModal({
                         key={item.id}
                         type="button"
                         onClick={() => handleSelectGroqModel(item.id)}
-                        className="w-full px-4 py-3.5 flex items-center justify-between gap-4 text-left hover:bg-white/[0.02] transition-colors"
+                        className="w-full px-3.5 py-2.5 flex items-center justify-between gap-4 text-left hover:bg-white/[0.03] transition-colors"
                       >
                         <div>
-                          <div className="text-[13.5px] font-medium text-white flex items-center gap-2">
+                          <div className="text-[13px] font-medium text-white flex items-center gap-2">
                             <span>{item.title}</span>
                           </div>
-                          <div className="text-[11.5px] text-[#EBEBF5]/48 mt-0.5">{item.desc}</div>
+                          <div className="text-[11px] text-[#8B8E98] mt-0.5">{item.desc}</div>
                         </div>
                         <span
                           className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
                             selected
-                              ? 'border-[#2580FF] bg-[#2580FF]/20'
-                              : 'border-white/20 bg-transparent'
+                              ? 'border-white bg-white/20'
+                              : 'border-white/25 bg-transparent'
                           }`}
                         >
-                          {selected && <span className="w-2 h-2 rounded-full bg-[#2580FF]" />}
+                          {selected && <span className="w-2 h-2 rounded-full bg-white" />}
                         </span>
                       </button>
                     )
@@ -1630,19 +1743,24 @@ export default function SettingsModal({
 
           {/* ───────── SHORTCUTS TAB ───────── */}
           {activeTab === 'shortcuts' && (
-            <div className="max-w-[540px] space-y-5 pr-4 pb-6">
+            <div className="max-w-[540px] space-y-4 pr-2 pb-6">
               <div>
-                <h2 className="text-[19px] font-semibold text-white tracking-[-0.02em]">
-                  Shortcuts
+                <h2 className="text-[16px] font-semibold text-white tracking-tight">
+                  Keyboard Shortcuts
                 </h2>
-                <p className="text-[12.5px] text-[#EBEBF5]/50 mt-1">
+                <p className="text-[12px] text-[#8B8E98] mt-0.5">
                   Global capture hotkeys and Studio Editor keyboard shortcuts.
                 </p>
               </div>
 
-              <div className="bg-[#131316] border border-white/[0.06] rounded-2xl divide-y divide-white/[0.06]">
+              <div className="studio-card divide-y divide-white/[0.07]">
                 {[
                   { keys: 'Ctrl + Shift + R', label: 'Start / Stop Recording', sub: 'Global desktop hotkey' },
+                  {
+                    keys: 'Alt + H',
+                    label: 'Hide / Show Recording Bar',
+                    sub: 'Collapse floating controls into a subtle corner peek dot',
+                  },
                   ...(!isNormalMode
                     ? [
                         {
@@ -1671,13 +1789,13 @@ export default function SettingsModal({
                 ].map((item) => (
                   <div
                     key={item.keys}
-                    className="px-4 py-2.5 flex items-center justify-between gap-4"
+                    className="px-3.5 py-2 flex items-center justify-between gap-4"
                   >
                     <div>
                       <div className="text-[13px] font-medium text-white">{item.label}</div>
-                      <div className="text-[11px] text-[#EBEBF5]/45">{item.sub}</div>
+                      <div className="text-[11px] text-[#8B8E98]">{item.sub}</div>
                     </div>
-                    <kbd className="font-mono text-[11px] px-2 py-1 rounded-lg bg-[#09090B] border border-white/[0.1] text-[#EBEBF5]/90 shrink-0">
+                    <kbd className="kbd-cap px-2 py-0.5 text-[11px] shrink-0">
                       {item.keys}
                     </kbd>
                   </div>
@@ -1688,26 +1806,26 @@ export default function SettingsModal({
 
           {/* ───────── ACCOUNT TAB (LOCAL PROFILE) ───────── */}
           {activeTab === 'account' && (
-            <div className="max-w-[540px] space-y-5 pr-4 pb-6">
+            <div className="max-w-[540px] space-y-4 pr-2 pb-6">
               <div className="flex items-center justify-between gap-4">
                 <div>
-                  <h2 className="text-[19px] font-semibold text-white tracking-[-0.02em]">
+                  <h2 className="text-[16px] font-semibold text-white tracking-tight">
                     Local Profile
                   </h2>
-                  <p className="text-[12.5px] text-[#EBEBF5]/50 mt-1">
+                  <p className="text-[12px] text-[#8B8E98] mt-0.5">
                     Stored 100% locally on your machine—no login, cloud sync, or account required.
                   </p>
                 </div>
-                <div className="w-11 h-11 rounded-full bg-[#2580FF] text-white text-[15px] font-bold flex items-center justify-center shrink-0 shadow-[0_4px_16px_rgba(37,128,255,0.4)]">
+                <div className="keep-ink-text w-10 h-10 rounded-full bg-white text-[#090A0C] text-[14px] font-bold flex items-center justify-center shrink-0">
                   {initials}
                 </div>
               </div>
 
-              <div className="bg-[#131316] border border-white/[0.06] rounded-2xl divide-y divide-white/[0.06]">
-                <div className="px-4 py-3.5 flex items-center justify-between gap-4">
+              <div className="studio-card divide-y divide-white/[0.07]">
+                <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
                   <div>
-                    <div className="text-[13.5px] font-medium text-white">Creator Display Name</div>
-                    <div className="text-[11.5px] text-[#EBEBF5]/48 mt-0.5">
+                    <div className="text-[13px] font-medium text-white">Creator Display Name</div>
+                    <div className="text-[11px] text-[#8B8E98] mt-0.5">
                       Shown in the Settings profile badge.
                     </div>
                   </div>
@@ -1729,15 +1847,15 @@ export default function SettingsModal({
                       })
                     }}
                     placeholder="Local profile"
-                    className="w-48 bg-[#09090B] border border-white/[0.1] rounded-lg px-2.5 py-1.5 text-[12.5px] text-white focus:outline-none focus:border-[#2580FF]"
+                    className="mac-input w-48 px-2.5"
                   />
                 </div>
 
-                <div className="px-4 py-3.5 flex items-center justify-between gap-4">
+                <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
                   <div>
-                    <div className="text-[13.5px] font-medium text-white">Avatar Initials</div>
-                    <div className="text-[11.5px] text-[#EBEBF5]/48 mt-0.5">
-                      1–2 letters displayed in the circular blue badge.
+                    <div className="text-[13px] font-medium text-white">Avatar Initials</div>
+                    <div className="text-[11px] text-[#8B8E98] mt-0.5">
+                      1–2 letters displayed in the badge.
                     </div>
                   </div>
                   <input
@@ -1748,15 +1866,15 @@ export default function SettingsModal({
                       updatePrefs({ profileInitials: e.target.value.toUpperCase().slice(0, 2) })
                     }
                     placeholder="RS"
-                    className="w-20 text-center font-mono font-semibold uppercase bg-[#09090B] border border-white/[0.1] rounded-lg px-2.5 py-1.5 text-[12.5px] text-white focus:outline-none focus:border-[#2580FF]"
+                    className="mac-input w-20 text-center font-mono font-semibold uppercase px-2.5"
                   />
                 </div>
 
-                <div className="px-4 py-3.5 flex items-center justify-between gap-4">
+                <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
                   <div>
-                    <div className="text-[13.5px] font-medium text-white">Default Creator @Handle</div>
-                    <div className="text-[11.5px] text-[#EBEBF5]/48 mt-0.5">
-                      Used as default watermark &amp; Mobile template handle tag for new projects.
+                    <div className="text-[13px] font-medium text-white">Default Creator @Handle</div>
+                    <div className="text-[11px] text-[#8B8E98] mt-0.5">
+                      Used as default watermark &amp; Mobile template handle tag.
                     </div>
                   </div>
                   <input
@@ -1765,38 +1883,39 @@ export default function SettingsModal({
                     maxLength={32}
                     onChange={(e) => updatePrefs({ defaultHandle: e.target.value })}
                     placeholder={APP_HANDLE}
-                    className="w-48 font-mono bg-[#09090B] border border-white/[0.1] rounded-lg px-2.5 py-1.5 text-[12.5px] text-white focus:outline-none focus:border-[#2580FF]"
+                    className="mac-input w-48 font-mono px-2.5"
                   />
                 </div>
               </div>
             </div>
           )}
+          </div>
         </section>
 
-        {/* ── Nested Helper Modals (Permissions Setup, Release Notes, Change Version) ── */}
+        {/* ── Nested Bento Sheets ── */}
         {permHelperOpen && (
           <div
             onClick={() => setPermHelperOpen(false)}
-            className="absolute inset-0 z-20 bg-black/75 backdrop-blur-sm flex items-center justify-center p-6"
+            className="absolute inset-0 z-20 bg-black/65 backdrop-blur-sm flex items-center justify-center p-6 animate-backdrop-enter"
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md bg-[#131316] border border-white/[0.1] rounded-2xl p-5 space-y-4 shadow-2xl"
+              className="w-full max-w-md bento-island glass-elevated rounded-[14px] p-5 space-y-3.5 animate-modal-enter"
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-[#60A5FA]" />
+                  <ShieldCheck className="w-4 h-4 text-[#34D399]" />
                   <h3 className="text-[14px] font-semibold text-white">Permission Setup Guide</h3>
                 </div>
                 <button
                   type="button"
                   onClick={() => setPermHelperOpen(false)}
-                  className="text-[#EBEBF5]/55 hover:text-white"
+                  className="mac-toolbar-btn w-6 h-6"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <p className="text-[12px] text-[#EBEBF5]/60 leading-relaxed">
+              <p className="text-[12px] text-[#8B8E98] leading-relaxed">
                 If your Microphone or Camera shows <strong>Denied</strong> or{' '}
                 <strong>Unavailable</strong>, enable desktop app access in Windows Privacy Settings
                 and click <strong>Re-check</strong>.
@@ -1805,31 +1924,31 @@ export default function SettingsModal({
                 <button
                   type="button"
                   onClick={() => window.electronAPI?.openSystemPrivacy?.('microphone')}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#1C1C22] hover:bg-[#25252E] border border-white/[0.08] flex items-center justify-between text-[12.5px] font-medium text-white"
+                  className="btn-studio-secondary w-full h-[32px] px-3 justify-between text-[12.5px]"
                 >
                   <span className="flex items-center gap-2">
-                    <Mic className="w-3.5 h-3.5 text-[#60A5FA]" />
-                    Open Microphone Privacy Settings
+                    <Mic className="w-3.5 h-3.5 text-[#D4D4D8]" />
+                    <span>Open Microphone Privacy Settings</span>
                   </span>
-                  <ExternalLink className="w-3.5 h-3.5 text-[#EBEBF5]/45" />
+                  <ExternalLink className="w-3.5 h-3.5 text-[#8B8E98]" />
                 </button>
                 <button
                   type="button"
                   onClick={() => window.electronAPI?.openSystemPrivacy?.('camera')}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#1C1C22] hover:bg-[#25252E] border border-white/[0.08] flex items-center justify-between text-[12.5px] font-medium text-white"
+                  className="btn-studio-secondary w-full h-[32px] px-3 justify-between text-[12.5px]"
                 >
                   <span className="flex items-center gap-2">
-                    <Camera className="w-3.5 h-3.5 text-[#60A5FA]" />
-                    Open Camera Privacy Settings
+                    <Camera className="w-3.5 h-3.5 text-[#D4D4D8]" />
+                    <span>Open Camera Privacy Settings</span>
                   </span>
-                  <ExternalLink className="w-3.5 h-3.5 text-[#EBEBF5]/45" />
+                  <ExternalLink className="w-3.5 h-3.5 text-[#8B8E98]" />
                 </button>
               </div>
               <div className="flex justify-end gap-2 pt-1">
                 <button
                   type="button"
                   onClick={checkMediaPermissions}
-                  className="px-3.5 py-1.5 rounded-lg bg-[#2580FF] hover:bg-[#3A8EFF] text-[12px] font-medium text-white"
+                  className="btn-studio-primary h-[28px] px-3 text-[12.5px]"
                 >
                   Re-check Permissions
                 </button>
@@ -1841,25 +1960,25 @@ export default function SettingsModal({
         {pendingModeSwitch && (
           <div
             onClick={() => !restartingForMode && setPendingModeSwitch(null)}
-            className="absolute inset-0 z-30 bg-black/75 flex items-center justify-center p-6 animate-fade-in"
+            className="absolute inset-0 z-30 bg-black/65 flex items-center justify-center p-6 animate-backdrop-enter"
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md bg-[#131316] border border-white/[0.1] rounded-2xl p-5 space-y-3.5 shadow-2xl"
+              className="w-full max-w-md bento-island glass-elevated rounded-[14px] p-5 space-y-3 animate-modal-enter"
             >
               <div className="flex items-center gap-2">
-                <Gauge className="w-4 h-4 text-[#60A5FA]" />
-                <h3 className="text-[14.5px] font-semibold text-white">
+                <Gauge className="w-4 h-4 text-[#D4D4D8]" />
+                <h3 className="text-[14px] font-semibold text-white">
                   Switch to {pendingModeSwitch === 'advanced' ? 'Advanced' : 'Normal'} Mode?
                 </h3>
               </div>
-              <p className="text-[12.5px] text-[#EBEBF5]/75 leading-relaxed">
+              <p className="text-[12.5px] text-[#F4F4F6]/80 leading-relaxed">
                 Switching to {pendingModeSwitch === 'advanced' ? 'Advanced' : 'Normal'} Mode will
                 restart {appInfo.appName} to cleanly apply performance settings.
               </p>
               {pendingModeSwitch === 'advanced' && perfInfo.recommendedMode === 'normal' && (
-                <div className="rounded-xl px-3 py-2 bg-[#F59E0B]/10 border border-[#F59E0B]/25 text-[11.5px] text-[#FCD34D] flex items-start gap-2 leading-snug">
-                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#FBBF24]" />
+                <div className="rounded-[8px] px-2.5 py-1.5 bg-[#F59E0B]/12 border border-[#F59E0B]/30 text-[11.5px] text-[#FCD34D] flex items-start gap-2 leading-snug">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#F59E0B]" />
                   <span>
                     Warning: Choosing Advanced Mode on a low-end PC may cause overheating, lag, or
                     slow exports.
@@ -1867,7 +1986,7 @@ export default function SettingsModal({
                 </div>
               )}
               {modeSwitchError && (
-                <div className="rounded-xl px-3 py-2 bg-red-500/10 border border-red-500/25 text-[11.5px] text-red-300">
+                <div className="rounded-[8px] px-2.5 py-1.5 bg-[#FF3B4E]/15 border border-[#FF3B4E]/35 text-[11.5px] text-[#FF3B4E]">
                   {modeSwitchError}
                 </div>
               )}
@@ -1879,7 +1998,7 @@ export default function SettingsModal({
                     setPendingModeSwitch(null)
                     setModeSwitchError(null)
                   }}
-                  className="px-3.5 py-1.5 rounded-lg bg-[#1D1D22] hover:bg-[#27272E] border border-white/[0.08] text-[12px] font-medium text-[#EBEBF5]/85 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
+                  className="btn-studio-secondary h-[28px] px-3 text-[12.5px]"
                 >
                   Cancel
                 </button>
@@ -1887,7 +2006,7 @@ export default function SettingsModal({
                   type="button"
                   disabled={restartingForMode}
                   onClick={handleConfirmPerformanceModeSwitch}
-                  className="px-4 py-1.5 rounded-lg bg-[#2580FF] hover:bg-[#3A8EFF] disabled:opacity-60 text-[12px] font-semibold text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
+                  className="btn-studio-primary h-[28px] px-3.5 text-[12.5px]"
                 >
                   {restartingForMode ? 'Restarting…' : 'Save & Restart'}
                 </button>
@@ -1899,15 +2018,15 @@ export default function SettingsModal({
         {releaseNotesOpen && (
           <div
             onClick={() => setReleaseNotesOpen(false)}
-            className="absolute inset-0 z-20 bg-black/75 backdrop-blur-sm flex items-center justify-center p-6"
+            className="absolute inset-0 z-20 bg-black/65 backdrop-blur-sm flex items-center justify-center p-6"
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md bg-[#131316] border border-white/[0.1] rounded-2xl p-5 space-y-3.5 shadow-2xl"
+              className="w-full max-w-md bento-island glass-elevated rounded-[14px] p-5 space-y-3"
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-[#60A5FA]" />
+                  <Sparkles className="w-4 h-4 text-[#D4D4D8]" />
                   <h3 className="text-[14px] font-semibold text-white">
                     {APP_HANDLE} v{updaterState.version || appInfo.appVersion} Release Notes
                   </h3>
@@ -1915,17 +2034,17 @@ export default function SettingsModal({
                 <button
                   type="button"
                   onClick={() => setReleaseNotesOpen(false)}
-                  className="text-[#EBEBF5]/55 hover:text-white"
+                  className="mac-toolbar-btn w-6 h-6"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-3.5 h-3.5" />
                 </button>
               </div>
               {updaterState.releaseNotes?.trim() ? (
-                <div className="max-h-60 overflow-y-auto text-[12px] text-[#EBEBF5]/75 whitespace-pre-wrap leading-relaxed pr-1">
+                <div className="max-h-60 overflow-y-auto text-[12px] text-[#F4F4F6]/80 whitespace-pre-wrap leading-relaxed pr-1">
                   {updaterState.releaseNotes.replace(/<[^>]+>/g, '').trim()}
                 </div>
               ) : (
-                <ul className="space-y-2 text-[12px] text-[#EBEBF5]/75 list-disc pl-4 leading-relaxed">
+                <ul className="space-y-1.5 text-[12px] text-[#F4F4F6]/80 list-disc pl-4 leading-relaxed">
                   <li>
                     <strong>Cursor-Free Windows Capture:</strong> Native FFmpeg{' '}
                     <code>-draw_mouse 0</code> eliminates double-cursor artifacts cleanly.
@@ -1956,7 +2075,7 @@ export default function SettingsModal({
                 <button
                   type="button"
                   onClick={() => setReleaseNotesOpen(false)}
-                  className="px-3.5 py-1.5 rounded-lg bg-[#2580FF] hover:bg-[#3A8EFF] text-[12px] font-medium text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
+                  className="btn-studio-primary h-[28px] px-3.5 text-[12.5px]"
                 >
                   Done
                 </button>

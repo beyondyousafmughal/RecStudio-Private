@@ -100,6 +100,7 @@ declare global {
     markerCount: number
     webcamEnabled?: boolean
     fullCamActive?: boolean
+    webcamFrame?: string | null
   }
 
   interface PickerCropRect {
@@ -205,6 +206,13 @@ declare global {
     syncHudState: (state: HudStatePayload) => Promise<void>
     sendHudCommand: (command: 'stop' | 'toggle-pause' | 'drop-marker' | 'toggle-full-cam') => Promise<void>
     onHudState: (callback: (state: HudStatePayload) => void) => () => void
+    setHudHidden: (hidden: boolean) => Promise<boolean>
+    toggleHudHidden: () => Promise<boolean>
+    getHudHidden: () => Promise<{ hidden: boolean }>
+    onHudHiddenState: (callback: (payload: { hidden: boolean }) => void) => () => void
+    setHudWebcamSize: (size: 'sm' | 'md' | 'lg') => Promise<'sm' | 'md' | 'lg'>
+    getHudWebcamSize: () => Promise<{ size: 'sm' | 'md' | 'lg' }>
+    onHudWebcamSize: (callback: (payload: { size: 'sm' | 'md' | 'lg' }) => void) => () => void
     onHudCommand: (callback: (command: 'stop' | 'toggle-pause' | 'drop-marker' | 'toggle-full-cam') => void) => () => void
     onToggleRecordingHotkey: (callback: () => void) => () => void
     listRecordings: () => Promise<RecordingLibraryItem[]>

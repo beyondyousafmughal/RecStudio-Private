@@ -133,13 +133,15 @@ export default function AspectRatioPopover({
         key={mode}
         type="button"
         onClick={() => onSelectPreset(mode)}
-        className="group flex flex-col items-center gap-1.5 rounded-lg p-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2580FF]/70"
+        className="group flex flex-col items-center gap-1.5 rounded-[8px] p-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
       >
         <div className="h-[44px] w-full flex items-end justify-center">
           <div
             style={{ width: `${boxSize.width}px`, height: `${boxSize.height}px` }}
-            className={`theme-ratio-box rounded-lg bg-[#27272A] group-hover:brightness-110 flex items-center justify-center transition-all ${
-              active ? 'theme-ratio-box-active ring-1 ring-white/80' : ''
+            className={`theme-ratio-box rounded-[6px] flex items-center justify-center transition-all duration-150 ${
+              active
+                ? 'theme-ratio-box-active bg-[var(--accent-soft)] ring-1 ring-[var(--accent-border)]'
+                : 'bg-[#1B1D24] border border-white/[0.10] group-hover:bg-[#242731]'
             }`}
           >
             {icon}
@@ -148,13 +150,13 @@ export default function AspectRatioPopover({
         <div className="text-center leading-tight">
           <div
             className={`text-[11px] transition-colors ${
-              active ? 'font-semibold text-white' : 'font-medium text-[#EBEBF5]/85 group-hover:text-white'
+              active ? 'font-semibold text-white' : 'font-medium text-[#F4F4F5]/80 group-hover:text-white'
             }`}
           >
             {label}
           </div>
           {subLabel && (
-            <div className="text-[10px] font-mono text-[#EBEBF5]/45 mt-0.5">{subLabel}</div>
+            <div className="text-[10px] font-mono tabular-nums text-[#8B8E98] mt-0.5">{subLabel}</div>
           )}
         </div>
       </button>
@@ -162,11 +164,11 @@ export default function AspectRatioPopover({
   }
 
   return (
-    <div className="theme-aspect-popover absolute left-1/2 -translate-x-1/2 top-full mt-2 w-[320px] max-h-[min(540px,calc(100vh-140px))] overflow-y-auto rounded-2xl bg-[#161618] border border-white/[0.08] shadow-2xl p-4 z-50">
+    <div className="theme-aspect-popover mac-menu timeline-slim-scroll absolute left-1/2 -translate-x-1/2 top-full mt-1.5 w-[320px] max-h-[min(540px,calc(100vh-120px))] overflow-y-auto !rounded-[12px] !p-3.5 z-50 animate-popover-enter">
       {/* Top Custom W & H Editable Dimension Bar */}
-      <div className="flex items-center gap-3 pb-3 mb-3.5 border-b border-white/[0.08]">
-        <label className="flex-1 flex items-center gap-2 bg-[#1F1F23] border border-white/[0.07] rounded-lg px-2.5 py-1.5 focus-within:border-[#2580FF]">
-          <span className="text-[11px] font-medium text-[#EBEBF5]/45 select-none">W</span>
+      <div className="flex items-center gap-2.5 pb-3 mb-3 border-b border-white/[0.08]">
+        <label className="mac-input flex-1 flex items-center gap-2 px-2.5">
+          <span className="text-[11px] font-mono font-medium text-[#8B8E98] select-none">W</span>
           <input
             type="text"
             inputMode="numeric"
@@ -175,12 +177,12 @@ export default function AspectRatioPopover({
             onBlur={commitDims}
             onKeyDown={handleKeyDown}
             aria-label="Canvas Width"
-            className="w-full bg-transparent text-[12px] font-mono tabular-nums text-white focus:outline-none text-right"
+            className="w-full bg-transparent text-[12px] font-mono tabular-nums text-[#F4F4F6] focus:outline-none text-right"
           />
         </label>
 
-        <label className="flex-1 flex items-center gap-2 bg-[#1F1F23] border border-white/[0.07] rounded-lg px-2.5 py-1.5 focus-within:border-[#2580FF]">
-          <span className="text-[11px] font-medium text-[#EBEBF5]/45 select-none">H</span>
+        <label className="mac-input flex-1 flex items-center gap-2 px-2.5">
+          <span className="text-[11px] font-mono font-medium text-[#8B8E98] select-none">H</span>
           <input
             type="text"
             inputMode="numeric"
@@ -189,7 +191,7 @@ export default function AspectRatioPopover({
             onBlur={commitDims}
             onKeyDown={handleKeyDown}
             aria-label="Canvas Height"
-            className="w-full bg-transparent text-[12px] font-mono tabular-nums text-white focus:outline-none text-right"
+            className="w-full bg-transparent text-[12px] font-mono tabular-nums text-[#F4F4F6] focus:outline-none text-right"
           />
         </label>
       </div>

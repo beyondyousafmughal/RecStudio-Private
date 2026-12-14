@@ -8,54 +8,76 @@ module.exports = {
     extend: {
       colors: {
         brand: {
-          50:  '#eef6ff',
-          100: '#d8ebff',
-          200: '#b8dcff',
-          300: '#78bfff',
-          400: '#409CFF', // Apple Blue Dark Hover
-          500: '#0A84FF', // Apple System Blue
-          600: '#0071E3', // Apple Primary CTA Blue
-          700: '#005BBF',
-          800: '#004799',
-          900: '#003470',
-          950: '#001E42',
+          50:  '#f7ffe5',
+          100: '#ecffc4',
+          200: '#d6ff5c',
+          300: '#c8ff2e',
+          400: '#D6FF5C',
+          500: '#C8FF2E', // Electric Acid-Lime Accent
+          600: '#A3E635',
+          700: '#4D7C0F', // Light-mode high-contrast olive/lime
+          800: '#3F6212',
+          900: '#273D0B',
+          950: '#090A0C',
+        },
+        bento: {
+          canvas:  '#08090B',
+          island:  '#111215',
+          well:    '#181A1F',
+          hover:   '#1F2229',
+          track:   '#0C0D10',
+          lime:    '#C8FF2E',
+          crimson: '#FF3B4E',
+          ink:     '#090A0C',
         },
         apple: {
-          blue:   '#0A84FF',
-          red:    '#FF453A',
-          green:  '#30D158',
-          amber:  '#FF9F0A',
-          yellow: '#FFD60A',
-          purple: '#BF5AF2',
+          blue:   '#C8FF2E',
+          indigo: '#D6FF5C',
+          red:    '#FF3B4E',
+          green:  '#C8FF2E',
+          amber:  '#F59E0B',
+          yellow: '#C8FF2E',
+          purple: '#A3E635',
+        },
+        studio: {
+          canvas:   '#08090B',
+          chrome:   '#111215',
+          elevated: '#15171B',
+          well:     '#181A1F',
+          active:   '#1F2229',
         },
         surface: {
-          950: '#070709',
-          900: '#0D0D0F', // Canvas Backdrop
-          800: '#161618', // Window Chrome
-          750: '#1C1C1E', // Recessed Segmented / Inset Well
-          700: '#2C2C2E', // Elevated Control
-          600: '#3A3A3C', // Active Segmented Tab
-          500: '#48484A', // Neutral Track / Switch Off
+          950: '#08090B', // Deep Carbon Canvas
+          900: '#0C0D10', // Segmented Track
+          850: '#111215', // Floating Bento Island
+          800: '#15171B', // Inset Card / Sub-surface
+          750: '#181A1F', // Control / Input Well
+          700: '#1F2229', // Hover Control Fill
+          600: '#23252C', // Inactive Track / Switch Off
+          500: '#32353E',
         },
       },
       fontFamily: {
         sans: [
+          '"Inter"',
+          '"Geist"',
+          '"Segoe UI Variable"',
           '-apple-system',
           'BlinkMacSystemFont',
-          '"SF Pro Display"',
-          '"SF Pro Text"',
-          '"Inter"',
           'system-ui',
           'sans-serif',
         ],
         mono: [
-          '"SF Mono"',
+          '"JetBrains Mono"',
+          '"Geist Mono"',
+          '"Consolas"',
           'ui-monospace',
           'SFMono-Regular',
-          '"JetBrains Mono"',
-          'Menlo',
           'monospace',
         ],
+      },
+      transitionTimingFunction: {
+        studio: 'cubic-bezier(0.22, 1, 0.36, 1)',
       },
       animation: {
         'pulse-rec': 'pulse-rec 1.6s ease-in-out infinite',

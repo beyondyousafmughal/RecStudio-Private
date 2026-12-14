@@ -1,5 +1,16 @@
-import { useEffect, useState } from 'react'
-import { FileText, Flag, Mic, MicOff, Pause, PenTool, Play, Square, GripVertical, Video } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { EyeOff, FileText, Flag, Mic, MicOff, Pause, PenTool, Play, Square, GripVertical, Video, VideoOff } from 'lucide-react'
+
+type WebcamPodSize = 'sm' | 'md' | 'lg'
+
+const HUD_POD_SIZE_KEY = 'recstudio_hud_webcam_size_v1'
+const POD_SIZE_PX: Record<WebcamPodSize, number> = { sm: 58, md: 88, lg: 124 }
+const POD_SIZE_ORDER: WebcamPodSize[] = ['sm', 'md', 'lg']
+const POD_SIZE_LABELS: Array<{ id: WebcamPodSize; label: string }> = [
+  { id: 'sm', label: 'S' },
+  { id: 'md', label: 'M' },
+  { id: 'lg', label: 'L' },
+]
 
 function formatTimer(seconds: number): string {
   const safe = Math.max(0, Math.floor(seconds))
@@ -24,6 +35,46 @@ export default function FloatingHud() {
   const [teleprompterOpen, setTeleprompterOpen] = useState(false)
   const [annotateActive, setAnnotateActive] = useState(false)
   const [fullCamActive, setFullCamActive] = useState(false)
+  const [hudHidden, setHudHidden] = useState(false)
+  const [podSize, setPodSize] = useState<WebcamPodSize>(() => {
+    try {
+      const saved = localStorage.getItem(HUD_POD_SIZE_KEY)
+      if (saved === 'md' || saved === 'lg' || saved === 'sm') return saved
+    } catch {
+      // ignore
+    }
+    return 'sm'
+  })
+  const lastPodWheelAtRef = useRef(0)
+  const podPx = POD_SIZE_PX[podSize]
+
+  const applyPodSize = useCallback((next: WebcamPodSize) => {
+    setPodSize(next)
+    try {
+      localStorage.setItem(HUD_POD_SIZE_KEY, next)
+    } catch {
+      // ignore
+    }
+    window.electronAPI?.setHudWebcamSize?.(next)?.catch?.(() => {})
+  }, [])
+
+  const handlePodWheel = useCallback(
+    (e: React.WheelEvent) => {
+      const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX
+      if (Math.abs(delta) < 4) return
+      const now = performance.now()
+      if (now - lastPodWheelAtRef.current < 120) return
+      lastPodWheelAtRef.current = now
+      const idx = POD_SIZE_ORDER.indexOf(podSize)
+      const nextIdx = delta < 0
+        ? Math.min(POD_SIZE_ORDER.length - 1, idx + 1)
+        : Math.max(0, idx - 1)
+      if (nextIdx !== idx) {
+        applyPodSize(POD_SIZE_ORDER[nextIdx])
+      }
+    },
+    [podSize, applyPodSize]
+  )
   const [performanceMode, setPerformanceMode] = useState<'normal' | 'advanced'>(() => {
     try {
       const c = localStorage.getItem('recstudio_perf_mode_cache')
@@ -58,6 +109,18 @@ export default function FloatingHud() {
 
   useEffect(() => {
     window.electronAPI?.getTeleprompterState?.().then((s) => setTeleprompterOpen(Boolean(s?.open))).catch(() => {})
+    window.electronAPI?.getHudHidden?.().then((s) => setHudHidden(Boolean(s?.hidden))).catch(() => {})
+    window.electronAPI?.getHudWebcamSize?.().then((s) => {
+      if (s?.size === 'sm' || s?.size === 'md' || s?.size === 'lg') {
+        setPodSize(s.size)
+      }
+    }).catch(() => {})
+    const offHidden = window.electronAPI?.onHudHiddenState?.((p) => setHudHidden(Boolean(p.hidden)))
+    const offSize = window.electronAPI?.onHudWebcamSize?.((p) => {
+      if (p?.size === 'sm' || p?.size === 'md' || p?.size === 'lg') {
+        setPodSize(p.size)
+      }
+    })
     const offTp = window.electronAPI?.onTeleprompterState?.((p) => setTeleprompterOpen(Boolean(p.open)))
     const offHud = window.electronAPI?.onHudState?.((next) => {
       setHudState(next)
@@ -80,6 +143,8 @@ export default function FloatingHud() {
     }
 
     return () => {
+      offHidden?.()
+      offSize?.()
       offTp?.()
       offAnn?.()
       offHud?.()
@@ -108,153 +173,307 @@ export default function FloatingHud() {
     ? hudState.micLevels
     : [0.15, 0.15, 0.15, 0.15, 0.15, 0.15, 0.15, 0.15]
 
-  return (
-    <div className="studio-light-root h-screen w-screen flex items-center justify-center p-2 bg-transparent">
-      <div className="h-12 px-3.5 rounded-full apple-dock-capsule flex items-center gap-3 text-[#F5F5F7]">
-        {/* Drag handle */}
-        <div className="drag-region flex items-center text-[#EBEBF5]/30 hover:text-[#EBEBF5]/70 cursor-grab pr-0.5 transition-colors" title="Drag HUD">
-          <GripVertical className="w-3.5 h-3.5" strokeWidth={1.5} />
-        </div>
-
-        {/* Live Pulse + Timer */}
-        <div className="flex items-center gap-2 no-drag">
+  if (hudHidden) {
+    return (
+      <div className="studio-light-root h-screen w-screen flex items-center justify-center bg-transparent">
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={(e) => {
+            e.currentTarget.blur()
+            window.electronAPI?.setHudHidden?.(false)
+          }}
+          title="Show controls (Alt+H)"
+          aria-label="Show controls (Alt+H)"
+          className="no-drag hud-peek-dot w-[28px] h-[28px] rounded-full flex items-center justify-center active:scale-95 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+        >
           <span
-            className={`w-2.5 h-2.5 rounded-full ${
-              hudState.isPaused
-                ? 'bg-[#FF9F0A]'
-                : 'bg-[#FF453A] animate-pulse-rec recording-glow'
+            className={`w-2 h-2 rounded-full ${
+              hudState.isPaused ? 'bg-[#F59E0B]' : 'bg-[#EF4444] animate-pulse-rec'
             }`}
           />
-          <span className="font-mono text-[13px] font-semibold tabular-nums tracking-tight text-white min-w-[46px]">
-            {formatTimer(hudState.elapsed)}
-          </span>
-        </div>
+        </button>
+      </div>
+    )
+  }
 
-        <div className="h-5 w-px bg-white/[0.08]" />
+  return (
+    <div className="studio-light-root h-screen w-screen flex items-center justify-center p-2 bg-transparent">
+      <div className="flex items-center gap-[12px]">
+        {/* Left Main Module: Fused Circular Webcam Pod (S/M/L resizable) + Live Recording Wing */}
+        <div className="relative flex items-center">
+          <div
+            onWheel={handlePodWheel}
+            style={{ width: podPx, height: podPx }}
+            className={`group/pod relative z-20 -mr-[16px] rounded-full p-[2.5px] shrink-0 transition-[width,height] duration-200 ease-out hud-webcam-pod ${
+              hudState.webcamEnabled ? 'is-active' : ''
+            }`}
+          >
+            {/* Hover S | M | L Size Pill */}
+            <div className="no-drag absolute -top-[28px] left-1/2 -translate-x-1/2 z-40 pb-1.5 opacity-0 pointer-events-none group-hover/pod:opacity-100 group-hover/pod:pointer-events-auto transition-opacity duration-150">
+              <div className="hud-pod-size-pill rounded-full p-0.5 flex items-center gap-0.5">
+                {POD_SIZE_LABELS.map((sz) => {
+                  const active = podSize === sz.id
+                  return (
+                    <button
+                      key={sz.id}
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        e.currentTarget.blur()
+                        applyPodSize(sz.id)
+                      }}
+                      title={`Webcam Pod ${sz.label} (${POD_SIZE_PX[sz.id]}px) · Or scroll wheel`}
+                      className={`no-drag w-[18px] h-[16px] rounded-full text-[9.5px] font-mono font-semibold flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+                        active
+                          ? 'keep-white-text bg-[#0066FF] text-white'
+                          : 'hover:bg-white/10 hover:text-white'
+                      }`}
+                    >
+                      {sz.label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
 
-        {/* Mini Live Mic Waveform */}
-        <div className="flex items-center gap-1.5 no-drag" title={hudState.micEnabled ? 'Mic live' : 'Mic muted'}>
-          {hudState.micEnabled ? (
-            <Mic className="w-3.5 h-3.5 text-[#30D158] shrink-0" strokeWidth={1.5} />
-          ) : (
-            <MicOff className="w-3.5 h-3.5 text-[#EBEBF5]/30 shrink-0" strokeWidth={1.5} />
-          )}
-          <div className="flex items-center gap-[3px] h-5 w-11 justify-center">
-            {levels.map((lvl, idx) => {
-              const hPct = hudState.micEnabled && !hudState.isPaused
-                ? Math.max(18, Math.min(100, Math.round(lvl * 100)))
-                : 18
-              return (
-                <div
-                  key={idx}
-                  className={`w-[2.5px] rounded-full transition-all duration-75 ${
-                    hudState.micEnabled && !hudState.isPaused
-                      ? lvl > 0.65
-                        ? 'bg-[#FF9F0A]'
-                        : 'bg-[#30D158]'
-                      : 'bg-white/15'
-                  }`}
-                  style={{ height: `${hPct}%` }}
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                e.currentTarget.blur()
+                if (hudState.webcamEnabled && !isNormalMode) {
+                  window.electronAPI?.toggleFullCam?.()
+                }
+              }}
+              disabled={!hudState.webcamEnabled || isNormalMode}
+              title={
+                hudState.webcamEnabled
+                  ? isNormalMode
+                    ? 'Camera recording active (Scroll to resize S/M/L)'
+                    : 'Toggle Full-Screen Camera (Alt+C · Scroll to resize S/M/L)'
+                  : 'Camera Off (Scroll to resize S/M/L)'
+              }
+              className={`no-drag w-full h-full rounded-full overflow-hidden hud-webcam-pod-ring hud-webcam-pod-lens flex items-center justify-center relative disabled:cursor-default focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+                hudState.webcamEnabled
+                  ? fullCamActive
+                    ? '!border-[#EF4444]'
+                    : '!border-[#0066FF]'
+                  : ''
+              }`}
+            >
+              {hudState.webcamEnabled && hudState.webcamFrame ? (
+                <img
+                  src={hudState.webcamFrame}
+                  alt=""
+                  draggable={false}
+                  className="w-full h-full object-cover -scale-x-100 select-none"
                 />
-              )
-            })}
+              ) : hudState.webcamEnabled ? (
+                <Video
+                  className={`w-[18px] h-[18px] ${
+                    fullCamActive ? 'text-[#0066FF]' : 'text-[#3B8BFF]'
+                  }`}
+                  strokeWidth={1.8}
+                />
+              ) : (
+                <VideoOff className="w-[18px] h-[18px]" strokeWidth={1.65} />
+              )}
+            </button>
+            <span
+              className={`pointer-events-none absolute bottom-0.5 right-0.5 w-2.5 h-2.5 rounded-full hud-webcam-pod-dot ${
+                hudState.webcamEnabled
+                  ? !hudState.isPaused
+                    ? 'bg-[#EF4444] animate-pulse-rec'
+                    : 'bg-[#0066FF]'
+                  : 'bg-[#52525B]'
+              }`}
+            />
+          </div>
+
+          <div className="relative z-10 h-[46px] pl-[24px] pr-2.5 rounded-r-[14px] rounded-l-[10px] hud-studio-capsule drag-region flex items-center gap-2">
+            {/* Drag handle */}
+            <div
+              className="drag-region w-3.5 h-7 flex items-center justify-center opacity-45 hover:opacity-85 cursor-grab active:cursor-grabbing transition-opacity shrink-0"
+              title="Drag HUD"
+            >
+              <GripVertical className="w-3.5 h-3.5" strokeWidth={1.6} />
+            </div>
+
+            {/* Live Pulse + Timer */}
+            <div className="flex items-center gap-2 no-drag pr-0.5">
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  hudState.isPaused
+                    ? 'bg-[#F59E0B]'
+                    : 'bg-[#EF4444] animate-pulse-rec'
+                }`}
+              />
+              <span className="font-mono text-[13px] font-semibold tabular-nums tracking-tight min-w-[46px]">
+                {formatTimer(hudState.elapsed)}
+              </span>
+            </div>
+
+            <div className="hud-divider h-5 w-px bg-white/[0.08] shrink-0" />
+
+            {/* Live Segmented VU Meter */}
+            <div className="flex items-center gap-1.5 no-drag" title={hudState.micEnabled ? 'Mic live' : 'Mic muted'}>
+              {hudState.micEnabled ? (
+                <Mic className="w-3.5 h-3.5 text-[#3B8BFF] shrink-0" strokeWidth={1.75} />
+              ) : (
+                <MicOff className="w-3.5 h-3.5 text-[#8E929B] shrink-0" strokeWidth={1.75} />
+              )}
+              <div className="flex items-end gap-[2px] h-3.5 w-9 justify-center">
+                {levels.map((lvl, idx) => {
+                  const isLit = hudState.micEnabled && !hudState.isPaused && lvl > (idx + 1) * 0.1
+                  const barColor = !isLit
+                    ? 'bg-white/[0.14]'
+                    : idx >= 7
+                    ? 'bg-[#EF4444]'
+                    : idx >= 5
+                    ? 'bg-[#F59E0B]'
+                    : 'bg-[#34D399]'
+                  const barH = isLit ? Math.min(100, Math.round(42 + idx * 8 + lvl * 28)) : 42 + idx * 8
+                  return (
+                    <div
+                      key={idx}
+                      className={`w-[2.5px] rounded-[1px] transition-[height,background-color] duration-75 ${barColor}`}
+                      style={{ height: `${barH}%` }}
+                    />
+                  )
+                })}
+              </div>
+            </div>
+
+            <div className="hud-divider h-5 w-px bg-white/[0.08] shrink-0" />
+
+            {/* Controls */}
+            <div className="flex items-center gap-1.5 no-drag">
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.currentTarget.blur()
+                  window.electronAPI?.sendHudCommand?.('toggle-pause')
+                }}
+                title={hudState.isPaused ? 'Resume recording' : 'Pause recording'}
+                className="hud-control-btn h-[32px] px-2.5 text-[12px] font-medium flex items-center gap-1.5 active:scale-[0.96] focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+              >
+                {hudState.isPaused ? (
+                  <>
+                    <Play className="w-3 h-3 text-[#34D399] fill-[#34D399]" strokeWidth={1.75} />
+                    <span>Resume</span>
+                  </>
+                ) : (
+                  <>
+                    <Pause className="w-3 h-3 text-[#F59E0B]" strokeWidth={1.75} />
+                    <span>Pause</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.currentTarget.blur()
+                  triggerMarker()
+                }}
+                title="Drop Highlight Marker (M or Ctrl+Shift+M)"
+                className={`h-[32px] px-2 text-[12px] font-medium flex items-center gap-1 active:scale-[0.96] focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+                  markerFlash ? 'hud-control-btn-active' : 'hud-control-btn'
+                }`}
+              >
+                <Flag className="w-3 h-3" strokeWidth={1.75} />
+                <span>M</span>
+                {hudState.markerCount > 0 && (
+                  <span className="font-mono tabular-nums text-[10px] px-1 rounded-[4px] bg-white/10">
+                    {hudState.markerCount}
+                  </span>
+                )}
+              </button>
+
+              {!isNormalMode && (
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={(e) => {
+                    e.currentTarget.blur()
+                    window.electronAPI?.toggleAnnotation?.()
+                  }}
+                  title="Live Screen Pen (Ctrl+D)"
+                  className={`h-[32px] w-[32px] flex items-center justify-center active:scale-[0.96] focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+                    annotateActive ? 'hud-control-btn-active' : 'hud-control-btn'
+                  }`}
+                >
+                  <PenTool className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </button>
+              )}
+
+              {hudState.webcamEnabled && !isNormalMode && (
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={(e) => {
+                    e.currentTarget.blur()
+                    window.electronAPI?.toggleFullCam?.()
+                  }}
+                  title="Toggle Full-Screen Camera (Alt+C)"
+                  className={`h-[32px] px-2 text-[12px] font-medium flex items-center gap-1 active:scale-[0.96] focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+                    fullCamActive ? 'hud-control-btn-active' : 'hud-control-btn'
+                  }`}
+                >
+                  <Video className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <span>Full Cam</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.currentTarget.blur()
+                  window.electronAPI?.sendHudCommand?.('stop')
+                }}
+                title="Stop Recording"
+                className="keep-white-text h-[32px] px-3 rounded-[9px] bg-[#EF4444] hover:bg-[#F05252] text-white text-[12px] font-semibold flex items-center gap-1.5 shadow-[0_2px_10px_rgba(239,68,68,0.30)] active:scale-95 transition-all duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+              >
+                <Square className="w-3 h-3 fill-white" strokeWidth={1.75} />
+                <span>Stop</span>
+              </button>
+            </div>
           </div>
         </div>
 
-        <div className="h-5 w-px bg-white/[0.08]" />
-
-        {/* Controls */}
-        <div className="flex items-center gap-1.5 no-drag">
+        {/* Right Detached Utility Island */}
+        <div className="h-[46px] px-2 rounded-[14px] hud-studio-capsule drag-region flex items-center gap-1.5">
           <button
             type="button"
-            onClick={() => window.electronAPI?.sendHudCommand?.('toggle-pause')}
-            title={hudState.isPaused ? 'Resume recording' : 'Pause recording'}
-            className="h-8 px-2.5 rounded-[8px] bg-white/[0.06] hover:bg-white/[0.12] active:scale-[0.98] border border-white/[0.08] text-[#F5F5F7] flex items-center gap-1.5 text-xs font-medium transition-all"
-          >
-            {hudState.isPaused ? (
-              <>
-                <Play className="w-3.5 h-3.5 text-[#30D158] fill-[#30D158]" strokeWidth={1.5} />
-                <span>Resume</span>
-              </>
-            ) : (
-              <>
-                <Pause className="w-3.5 h-3.5 text-[#FF9F0A]" strokeWidth={1.5} />
-                <span>Pause</span>
-              </>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={triggerMarker}
-            title="Drop Highlight Marker (M or Ctrl+Shift+M)"
-            className={`h-8 px-2.5 rounded-[8px] border text-xs font-medium flex items-center gap-1.5 active:scale-[0.98] transition-all ${
-              markerFlash
-                ? 'bg-[#0A84FF]/25 border-[#0A84FF] text-white scale-105'
-                : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.08] text-[#F5F5F7]'
-            }`}
-          >
-            <Flag className="w-3.5 h-3.5 text-[#0A84FF]" strokeWidth={1.5} />
-            <span>M</span>
-            {hudState.markerCount > 0 && (
-              <span className="font-mono tabular-nums text-[10px] px-1.5 rounded-full bg-[#0A84FF]/25 text-white">
-                {hudState.markerCount}
-              </span>
-            )}
-          </button>
-
-          {!isNormalMode && (
-            <button
-              type="button"
-              onClick={() => window.electronAPI?.toggleAnnotation?.()}
-              title="Live Screen Pen (Ctrl+D)"
-              className={`h-8 w-8 rounded-[8px] border flex items-center justify-center active:scale-[0.98] transition-all ${
-                annotateActive
-                  ? 'bg-[#22D3EE]/25 border-[#22D3EE] text-[#22D3EE]'
-                  : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.08] text-[#EBEBF5]/80 hover:text-white'
-              }`}
-            >
-              <PenTool className="w-3.5 h-3.5" strokeWidth={1.6} />
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => window.electronAPI?.toggleTeleprompter?.()}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => {
+              e.currentTarget.blur()
+              window.electronAPI?.toggleTeleprompter?.()
+            }}
             title="Invisible Teleprompter"
-            className={`h-8 w-8 rounded-[8px] border flex items-center justify-center active:scale-[0.98] transition-all ${
-              teleprompterOpen
-                ? 'bg-[#0A84FF]/25 border-[#0A84FF] text-[#60A5FA]'
-                : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.08] text-[#EBEBF5]/80 hover:text-white'
+            className={`no-drag hud-utility-btn w-[32px] h-[32px] flex items-center justify-center active:scale-[0.96] focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+              teleprompterOpen ? 'is-active' : ''
             }`}
           >
-            <FileText className="w-3.5 h-3.5" strokeWidth={1.6} />
+            <FileText className="w-3.5 h-3.5" strokeWidth={1.75} />
           </button>
-
-          {hudState.webcamEnabled && !isNormalMode && (
-            <button
-              type="button"
-              onClick={() => window.electronAPI?.toggleFullCam?.()}
-              title="Toggle Full-Screen Camera (Alt+C)"
-              className={`h-8 px-2.5 rounded-[8px] border text-xs font-medium flex items-center gap-1.5 active:scale-[0.98] transition-all ${
-                fullCamActive
-                  ? 'bg-[#2580FF] border-[#60A5FA] text-white'
-                  : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.08] text-[#EBEBF5]/85 hover:text-white'
-              }`}
-            >
-              <Video className="w-3.5 h-3.5" strokeWidth={1.7} />
-              <span>Full Cam</span>
-            </button>
-          )}
 
           <button
             type="button"
-            onClick={() => window.electronAPI?.sendHudCommand?.('stop')}
-            title="Stop Recording"
-            className="h-8 px-3 rounded-[8px] bg-[#FF453A] hover:bg-[#FF5B52] active:scale-[0.98] text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-all"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => {
+              e.currentTarget.blur()
+              window.electronAPI?.setHudHidden?.(true)
+            }}
+            title="Hide bar (Alt+H)"
+            className="no-drag hud-utility-btn w-[32px] h-[32px] flex items-center justify-center active:scale-[0.96] focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
           >
-            <Square className="w-3 h-3 fill-white" strokeWidth={1.5} />
-            <span>Stop</span>
+            <EyeOff className="w-3.5 h-3.5" strokeWidth={1.75} />
           </button>
         </div>
       </div>

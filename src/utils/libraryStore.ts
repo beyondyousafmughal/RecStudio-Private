@@ -16,11 +16,24 @@ export type MotionPresetId = 'focused' | 'cinematic'
 export type DefaultExportResolution = '1080p' | '4k'
 export type DefaultExportFps = 30 | 60
 export type AppThemeMode = 'light' | 'dark' | 'system'
+export type AppAccentColor = 'blue' | 'cyan' | 'emerald' | 'amber'
 export type AppLanguage = 'en' | 'es' | 'fr' | 'de'
+
+export const STUDIO_ACCENT_PRESETS: Array<{
+  id: AppAccentColor
+  label: string
+  hex: string
+}> = [
+  { id: 'blue', label: 'Rec Blue', hex: '#0066FF' },
+  { id: 'cyan', label: 'Cyan', hex: '#06B6D4' },
+  { id: 'emerald', label: 'Emerald', hex: '#10B981' },
+  { id: 'amber', label: 'Amber', hex: '#F59E0B' },
+]
 
 export interface StudioPreferences {
   // General
   themeMode: AppThemeMode
+  accentColor: AppAccentColor
   language: AppLanguage
   showInTaskbar: boolean
   hideFromTaskbarWhileRecording: boolean
@@ -53,6 +66,7 @@ export interface StudioPreferences {
 
 export const DEFAULT_STUDIO_PREFERENCES: StudioPreferences = {
   themeMode: 'dark',
+  accentColor: 'blue',
   language: 'en',
   showInTaskbar: true,
   hideFromTaskbarWhileRecording: true,
@@ -86,6 +100,7 @@ const META_KEY = 'recstudio_library_project_meta_v1'
 const LEGACY_META_KEY = 'recodely_library_project_meta_v1'
 const PREFS_KEY = 'recstudio_studio_preferences_v1'
 const LEGACY_PREFS_KEY = 'recodely_studio_preferences_v1'
+const COUNTDOWN_DEFAULT_MIGRATED_KEY = 'recstudio_countdown_default_v2'
 
 function hashStoragePath(input: string): string {
   let h = 2166136261
@@ -230,6 +245,7 @@ export function normalizeStudioPreferences(raw: unknown): StudioPreferences {
   const capFps = parsed.captureFps
   const preset = parsed.motionPreset
   const theme = parsed.themeMode
+  const accent = parsed.accentColor
   const lang = parsed.language
   const recDir =
     typeof parsed.customRecordingsDir === 'string' && parsed.customRecordingsDir.trim().length > 0
@@ -251,6 +267,10 @@ export function normalizeStudioPreferences(raw: unknown): StudioPreferences {
 
   return {
     themeMode: theme === 'light' || theme === 'system' ? theme : 'dark',
+    accentColor:
+      accent === 'cyan' || accent === 'emerald' || accent === 'amber'
+        ? accent
+        : 'blue',
     language: lang === 'es' || lang === 'fr' || lang === 'de' ? lang : 'en',
     showInTaskbar:
       typeof parsed.showInTaskbar === 'boolean'
@@ -336,12 +356,24 @@ export function applyDocumentTheme(mode: AppThemeMode) {
   }
 }
 
+export function applyDocumentAccent(accent: AppAccentColor) {
+  try {
+    const safe: AppAccentColor =
+      accent === 'cyan' || accent === 'emerald' || accent === 'amber' ? accent : 'blue'
+    document.documentElement.setAttribute('data-accent', safe)
+  } catch {
+    // ignore
+  }
+}
+
 let themeSyncInitialized = false
 
 export function initWindowThemeSync() {
   if (typeof window === 'undefined' || themeSyncInitialized) return
   themeSyncInitialized = true
-  applyDocumentTheme(loadStudioPreferences().themeMode)
+  const initialPrefs = loadStudioPreferences()
+  applyDocumentTheme(initialPrefs.themeMode)
+  applyDocumentAccent(initialPrefs.accentColor)
   window.electronAPI?.getThemeMode?.().then((res) => {
     if (!res) return
     document.documentElement.setAttribute('data-theme', res.resolved)
@@ -356,6 +388,7 @@ export function initWindowThemeSync() {
       try {
         const parsed = normalizeStudioPreferences(JSON.parse(e.newValue))
         applyDocumentTheme(parsed.themeMode)
+        applyDocumentAccent(parsed.accentColor)
       } catch {
         // ignore
       }
@@ -372,14 +405,36 @@ export function initWindowThemeSync() {
 export function loadStudioPreferences(): StudioPreferences {
   try {
     const raw = readWithLegacyFallback(PREFS_KEY, LEGACY_PREFS_KEY)
-    if (!raw) return { ...DEFAULT_STUDIO_PREFERENCES }
+    if (!raw) {
+      try {
+        localStorage.setItem(COUNTDOWN_DEFAULT_MIGRATED_KEY, '1')
+      } catch {
+        // ignore
+      }
+      return { ...DEFAULT_STUDIO_PREFERENCES }
+    }
     const parsed = JSON.parse(raw) as Record<string, unknown> | null
     const normalized = normalizeStudioPreferences(parsed)
+    let needsPersist = false
+
+    try {
+      if (localStorage.getItem(COUNTDOWN_DEFAULT_MIGRATED_KEY) !== '1') {
+        localStorage.setItem(COUNTDOWN_DEFAULT_MIGRATED_KEY, '1')
+        if (parsed?.defaultCountdown === 5) {
+          normalized.defaultCountdown = 0
+          needsPersist = true
+        }
+      }
+    } catch {
+      // ignore
+    }
+
     const oldHandle =
       typeof parsed?.defaultHandle === 'string' ? parsed.defaultHandle.trim().toLowerCase() : ''
     const oldInit =
       typeof parsed?.profileInitials === 'string' ? parsed.profileInitials.trim().toUpperCase() : ''
     if (
+      needsPersist ||
       oldHandle === '@recodely' ||
       oldHandle === 'recodely' ||
       (normalized.profileName === DEFAULT_STUDIO_PREFERENCES.profileName &&
@@ -400,6 +455,7 @@ export function loadStudioPreferences(): StudioPreferences {
 export function saveStudioPreferences(prefs: StudioPreferences) {
   const normalized = normalizeStudioPreferences(prefs)
   applyDocumentTheme(normalized.themeMode)
+  applyDocumentAccent(normalized.accentColor)
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify(normalized))
     window.dispatchEvent(new CustomEvent('recstudio:prefs-updated', { detail: normalized }))
@@ -648,4 +704,23 @@ export function enqueueThumbnailExtraction(
     .catch(() => {
       inFlightIds.delete(id)
     })
+}
+
+export function formatAutoRecordingTitle(raw: string): string | null {
+  const m = raw
+    .trim()
+    .match(/^rec_(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})-(\d{2})(?:\.\w+)?$/i)
+  if (!m) return null
+  const dt = new Date(
+    Number(m[1]),
+    Number(m[2]) - 1,
+    Number(m[3]),
+    Number(m[4]),
+    Number(m[5]),
+    Number(m[6])
+  )
+  if (!Number.isFinite(dt.getTime())) return null
+  const datePart = dt.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  const timePart = dt.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  return `${datePart} · ${timePart}`
 }

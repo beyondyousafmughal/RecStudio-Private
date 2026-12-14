@@ -8,10 +8,6 @@ import {
   Sparkles,
   Upload,
   Trash2,
-  Lock,
-  ArrowUpRight,
-  CircleDot,
-  Type,
   Bookmark,
   Check,
   Volume2,
@@ -27,13 +23,14 @@ import {
   FileUp,
   Wand2,
   Eye,
-  Sun,
   Monitor,
   Music,
   RotateCcw,
   KeyRound,
   FileAudio,
   Download,
+  ChevronRight,
+  ChevronDown,
 } from 'lucide-react'
 import { useEffect } from 'react'
 import {
@@ -172,7 +169,7 @@ const BUILTIN_WALLPAPERS: Array<{ id: string; name: string; dataUrl: string }> =
     dataUrl:
       'data:image/svg+xml;utf8,' +
       encodeURIComponent(
-        `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900"><defs><radialGradient id="a" cx="20%" cy="20%" r="70%"><stop offset="0%" stop-color="#2580FF" stop-opacity="0.72"/><stop offset="100%" stop-color="#090B14" stop-opacity="0"/></radialGradient><radialGradient id="b" cx="85%" cy="75%" r="65%"><stop offset="0%" stop-color="#7C3AED" stop-opacity="0.68"/><stop offset="100%" stop-color="#090B14" stop-opacity="0"/></radialGradient><radialGradient id="c" cx="55%" cy="15%" r="50%"><stop offset="0%" stop-color="#06B6D4" stop-opacity="0.45"/><stop offset="100%" stop-color="#090B14" stop-opacity="0"/></radialGradient></defs><rect width="1600" height="900" fill="#090B14"/><rect width="1600" height="900" fill="url(#a)"/><rect width="1600" height="900" fill="url(#b)"/><rect width="1600" height="900" fill="url(#c)"/></svg>`
+        `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900"><defs><radialGradient id="a" cx="20%" cy="20%" r="70%"><stop offset="0%" stop-color="#3B82F6" stop-opacity="0.72"/><stop offset="100%" stop-color="#090B14" stop-opacity="0"/></radialGradient><radialGradient id="b" cx="85%" cy="75%" r="65%"><stop offset="0%" stop-color="#7C3AED" stop-opacity="0.68"/><stop offset="100%" stop-color="#090B14" stop-opacity="0"/></radialGradient><radialGradient id="c" cx="55%" cy="15%" r="50%"><stop offset="0%" stop-color="#06B6D4" stop-opacity="0.45"/><stop offset="100%" stop-color="#090B14" stop-opacity="0"/></radialGradient></defs><rect width="1600" height="900" fill="#090B14"/><rect width="1600" height="900" fill="url(#a)"/><rect width="1600" height="900" fill="url(#b)"/><rect width="1600" height="900" fill="url(#c)"/></svg>`
       ),
   },
   {
@@ -417,46 +414,37 @@ function SliderControl({
   centered?: boolean
 }) {
   const pct = Math.max(0, Math.min(100, ((value - min) / Math.max(0.0001, max - min)) * 100))
-  const fillLeftPct = centered ? Math.min(50, pct) : 0
-  const fillWidthPct = centered ? Math.abs(pct - 50) : pct
+  const trackBg = centered
+    ? pct >= 50
+      ? `linear-gradient(to right, var(--toggle-off, #3F3F46) 0%, var(--toggle-off, #3F3F46) 50%, var(--mac-accent, #E4E4E7) 50%, var(--mac-accent, #E4E4E7) ${pct}%, var(--toggle-off, #3F3F46) ${pct}%, var(--toggle-off, #3F3F46) 100%)`
+      : `linear-gradient(to right, var(--toggle-off, #3F3F46) 0%, var(--toggle-off, #3F3F46) ${pct}%, var(--mac-accent, #E4E4E7) ${pct}%, var(--mac-accent, #E4E4E7) 50%, var(--toggle-off, #3F3F46) 50%, var(--toggle-off, #3F3F46) 100%)`
+    : `linear-gradient(to right, var(--mac-accent, #E4E4E7) 0%, var(--mac-accent, #E4E4E7) ${pct}%, var(--toggle-off, #3F3F46) ${pct}%, var(--toggle-off, #3F3F46) 100%)`
   return (
-    <div className="relative h-8 rounded-[10px] bg-[#1E1E23] border border-white/[0.06] overflow-hidden select-none group focus-within:ring-2 focus-within:ring-[#2580FF]/55">
-      {centered && (
-        <div
-          className="absolute inset-y-1 left-1/2 w-px bg-white/[0.14] pointer-events-none"
-          aria-hidden="true"
-        />
-      )}
-      {/* Filled Pill Bar */}
-      <div
-        className={`absolute inset-y-0 bg-[#2580FF]/30 transition-[width,left] duration-75 pointer-events-none ${
-          centered
-            ? pct >= 50
-              ? 'border-r border-[#3B82F6]/65'
-              : 'border-l border-[#3B82F6]/65'
-            : 'border-r border-[#3B82F6]/65'
-        }`}
-        style={{ left: `${fillLeftPct}%`, width: `${fillWidthPct}%` }}
-      />
-      {/* Label + Numeric Readout */}
-      <div className="relative z-10 h-full px-3 flex items-center justify-between pointer-events-none">
-        <span className="text-[11.5px] font-medium text-[#F5F5F7]/90 group-hover:text-white transition-colors">
-          {label}
-        </span>
-        <span className="font-mono tabular-nums text-[11px] font-medium text-[#EBEBF5]/70">
+    <div className="space-y-1.5 py-0.5 select-none">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[12px] font-medium text-[#EBEBF5]/85 truncate">{label}</span>
+        <span className="font-mono tabular-nums text-[11px] font-medium text-[#F4F4F6] px-1.5 py-[1px] rounded-[5px] bg-[#0C0D10] border border-white/[0.08] shrink-0">
           {valueLabel}
         </span>
       </div>
-      {/* Transparent Interactive Range Overlay */}
-      <input
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        onChange={(e) => onChange(parseFloat(e.target.value))}
-        className="absolute inset-0 z-20 w-full h-full opacity-0 cursor-ew-resize"
-      />
+      <div className="relative flex items-center h-3.5">
+        {centered && (
+          <div
+            className="absolute left-1/2 top-0.5 bottom-0.5 w-px bg-white/30 pointer-events-none"
+            aria-hidden="true"
+          />
+        )}
+        <input
+          type="range"
+          min={min}
+          max={max}
+          step={step}
+          value={value}
+          onChange={(e) => onChange(parseFloat(e.target.value))}
+          style={{ background: trackBg }}
+          className="apple-slider w-full"
+        />
+      </div>
     </div>
   )
 }
@@ -473,20 +461,54 @@ function ToggleRow({
   onToggle: () => void
 }) {
   return (
-    <div className="flex items-center justify-between gap-2 py-0.5">
+    <div className="flex items-center justify-between gap-2 min-h-[26px] py-0.5">
       <div className="min-w-0">
-        <div className="text-[12px] font-medium text-[#F5F5F7] truncate">{label}</div>
-        {hint && <div className="text-[10.5px] text-[#EBEBF5]/45 leading-tight">{hint}</div>}
+        <div className="text-[12.5px] font-medium text-[#F5F5F7] truncate">{label}</div>
+        {hint && <div className="text-[11px] text-[#98989D] leading-tight">{hint}</div>}
       </div>
       <button
         type="button"
         role="switch"
         aria-checked={checked}
         onClick={onToggle}
-        className={`toggle shrink-0 ${checked ? 'bg-[#2580FF]' : 'bg-[#2C2C2E]'}`}
+        className="toggle shrink-0"
       >
         <span className={`toggle-thumb ${checked ? 'translate-x-4' : 'translate-x-0'}`} />
       </button>
+    </div>
+  )
+}
+
+function InspectorDisclosure({
+  title,
+  defaultOpen = true,
+  rightBadge,
+  children,
+}: {
+  title: string
+  defaultOpen?: boolean
+  rightBadge?: React.ReactNode
+  children: React.ReactNode
+}) {
+  const [open, setOpen] = useState(defaultOpen)
+  return (
+    <div className="border-t border-white/[0.08] pt-2.5 space-y-2">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="w-full flex items-center justify-between gap-2 text-left group"
+      >
+        <span className="flex items-center gap-1 text-[10.5px] uppercase tracking-[0.06em] font-semibold text-[#8B8E98] group-hover:text-[#F4F4F6] transition-colors">
+          {open ? (
+            <ChevronDown className="w-3 h-3 shrink-0" strokeWidth={2} />
+          ) : (
+            <ChevronRight className="w-3 h-3 shrink-0" strokeWidth={2} />
+          )}
+          <span>{title}</span>
+        </span>
+        {rightBadge}
+      </button>
+      {open && <div className="space-y-2.5">{children}</div>}
     </div>
   )
 }
@@ -505,16 +527,16 @@ function InspectorTabHeader({
   hideAdvancedToggle?: boolean
 }) {
   return (
-    <div className="flex items-center justify-between gap-2">
-      <h2 className="text-[15px] font-semibold text-white tracking-[-0.015em]">{title}</h2>
+    <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.08]">
+      <h2 className="text-[13px] font-semibold text-[#F5F5F7] tracking-tight">{title}</h2>
       {!hideAdvancedToggle && (
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={onToggleAdvanced}
-            className="flex items-center gap-1.5 text-[11px] font-medium text-[#EBEBF5]/60 hover:text-white transition-colors"
+            className="text-[11px] font-medium text-[#98989D] hover:text-[#F5F5F7] transition-colors"
           >
-            <span>Advanced</span>
+            Advanced
           </button>
           <button
             type="button"
@@ -522,9 +544,7 @@ function InspectorTabHeader({
             aria-checked={advanced}
             aria-label={`Toggle Advanced ${title} controls`}
             onClick={onToggleAdvanced}
-            className={`toggle scale-[0.84] origin-right shrink-0 ${
-              advanced ? 'bg-[#2580FF]' : 'bg-[#2C2C2E]'
-            }`}
+            className="toggle scale-[0.82] origin-right shrink-0"
           >
             <span className={`toggle-thumb ${advanced ? 'translate-x-4' : 'translate-x-0'}`} />
           </button>
@@ -544,16 +564,16 @@ function AdvancedSection({
   return (
     <div
       aria-hidden={!open}
-      className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+      className={`grid transition-[grid-template-rows,opacity] duration-150 ease-studio ${
         open
           ? 'grid-rows-[1fr] opacity-100'
-          : 'grid-rows-[0fr] opacity-0 pointer-events-none -mt-4'
+          : 'grid-rows-[0fr] opacity-0 pointer-events-none -mt-3'
       }`}
     >
       <div className={`overflow-hidden min-h-0 ${open ? 'visible' : 'invisible'}`}>
-        <div className="pt-1 space-y-4">
-          <div className="h-px bg-white/[0.06]" />
-          <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#EBEBF5]/40">
+        <div className="pt-1 space-y-3">
+          <div className="h-px bg-white/[0.08]" />
+          <div className="text-[11px] font-semibold text-[#98989D]">
             Advanced
           </div>
           {children}
@@ -578,8 +598,8 @@ function EditorSidebar({
   onUpdateSpotlight,
   onRemoveSpotlight,
   onClearSpotlights,
-  spotlightToolActive = false,
-  onToggleSpotlightTool,
+  spotlightToolActive: _spotlightToolActive = false,
+  onToggleSpotlightTool: _onToggleSpotlightTool,
   musicConfig = null,
   musicLoading = false,
   onSelectBuiltInMusic,
@@ -615,16 +635,16 @@ function EditorSidebar({
   silenceCount = 0,
   silenceRemoved = false,
   onToggleSilenceRemoval,
-  blurToolActive = false,
-  onToggleBlurTool,
-  calloutToolKind = null,
-  onSelectCalloutTool,
+  blurToolActive: _blurToolActive = false,
+  onToggleBlurTool: _onToggleBlurTool,
+  calloutToolKind: _calloutToolKind = null,
+  onSelectCalloutTool: _onSelectCalloutTool,
   onOpenSettings,
   nativeCursorHidden = true,
   onRegenerateSmartZooms,
   onSelectWebcamPreset,
-  fullCamCount = 0,
-  onAddFullCamAtPlayhead,
+  fullCamCount: _fullCamCount = 0,
+  onAddFullCamAtPlayhead: _onAddFullCamAtPlayhead,
   performanceMode = 'advanced',
 }: EditorSidebarProps) {
   const settingsRef = useRef(settings)
@@ -980,17 +1000,19 @@ function EditorSidebar({
   const railItems: Array<{
     id: InspectorTab
     label: string
+    shortLabel: string
     icon: typeof ImageIcon
     badgeDot?: boolean
   }> = [
-    ...(!isNormalMode ? [{ id: 'scene' as const, label: 'Scene', icon: ImageIcon }] : []),
-    ...(!isNormalMode ? [{ id: 'cursor' as const, label: 'Cursor', icon: MousePointer2 }] : []),
-    { id: 'camera', label: 'Camera', icon: Video },
+    ...(!isNormalMode ? [{ id: 'scene' as const, label: 'Canvas & Background', shortLabel: 'Canvas', icon: ImageIcon }] : []),
+    ...(!isNormalMode ? [{ id: 'cursor' as const, label: 'Cursor & Motion', shortLabel: 'Cursor', icon: MousePointer2 }] : []),
+    { id: 'camera', label: 'Camera & Framing', shortLabel: 'Cam', icon: Video },
     ...(!isNormalMode
       ? [
           {
             id: 'mobile' as const,
             label: 'Mobile Studio',
+            shortLabel: 'Mobile',
             icon: Smartphone,
             badgeDot: isMobileMode,
           },
@@ -999,10 +1021,11 @@ function EditorSidebar({
     {
       id: 'captions',
       label: 'Captions & Transcribe',
+      shortLabel: 'Captions',
       icon: MessageSquareText,
       badgeDot: captions.length > 0 || Boolean(externalTranscript),
     },
-    { id: 'audio', label: 'Audio', icon: AudioLines },
+    { id: 'audio', label: 'Audio & Music', shortLabel: 'Audio', icon: AudioLines },
   ]
 
   const currentSolidHex = settings.backgroundId.startsWith('#')
@@ -1012,57 +1035,56 @@ function EditorSidebar({
     : '#111118'
 
   return (
-    <aside className="flex shrink-0 bg-[#000000] select-none h-full">
-      {/* Slim Left Vertical Icon Rail (52px) */}
+    <aside className="mac-inspector-pane w-[300px] shrink-0 h-full rounded-[14px] overflow-hidden flex flex-col select-none">
+      {/* Compact Evenly-Distributed Icon + Micro-Label Tab Bar */}
       <nav
         aria-label="Inspector Sections"
-        className="w-[52px] shrink-0 bg-[#000000] flex flex-col items-center justify-between py-2.5 border-r border-white/[0.06]"
+        style={{ gridTemplateColumns: `repeat(${railItems.length}, minmax(0, 1fr))` }}
+        className="mac-inspector-tabbar h-[46px] shrink-0 grid items-center px-1 border-b border-white/[0.07]"
       >
-        <div className="flex flex-col items-center gap-2">
-          {railItems.map((item) => {
-            const Icon = item.icon
-            const isActive = activeTab === item.id
-            return (
-              <button
-                key={item.id}
-                type="button"
-                title={item.label}
-                onClick={() => setActiveTab(item.id)}
-                className={`relative w-9 h-9 rounded-xl flex items-center justify-center transition-all ${
-                  isActive
-                    ? 'bg-[#163159] text-[#3B82F6] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
-                    : 'text-[#EBEBF5]/45 hover:text-white hover:bg-white/[0.06]'
-                }`}
-              >
-                <Icon className="w-[17px] h-[17px]" strokeWidth={1.75} />
+        {railItems.map((item) => {
+          const Icon = item.icon
+          const isActive = activeTab === item.id
+          return (
+            <button
+              key={item.id}
+              type="button"
+              title={item.label}
+              onClick={() => setActiveTab(item.id)}
+              className={`relative h-full px-0.5 flex flex-col items-center justify-center gap-0.5 transition-colors duration-150 active:scale-[0.96] ${
+                isActive
+                  ? 'text-white'
+                  : 'text-[#8E929B] hover:text-[#F4F4F5]'
+              }`}
+            >
+              <div className="relative">
+                <Icon
+                  className={`w-[14px] h-[14px] transition-colors duration-150 ${
+                    isActive ? 'text-[var(--accent-light)]' : ''
+                  }`}
+                  strokeWidth={isActive ? 2 : 1.7}
+                />
                 {item.badgeDot && (
-                  <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#22D3EE]" />
+                  <span className="absolute -top-0.5 -right-1.5 w-1.5 h-1.5 rounded-full bg-[#34D399]" />
                 )}
-              </button>
-            )
-          })}
-        </div>
-
-        {/* Bottom Pinned Settings Gear */}
-        <button
-          type="button"
-          title="Studio Settings (Motion, Recording & Shortcuts)"
-          onClick={() => {
-            if (onOpenSettings) {
-              onOpenSettings()
-            } else {
-              setActiveTab((prev) => (prev === 'settings' ? 'scene' : 'settings'))
-            }
-          }}
-          className="w-9 h-9 rounded-xl flex items-center justify-center transition-all text-[#EBEBF5]/45 hover:text-white hover:bg-white/[0.06]"
-        >
-          <Settings className="w-[17px] h-[17px]" strokeWidth={1.75} />
-        </button>
+              </div>
+              <span className="text-[9.5px] font-medium leading-none truncate max-w-full">
+                {item.shortLabel}
+              </span>
+              <span
+                className={`absolute inset-x-2 bottom-0 h-[2px] rounded-full bg-[var(--accent)] transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  isActive ? 'opacity-100 scale-x-100' : 'opacity-0 scale-x-50'
+                }`}
+              />
+            </button>
+          )
+        })}
       </nav>
 
-      {/* Floating Inspector Card (272px) */}
-      <div className="w-[272px] shrink-0 bg-[#141416] border border-white/[0.07] rounded-2xl p-4 my-2 ml-1.5 mr-1 overflow-y-auto flex flex-col gap-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
-        {/* Contextual Selected Overlay / Spotlight / Live Annotation Inspector Card */}
+      {/* Scrollable Inspector Property Sheet */}
+      <div className="flex-1 min-h-0 overflow-y-auto timeline-slim-scroll px-3.5 py-3 flex flex-col gap-3">
+        <div key={activeTab} className="flex flex-col gap-3 animate-tab-enter">
+        {/* Contextual Selected Overlay / Spotlight / Live Annotation Inspector */}
         {!isNormalMode && selectedOverlay && (() => {
           const selBlur =
             selectedOverlay.kind === 'blur'
@@ -1132,25 +1154,25 @@ function EditorSidebar({
           }
 
           return (
-            <div className="p-3 rounded-xl bg-[#1A1A20] border border-[#2580FF]/45 space-y-2.5 shadow-[0_6px_20px_rgba(37,128,255,0.12)]">
+            <div className="p-2.5 rounded-[10px] bg-[#16181C] border border-white/25 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 min-w-0">
-                  <Layers className="w-3.5 h-3.5 text-[#3B82F6] shrink-0" />
-                  <span className="text-[12px] font-semibold text-white truncate">{title}</span>
+                  <Layers className="w-3.5 h-3.5 text-[#D4D4D8] shrink-0" />
+                  <span className="text-[12.5px] font-semibold text-[#F4F4F5] truncate">{title}</span>
                 </div>
                 <button
                   type="button"
                   onClick={() => onSelectOverlay?.(null)}
-                  className="text-[#EBEBF5]/50 hover:text-white p-0.5 rounded"
+                  className="text-[#8E929B] hover:text-[#F4F4F5] p-0.5 rounded-[5px]"
                   title="Close overlay inspector"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
 
-              <div className="flex items-center justify-between text-[10.5px] font-mono tabular-nums text-[#EBEBF5]/65 bg-[#0D0D0F] px-2.5 py-1 rounded-lg border border-white/[0.06]">
+              <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[#8E929B] bg-[#0C0D10] px-2 py-1 rounded-[6px] border border-white/[0.08]">
                 <span>{(startMs / 1000).toFixed(1)}s – {(endMs / 1000).toFixed(1)}s</span>
-                <span className="text-[#60A5FA]">{((endMs - startMs) / 1000).toFixed(1)}s</span>
+                <span className="text-[#F4F4F5]">{((endMs - startMs) / 1000).toFixed(1)}s</span>
               </div>
 
               {(selCallout || selLive) && (
@@ -1166,8 +1188,8 @@ function EditorSidebar({
                           if (selCallout) onUpdateCallout({ ...selCallout, color: col })
                           else if (selLive) onUpdateLiveAnnotation?.({ ...selLive, color: col })
                         }}
-                        className={`w-4 h-4 rounded-full border transition-transform ${
-                          isSel ? 'border-white scale-[1.15] ring-2 ring-[#2580FF]/60' : 'border-white/20'
+                        className={`w-4 h-4 rounded-full border ${
+                          isSel ? 'border-white ring-2 ring-white/70' : 'border-white/20'
                         }`}
                         style={{ backgroundColor: col }}
                       />
@@ -1190,7 +1212,7 @@ function EditorSidebar({
 
               {selSpotlight && onUpdateSpotlight && (
                 <div className="space-y-2.5">
-                  <div className="grid grid-cols-2 gap-1.5">
+                  <div className="apple-segmented grid grid-cols-2 gap-0.5">
                     {(
                       [
                         { id: 'rounded-box', label: 'Rounded Box' },
@@ -1201,10 +1223,10 @@ function EditorSidebar({
                         key={sOpt.id}
                         type="button"
                         onClick={() => onUpdateSpotlight({ ...selSpotlight, shape: sOpt.id })}
-                        className={`py-1 px-2 rounded-lg border text-[10.5px] font-medium transition-colors ${
+                        className={`py-1 px-2 text-[11px] font-medium transition-colors ${
                           selSpotlight.shape === sOpt.id
-                            ? 'bg-[#163159] border-[#3B82F6] text-white'
-                            : 'bg-[#0D0D0F] border-white/[0.08] text-[#EBEBF5]/70'
+                            ? 'apple-segmented-active'
+                            : 'text-[#98989D] hover:text-[#F5F5F7]'
                         }`}
                       >
                         {sOpt.label}
@@ -1267,7 +1289,7 @@ function EditorSidebar({
                   maxLength={32}
                   placeholder="Badge text"
                   onChange={(e) => onUpdateCallout({ ...selCallout, text: e.target.value })}
-                  className="w-full bg-[#0D0D0F] border border-white/15 rounded-lg px-2.5 py-1 text-[11.5px] text-white focus:outline-none focus:border-[#2580FF]"
+                  className="mac-input w-full px-2 text-[12px]"
                 />
               )}
 
@@ -1285,7 +1307,7 @@ function EditorSidebar({
 
               {selLive && selLive.tool === 'step' && onUpdateLiveAnnotation && (
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-[#EBEBF5]/75">Step Number</span>
+                  <span className="text-[12px] text-[#EBEBF5]/75">Step Number</span>
                   <input
                     type="number"
                     min={1}
@@ -1297,7 +1319,7 @@ function EditorSidebar({
                         stepNumber: Math.max(1, parseInt(e.target.value || '1', 10) || 1),
                       })
                     }
-                    className="w-16 bg-[#0D0D0F] border border-white/15 rounded-lg px-2 py-1 text-[11.5px] text-white text-center font-mono focus:outline-none focus:border-[#2580FF]"
+                    className="mac-input w-16 px-2 text-[12px] text-center font-mono tabular-nums"
                   />
                 </div>
               )}
@@ -1307,7 +1329,7 @@ function EditorSidebar({
                   <button
                     type="button"
                     onClick={() => onDuplicateOverlay(selectedOverlay)}
-                    className="flex-1 py-1.5 px-2 rounded-lg bg-white/[0.07] hover:bg-white/[0.13] text-[11px] font-medium text-white flex items-center justify-center gap-1.5 transition-colors"
+                    className="btn-studio-secondary flex-1 h-[26px] px-2 text-[11.5px]"
                   >
                     <Copy className="w-3 h-3" />
                     Duplicate
@@ -1316,7 +1338,7 @@ function EditorSidebar({
                 <button
                   type="button"
                   onClick={deleteSelected}
-                  className="flex-1 py-1.5 px-2 rounded-lg bg-[#FF453A]/18 hover:bg-[#FF453A]/30 text-[11px] font-semibold text-[#FF453A] flex items-center justify-center gap-1.5 transition-colors"
+                  className="flex-1 h-[26px] px-2 rounded-[6px] bg-[#FF3B4E]/16 hover:bg-[#FF3B4E]/28 text-[11.5px] font-medium text-[#FF3B4E] flex items-center justify-center gap-1.5 transition-colors"
                 >
                   <Trash2 className="w-3 h-3" />
                   Delete
@@ -1346,232 +1368,227 @@ function EditorSidebar({
 
             {showBg && (
               <>
-                {/* 3-Way Background Type Selector (Main) */}
-                <div className="space-y-2.5">
-              <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#0D0D0F] border border-white/[0.06]">
-                {(
-                  [
-                    { id: 'wallpaper', label: 'Image' },
-                    { id: 'gradient', label: 'Gradient' },
-                    { id: 'color', label: 'Colors' },
-                  ] as Array<{ id: BackgroundCategory; label: string }>
-                ).map((cat) => {
-                  const active = bgCategory === cat.id
-                  return (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() => setBgCategory(cat.id)}
-                      className={`py-1.5 rounded-lg text-[11.5px] font-medium transition-all ${
-                        active
-                          ? 'bg-[#262629] text-white shadow-sm'
-                          : 'text-[#EBEBF5]/50 hover:text-[#EBEBF5]/85'
-                      }`}
-                    >
-                      {cat.label}
-                    </button>
-                  )
-                })}
-              </div>
-
-              {bgCategory === 'wallpaper' && (
-                <div className="space-y-2">
-                  <div className="grid grid-cols-5 gap-1.5">
-                    {BUILTIN_WALLPAPERS.map((wp) => {
-                      const active =
-                        (settings.bgType === 'image' || settings.backgroundId === 'custom') &&
-                        settings.customImageUrl === wp.dataUrl
+                {/* 3-Way Background Type Selector */}
+                <InspectorDisclosure title="Background">
+                  <div className="apple-segmented grid grid-cols-3 gap-0.5">
+                    {(
+                      [
+                        { id: 'wallpaper', label: 'Image' },
+                        { id: 'gradient', label: 'Gradient' },
+                        { id: 'color', label: 'Colors' },
+                      ] as Array<{ id: BackgroundCategory; label: string }>
+                    ).map((cat) => {
+                      const active = bgCategory === cat.id
                       return (
                         <button
-                          key={wp.id}
+                          key={cat.id}
                           type="button"
-                          title={wp.name}
-                          onClick={() =>
-                            onChange({
-                              ...settings,
-                              bgType: 'image',
-                              backgroundId: 'custom',
-                              customImageUrl: wp.dataUrl,
-                            })
-                          }
-                          className={`aspect-square rounded-[9px] border transition-all overflow-hidden bg-cover bg-center ${
+                          onClick={() => setBgCategory(cat.id)}
+                          className={`py-1 text-[11.5px] font-medium transition-colors ${
                             active
-                              ? 'border-[#3B82F6] ring-2 ring-[#2580FF]/45 scale-[1.04]'
-                              : 'border-white/[0.1] hover:border-white/30'
+                              ? 'apple-segmented-active'
+                              : 'text-[#98989D] hover:text-[#F5F5F7]'
                           }`}
-                          style={{ backgroundImage: `url("${wp.dataUrl}")` }}
-                        />
+                        >
+                          {cat.label}
+                        </button>
                       )
                     })}
                   </div>
 
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={handleUploadImage}
-                  />
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="flex-1 py-1.5 px-2.5 rounded-xl bg-[#1C1C1F] hover:bg-[#242428] border border-white/[0.08] text-[11.5px] font-medium text-[#EBEBF5]/85 flex items-center justify-center gap-1.5 transition-colors"
-                    >
-                      <Upload className="w-3.5 h-3.5 text-[#3B82F6]" />
-                      Custom Image…
-                    </button>
-                    {(settings.bgType === 'image' || settings.backgroundId === 'custom') && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onChange({
-                            ...settings,
-                            bgType: 'gradient',
-                            backgroundId: 'aurora-indigo',
-                            customImageUrl: null,
-                          })
-                        }
-                        title="Reset to gradient preset"
-                        className="p-1.5 rounded-xl bg-[#1C1C1F] hover:bg-[#FF453A]/20 border border-white/[0.08] text-[#EBEBF5]/60 hover:text-[#FF453A] transition-colors"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
+                  {bgCategory === 'wallpaper' && (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-3 gap-2">
+                        {BUILTIN_WALLPAPERS.map((wp) => {
+                          const active =
+                            (settings.bgType === 'image' || settings.backgroundId === 'custom') &&
+                            settings.customImageUrl === wp.dataUrl
+                          return (
+                            <button
+                              key={wp.id}
+                              type="button"
+                              title={wp.name}
+                              onClick={() =>
+                                onChange({
+                                  ...settings,
+                                  bgType: 'image',
+                                  backgroundId: 'custom',
+                                  customImageUrl: wp.dataUrl,
+                                })
+                              }
+                              className={`aspect-[16/10] rounded-[10px] border transition-all duration-150 hover:scale-[1.03] active:scale-[0.97] overflow-hidden bg-cover bg-center ${
+                                active
+                                  ? 'border-[var(--accent)] ring-2 ring-[var(--accent-border)]'
+                                  : 'border-white/[0.10] hover:border-white/30'
+                              }`}
+                              style={{ backgroundImage: `url("${wp.dataUrl}")` }}
+                            />
+                          )
+                        })}
+                      </div>
 
-              {bgCategory === 'gradient' && (
-                <div className="grid grid-cols-5 gap-1.5">
-                  {gradientPresets.map((preset) => {
-                    const active =
-                      settings.bgType !== 'image' && settings.backgroundId === preset.id
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        title={preset.name}
-                        onClick={() =>
-                          onChange({
-                            ...settings,
-                            bgType: 'gradient',
-                            backgroundId: preset.id,
-                          })
-                        }
-                        className={`aspect-square rounded-[9px] border transition-all relative overflow-hidden ${
-                          active
-                            ? 'border-[#3B82F6] ring-2 ring-[#2580FF]/45 scale-[1.04]'
-                            : 'border-white/[0.09] hover:border-white/25'
-                        }`}
-                        style={{ background: preset.cssPreview }}
-                      >
-                        <span className="sr-only">{preset.name}</span>
-                      </button>
-                    )
-                  })}
-                </div>
-              )}
-
-              {bgCategory === 'color' && (
-                <div className="space-y-2">
-                  <div className="grid grid-cols-5 gap-1.5">
-                    {SOLID_COLOR_SWATCHES.map((sw) => {
-                      const active =
-                        settings.bgType !== 'image' &&
-                        (settings.backgroundId === sw.id || settings.backgroundId === sw.hex)
-                      return (
-                        <button
-                          key={sw.id}
-                          type="button"
-                          title={sw.label}
-                          onClick={() =>
-                            onChange({
-                              ...settings,
-                              bgType: 'color',
-                              backgroundId: sw.id,
-                            })
-                          }
-                          className={`aspect-square rounded-lg border transition-all ${
-                            active
-                              ? 'border-[#3B82F6] ring-2 ring-[#2580FF]/45 scale-105'
-                              : 'border-white/15 hover:border-white/35'
-                          }`}
-                          style={{ backgroundColor: sw.hex }}
-                        />
-                      )
-                    })}
-                  </div>
-                  <label className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-[#1C1C1F] border border-white/[0.08] cursor-pointer">
-                    <span className="text-[11.5px] text-[#EBEBF5]/75">Custom Fill</span>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-[11px] text-[#EBEBF5]/50 uppercase">
-                        {currentSolidHex}
-                      </span>
                       <input
-                        type="color"
-                        value={currentSolidHex}
-                        onChange={(e) =>
-                          onChange({
-                            ...settings,
-                            bgType: 'color',
-                            backgroundId: e.target.value,
-                          })
-                        }
-                        className="w-5 h-5 rounded border-0 bg-transparent cursor-pointer p-0"
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={handleUploadImage}
                       />
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => fileInputRef.current?.click()}
+                          className="btn-studio-secondary flex-1 h-[28px] px-2.5 text-[12px]"
+                        >
+                          <Upload className="w-3.5 h-3.5 text-[#D4D4D8]" />
+                          Custom Image…
+                        </button>
+                        {(settings.bgType === 'image' || settings.backgroundId === 'custom') && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onChange({
+                                ...settings,
+                                bgType: 'gradient',
+                                backgroundId: 'aurora-indigo',
+                                customImageUrl: null,
+                              })
+                            }
+                            title="Reset to gradient preset"
+                            className="btn-studio-secondary h-[28px] w-[28px] hover:!text-[#EF4444]"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </label>
-                </div>
-              )}
-            </div>
+                  )}
 
-            <div className="h-px bg-white/[0.06]" />
+                  {bgCategory === 'gradient' && (
+                    <div className="grid grid-cols-3 gap-2">
+                      {gradientPresets.map((preset) => {
+                        const active =
+                          settings.bgType !== 'image' && settings.backgroundId === preset.id
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            title={preset.name}
+                            onClick={() =>
+                              onChange({
+                                ...settings,
+                                bgType: 'gradient',
+                                backgroundId: preset.id,
+                              })
+                            }
+                            className={`aspect-[16/10] rounded-[10px] border transition-all duration-150 hover:scale-[1.03] active:scale-[0.97] relative overflow-hidden ${
+                              active
+                                ? 'border-[var(--accent)] ring-2 ring-[var(--accent-border)]'
+                                : 'border-white/[0.10] hover:border-white/30'
+                            }`}
+                            style={{ background: preset.cssPreview }}
+                          >
+                            <span className="sr-only">{preset.name}</span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
 
-                {/* Core Geometry Sliders (Main) */}
-                <div className="space-y-2.5">
-                  <SliderControl
-                    label="Padding"
-                    valueLabel={`${settings.padding}px`}
-                    min={0}
-                    max={140}
-                    step={4}
-                    value={settings.padding}
-                    onChange={(val) => update('padding', val)}
-                  />
-                  <SliderControl
-                    label="Radius"
-                    valueLabel={`${settings.borderRadius}px`}
-                    min={0}
-                    max={48}
-                    step={2}
-                    value={settings.borderRadius}
-                    onChange={(val) => update('borderRadius', val)}
-                  />
-                </div>
+                  {bgCategory === 'color' && (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-5 gap-1.5">
+                        {SOLID_COLOR_SWATCHES.map((sw) => {
+                          const active =
+                            settings.bgType !== 'image' &&
+                            (settings.backgroundId === sw.id || settings.backgroundId === sw.hex)
+                          return (
+                            <button
+                              key={sw.id}
+                              type="button"
+                              title={sw.label}
+                              onClick={() =>
+                                onChange({
+                                  ...settings,
+                                  bgType: 'color',
+                                  backgroundId: sw.id,
+                                })
+                              }
+                              className={`aspect-square rounded-[8px] border transition-all duration-150 hover:scale-[1.05] active:scale-[0.95] ${
+                                active
+                                  ? 'border-[var(--accent)] ring-2 ring-[var(--accent-border)]'
+                                  : 'border-white/15 hover:border-white/35'
+                              }`}
+                              style={{ backgroundColor: sw.hex }}
+                            />
+                          )
+                        })}
+                      </div>
+                      <label className="flex items-center justify-between px-2.5 h-[28px] rounded-[8px] bg-[#181A1F] border border-white/[0.08] cursor-pointer">
+                        <span className="text-[12px] text-[#EBEBF5]/85">Custom Fill</span>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-[11px] text-[#98989D] uppercase tabular-nums">
+                            {currentSolidHex}
+                          </span>
+                          <input
+                            type="color"
+                            value={currentSolidHex}
+                            onChange={(e) =>
+                              onChange({
+                                ...settings,
+                                bgType: 'color',
+                                backgroundId: e.target.value,
+                              })
+                            }
+                            className="w-5 h-5 rounded-[4px] border-0 bg-transparent cursor-pointer p-0"
+                          />
+                        </div>
+                      </label>
+                    </div>
+                  )}
+                </InspectorDisclosure>
 
-                <div className="h-px bg-white/[0.06]" />
+                {/* Core Geometry Disclosure Section */}
+                <InspectorDisclosure title="Frame & Geometry">
+                  <div className="space-y-2">
+                    <SliderControl
+                      label="Padding"
+                      valueLabel={`${settings.padding}px`}
+                      min={0}
+                      max={140}
+                      step={4}
+                      value={settings.padding}
+                      onChange={(val) => update('padding', val)}
+                    />
+                    <SliderControl
+                      label="Radius"
+                      valueLabel={`${settings.borderRadius}px`}
+                      min={0}
+                      max={48}
+                      step={2}
+                      value={settings.borderRadius}
+                      onChange={(val) => update('borderRadius', val)}
+                    />
+                  </div>
+                </InspectorDisclosure>
               </>
             )}
 
-            {/* Compact Device Frame Picker (Main) */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[#EBEBF5]/45 flex items-center gap-1.5">
-                  <Monitor className="w-3 h-3 text-[#3B82F6]" />
-                  Device Frame
-                </span>
-                {settings.deviceFrame !== 'none' && (
-                  <span className="text-[10px] font-mono text-[#60A5FA]">
+            {/* Compact Device Frame Picker */}
+            <InspectorDisclosure
+              title="Device Frame"
+              rightBadge={
+                settings.deviceFrame !== 'none' ? (
+                  <span className="text-[10.5px] font-mono text-[#D4D4D8]">
                     {settings.deviceFrame === 'macbook-pro'
                       ? 'MacBook Pro'
                       : settings.deviceFrame === 'studio-glass'
                       ? 'Studio Glass'
                       : 'Desktop Monitor'}
                   </span>
-                )}
-              </div>
-
+                ) : undefined
+              }
+            >
               <div className="grid grid-cols-2 gap-1.5">
                 {(
                   [
@@ -1592,10 +1609,10 @@ function EditorSidebar({
                       key={dev.id}
                       type="button"
                       onClick={() => update('deviceFrame', dev.id)}
-                      className={`p-2 rounded-xl border text-left flex flex-col items-center gap-1.5 transition-all ${
+                      className={`p-2 rounded-[6px] border text-left flex flex-col items-center gap-1.5 transition-all duration-150 active:scale-[0.97] ${
                         active
-                          ? 'bg-[#163159] border-[#3B82F6] text-white'
-                          : 'bg-[#0D0D0F] border-white/[0.07] text-[#EBEBF5]/75 hover:border-white/20'
+                          ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-white'
+                          : 'bg-[#1B1D24] border-white/[0.08] text-[#EBEBF5]/75 hover:border-white/25'
                       }`}
                     >
                       <div className="h-7 w-full flex items-center justify-center">
@@ -1637,119 +1654,12 @@ function EditorSidebar({
                           <div className="w-9 h-6 rounded-md border-2 border-white/40 bg-white/[0.12]" />
                         )}
                       </div>
-                      <span className="text-[10.5px] font-medium leading-none">{dev.label}</span>
+                      <span className="text-[11px] font-medium leading-none">{dev.label}</span>
                     </button>
                   )
                 })}
               </div>
-            </div>
-
-            {!isNormalMode && (
-              <>
-                <div className="h-px bg-white/[0.06]" />
-
-                {/* Overlays & Privacy Quick Actions (Main) */}
-                <div className="space-y-2">
-                  <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#EBEBF5]/45">
-                    Overlays &amp; Privacy
-                  </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {onToggleBlurTool && (
-                      <button
-                        type="button"
-                        onClick={onToggleBlurTool}
-                        className={`py-1.5 px-2 rounded-lg text-[11px] font-medium border flex items-center justify-center gap-1.5 transition-colors ${
-                          blurToolActive
-                            ? 'bg-[#2580FF]/20 border-[#3B82F6] text-white'
-                            : 'bg-[#1C1C1F] border-white/[0.08] text-[#EBEBF5]/80 hover:text-white'
-                        }`}
-                      >
-                        <Lock className="w-3 h-3" />
-                        Blur Box
-                      </button>
-                    )}
-                    {onSelectCalloutTool && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onSelectCalloutTool(calloutToolKind === 'arrow' ? null : 'arrow')
-                        }
-                        className={`py-1.5 px-2 rounded-lg text-[11px] font-medium border flex items-center justify-center gap-1.5 transition-colors ${
-                          calloutToolKind === 'arrow'
-                            ? 'bg-[#2580FF]/20 border-[#3B82F6] text-white'
-                            : 'bg-[#1C1C1F] border-white/[0.08] text-[#EBEBF5]/80 hover:text-white'
-                        }`}
-                      >
-                        <ArrowUpRight className="w-3 h-3" />
-                        Arrow
-                      </button>
-                    )}
-                    {onSelectCalloutTool && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onSelectCalloutTool(calloutToolKind === 'ring' ? null : 'ring')
-                        }
-                        className={`py-1.5 px-2 rounded-lg text-[11px] font-medium border flex items-center justify-center gap-1.5 transition-colors ${
-                          calloutToolKind === 'ring'
-                            ? 'bg-[#2580FF]/20 border-[#3B82F6] text-white'
-                            : 'bg-[#1C1C1F] border-white/[0.08] text-[#EBEBF5]/80 hover:text-white'
-                        }`}
-                      >
-                        <CircleDot className="w-3 h-3" />
-                        Ring
-                      </button>
-                    )}
-                    {onSelectCalloutTool && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onSelectCalloutTool(calloutToolKind === 'badge' ? null : 'badge')
-                        }
-                        className={`py-1.5 px-2 rounded-lg text-[11px] font-medium border flex items-center justify-center gap-1.5 transition-colors ${
-                          calloutToolKind === 'badge'
-                            ? 'bg-[#2580FF]/20 border-[#3B82F6] text-white'
-                            : 'bg-[#1C1C1F] border-white/[0.08] text-[#EBEBF5]/80 hover:text-white'
-                        }`}
-                      >
-                        <Type className="w-3 h-3" />
-                        Badge
-                      </button>
-                    )}
-                    {onToggleSpotlightTool && (
-                      <button
-                        type="button"
-                        onClick={onToggleSpotlightTool}
-                        className={`col-span-2 py-1.5 px-2 rounded-lg text-[11px] font-medium border flex items-center justify-center gap-1.5 transition-colors ${
-                          spotlightToolActive
-                            ? 'bg-[#FACC15]/20 border-[#FACC15] text-white'
-                            : 'bg-[#1C1C1F] border-white/[0.08] text-[#EBEBF5]/85 hover:text-white'
-                        }`}
-                      >
-                        <Sun className="w-3 h-3 text-[#FACC15]" />
-                        Spotlight Focus{spotlightRegions.length > 0 ? ` (${spotlightRegions.length})` : ''}
-                      </button>
-                    )}
-                    {onAddFullCamAtPlayhead && (
-                      <button
-                        type="button"
-                        onClick={onAddFullCamAtPlayhead}
-                        disabled={!hasWebcam}
-                        title={hasWebcam ? 'Add Full Cam segment at playhead (~4s)' : 'No camera recorded in this clip'}
-                        className={`col-span-2 py-1.5 px-2 rounded-lg text-[11px] font-medium border flex items-center justify-center gap-1.5 transition-colors ${
-                          !hasWebcam
-                            ? 'bg-[#1C1C1F]/60 border-white/[0.05] text-[#EBEBF5]/35 cursor-not-allowed'
-                            : 'bg-[#1C1C1F] border-white/[0.08] text-[#EBEBF5]/85 hover:text-white hover:border-[#3B82F6]/50'
-                        }`}
-                      >
-                        <Video className={`w-3 h-3 ${hasWebcam ? 'text-[#3B82F6]' : 'text-[#EBEBF5]/35'}`} />
-                        Full Cam{fullCamCount > 0 ? ` (${fullCamCount})` : ''}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </>
-            )}
+            </InspectorDisclosure>
 
             {/* Advanced Scene Section */}
             <AdvancedSection open={advancedTabs.scene}>
@@ -1788,8 +1698,8 @@ function EditorSidebar({
                 (settings.deviceFrame as string) === 'iphone-pro' ||
                 (settings.deviceFrame as string) === 'iphone') && (
                 <div className="space-y-1.5">
-                  <div className="text-[11px] text-[#EBEBF5]/65">Device Finish</div>
-                  <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#0D0D0F] border border-white/[0.06]">
+                  <div className="text-[11.5px] text-[#98989D]">Device Finish</div>
+                  <div className="apple-segmented grid grid-cols-2 gap-0.5">
                     {(
                       [
                         { id: 'space-black', label: 'Space Black' },
@@ -1800,10 +1710,10 @@ function EditorSidebar({
                         key={fin.id}
                         type="button"
                         onClick={() => update('deviceFinish', fin.id)}
-                        className={`py-1 rounded-lg text-[10.5px] font-medium transition-colors ${
+                        className={`py-1 text-[11px] font-medium transition-colors ${
                           (settings.deviceFinish ?? 'space-black') === fin.id
-                            ? 'bg-[#262629] text-white'
-                            : 'text-[#EBEBF5]/55 hover:text-white'
+                            ? 'apple-segmented-active'
+                            : 'text-[#98989D] hover:text-[#F5F5F7]'
                         }`}
                       >
                         {fin.label}
@@ -1815,8 +1725,8 @@ function EditorSidebar({
 
               {/* 3D Perspective Tilt Controls */}
               <div className="space-y-2">
-                <span className="text-[11px] text-[#EBEBF5]/65">3D Perspective Tilt</span>
-                <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#0D0D0F] border border-white/[0.06]">
+                <span className="text-[11.5px] text-[#98989D]">3D Perspective Tilt</span>
+                <div className="apple-segmented grid grid-cols-4 gap-0.5">
                   {(
                     [
                       { id: 'flat', label: 'Flat' },
@@ -1829,10 +1739,10 @@ function EditorSidebar({
                       key={tm.id}
                       type="button"
                       onClick={() => update('perspectiveTiltMode', tm.id)}
-                      className={`py-1 px-0.5 rounded-lg text-[10px] font-medium truncate transition-colors ${
+                      className={`py-1 px-0.5 text-[10.5px] font-medium truncate transition-colors ${
                         (settings.perspectiveTiltMode ?? 'flat') === tm.id
-                          ? 'bg-[#2580FF] text-white'
-                          : 'text-[#EBEBF5]/55 hover:text-white'
+                          ? 'apple-segmented-active'
+                          : 'text-[#98989D] hover:text-[#F5F5F7]'
                       }`}
                     >
                       {tm.label}
@@ -1858,10 +1768,10 @@ function EditorSidebar({
                 />
               </div>
 
-              <div className="h-px bg-white/[0.06]" />
+              <div className="h-px bg-white/[0.08]" />
 
               {/* Browser / Window Frame */}
-              <div className="space-y-2.5">
+              <div className="space-y-2">
                 <ToggleRow
                   label="Glass Browser Frame"
                   hint="macOS traffic-light titlebar chrome"
@@ -1875,17 +1785,17 @@ function EditorSidebar({
                     maxLength={40}
                     onChange={(e) => update('windowFrameTitle', e.target.value)}
                     placeholder="Window Title"
-                    className="w-full bg-[#0D0D0F] border border-white/[0.1] rounded-lg px-2.5 py-1.5 text-[12px] text-white focus:outline-none focus:border-[#2580FF]"
+                    className="mac-input w-full px-2.5 text-[12px]"
                   />
                 )}
               </div>
 
-              <div className="h-px bg-white/[0.06]" />
+              <div className="h-px bg-white/[0.08]" />
 
               {/* Global Keystrokes HUD Settings */}
               <div className="space-y-2">
-                <div className="flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-[#EBEBF5]/40">
-                  <Keyboard className="w-3 h-3 text-[#3B82F6]" />
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#98989D]">
+                  <Keyboard className="w-3 h-3 text-[#D4D4D8]" />
                   Keystrokes HUD
                 </div>
                 <ToggleRow
@@ -1896,12 +1806,12 @@ function EditorSidebar({
                 />
               </div>
 
-              <div className="h-px bg-white/[0.06]" />
+              <div className="h-px bg-white/[0.08]" />
 
               {/* Watermark & Brand Presets */}
               <div className="space-y-2.5">
-                <div className="flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-[#EBEBF5]/40">
-                  <Sparkles className="w-3 h-3 text-[#3B82F6]" />
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#98989D]">
+                  <Sparkles className="w-3 h-3 text-[#D4D4D8]" />
                   Watermark &amp; Brand
                 </div>
                 <ToggleRow
@@ -1917,7 +1827,7 @@ function EditorSidebar({
                       maxLength={32}
                       onChange={(e) => update('watermarkText', e.target.value)}
                       placeholder="@YourHandle"
-                      className="w-full bg-[#0D0D0F] border border-white/[0.1] rounded-lg px-2.5 py-1.5 text-[12px] text-white focus:outline-none focus:border-[#2580FF]"
+                      className="mac-input w-full px-2.5 text-[12px]"
                     />
                     <div className="grid grid-cols-4 gap-1">
                       {CORNERS.map((c) => (
@@ -1925,10 +1835,10 @@ function EditorSidebar({
                           key={c.id}
                           type="button"
                           onClick={() => update('watermarkCorner', c.id)}
-                          className={`py-1 rounded text-[10px] font-mono border ${
+                          className={`h-[24px] rounded-[5px] text-[10.5px] font-mono border transition-colors ${
                             settings.watermarkCorner === c.id
-                              ? 'bg-[#163159] border-[#3B82F6]/60 text-[#3B82F6]'
-                              : 'bg-[#0D0D0F] border-white/[0.07] text-[#EBEBF5]/55'
+                              ? 'bg-white/[0.14] border-white/35 text-white font-semibold'
+                              : 'bg-[#181A1F] border-white/[0.08] text-[#8B8E98]'
                           }`}
                         >
                           {c.label}
@@ -1942,16 +1852,16 @@ function EditorSidebar({
                   <button
                     type="button"
                     onClick={handleSavePreset}
-                    className="py-1.5 px-2.5 rounded-xl bg-[#1C1C1F] hover:bg-[#242428] border border-white/[0.08] text-[11.5px] font-medium text-[#EBEBF5]/90 flex items-center justify-center gap-1.5 transition-colors"
+                    className="btn-studio-secondary h-[26px] px-2 text-[11.5px]"
                   >
                     {presetSavedToast ? (
                       <>
-                        <Check className="w-3.5 h-3.5 text-[#30D158]" />
+                        <Check className="w-3.5 h-3.5 text-[#34D399]" />
                         Saved
                       </>
                     ) : (
                       <>
-                        <Bookmark className="w-3.5 h-3.5 text-[#3B82F6]" />
+                        <Bookmark className="w-3.5 h-3.5 text-[#D4D4D8]" />
                         Save Brand
                       </>
                     )}
@@ -1960,7 +1870,7 @@ function EditorSidebar({
                     type="button"
                     disabled={!savedPresetExists}
                     onClick={handleLoadPreset}
-                    className="py-1.5 px-2.5 rounded-xl bg-[#2580FF]/15 hover:bg-[#2580FF]/25 disabled:opacity-35 border border-[#3B82F6]/35 text-[11.5px] font-medium text-[#3B82F6] flex items-center justify-center transition-colors"
+                    className="h-[26px] px-2 rounded-[8px] bg-white/[0.10] hover:bg-white/[0.16] disabled:opacity-35 border border-white/20 text-[11.5px] font-medium text-[#F4F4F5] flex items-center justify-center transition-colors"
                   >
                     Apply Saved
                   </button>
@@ -1970,12 +1880,12 @@ function EditorSidebar({
               {/* Active Overlays Lists */}
               {blurRegions.length > 0 && (
                 <div className="space-y-1.5 pt-1">
-                  <div className="flex items-center justify-between text-[11px] text-[#EBEBF5]/60">
+                  <div className="flex items-center justify-between text-[11px] text-[#98989D]">
                     <span>Privacy Blurs ({blurRegions.length})</span>
                     <button
                       type="button"
                       onClick={onClearBlurs}
-                      className="text-[#FF453A] hover:underline text-[10.5px]"
+                      className="text-[#FF3B4E] hover:underline text-[11px]"
                     >
                       Clear all
                     </button>
@@ -1984,16 +1894,16 @@ function EditorSidebar({
                     <div
                       key={b.id}
                       onClick={() => onSelectOverlay?.({ kind: 'blur', id: b.id })}
-                      className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[#0D0D0F] border border-white/[0.06] text-[11px] cursor-pointer hover:border-white/20"
+                      className="flex items-center justify-between px-2.5 h-[26px] rounded-[8px] bg-[#181A1F] border border-white/[0.08] text-[11.5px] cursor-pointer hover:border-white/25"
                     >
-                      <span className="text-[#EBEBF5]/80">Blur #{idx + 1}</span>
+                      <span className="text-[#EBEBF5]/85">Blur #{idx + 1}</span>
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation()
                           onRemoveBlur(b.id)
                         }}
-                        className="text-[#EBEBF5]/45 hover:text-[#FF453A]"
+                        className="text-[#8B8E98] hover:text-[#FF3B4E]"
                       >
                         <Trash2 className="w-3 h-3" />
                       </button>
@@ -2004,13 +1914,13 @@ function EditorSidebar({
 
               {spotlightRegions.length > 0 && onRemoveSpotlight && (
                 <div className="space-y-1.5 pt-1">
-                  <div className="flex items-center justify-between text-[11px] text-[#EBEBF5]/60">
+                  <div className="flex items-center justify-between text-[11px] text-[#98989D]">
                     <span>Spotlights ({spotlightRegions.length})</span>
                     {onClearSpotlights && (
                       <button
                         type="button"
                         onClick={onClearSpotlights}
-                        className="text-[#FF453A] hover:underline text-[10.5px]"
+                        className="text-[#FF3B4E] hover:underline text-[11px]"
                       >
                         Clear all
                       </button>
@@ -2020,16 +1930,16 @@ function EditorSidebar({
                     <div
                       key={sp.id}
                       onClick={() => onSelectOverlay?.({ kind: 'spotlight', id: sp.id })}
-                      className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[#0D0D0F] border border-white/[0.06] text-[11px] cursor-pointer hover:border-white/20"
+                      className="flex items-center justify-between px-2.5 h-[26px] rounded-[8px] bg-[#181A1F] border border-white/[0.08] text-[11.5px] cursor-pointer hover:border-white/25"
                     >
-                      <span className="text-[#EBEBF5]/80">Spotlight #{idx + 1}</span>
+                      <span className="text-[#EBEBF5]/85">Spotlight #{idx + 1}</span>
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation()
                           onRemoveSpotlight(sp.id)
                         }}
-                        className="text-[#EBEBF5]/45 hover:text-[#FF453A]"
+                        className="text-[#8B8E98] hover:text-[#FF3B4E]"
                       >
                         <Trash2 className="w-3 h-3" />
                       </button>
@@ -2040,12 +1950,12 @@ function EditorSidebar({
 
               {callouts.length > 0 && (
                 <div className="space-y-1.5 pt-1">
-                  <div className="flex items-center justify-between text-[11px] text-[#EBEBF5]/60">
+                  <div className="flex items-center justify-between text-[11px] text-[#98989D]">
                     <span>Callouts ({callouts.length})</span>
                     <button
                       type="button"
                       onClick={onClearCallouts}
-                      className="text-[#FF453A] hover:underline text-[10.5px]"
+                      className="text-[#FF3B4E] hover:underline text-[11px]"
                     >
                       Clear all
                     </button>
@@ -2054,10 +1964,10 @@ function EditorSidebar({
                     <div
                       key={c.id}
                       onClick={() => onSelectOverlay?.({ kind: 'callout', id: c.id })}
-                      className="p-2 rounded-lg bg-[#0D0D0F] border border-white/[0.06] space-y-1.5 cursor-pointer hover:border-white/20"
+                      className="p-2 rounded-[8px] bg-[#181A1F] border border-white/[0.08] space-y-1.5 cursor-pointer hover:border-white/25"
                     >
-                      <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <span className="capitalize font-medium text-white flex items-center gap-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                        <span className="capitalize font-medium text-[#F5F5F7] flex items-center gap-1.5">
                           <span
                             className="w-2 h-2 rounded-full"
                             style={{ backgroundColor: c.color }}
@@ -2070,7 +1980,7 @@ function EditorSidebar({
                             e.stopPropagation()
                             onRemoveCallout(c.id)
                           }}
-                          className="text-[#EBEBF5]/45 hover:text-[#FF453A]"
+                          className="text-[#8B8E98] hover:text-[#FF3B4E]"
                         >
                           <Trash2 className="w-3 h-3" />
                         </button>
@@ -2083,7 +1993,7 @@ function EditorSidebar({
                           onClick={(e) => e.stopPropagation()}
                           onChange={(e) => onUpdateCallout({ ...c, text: e.target.value })}
                           placeholder="Badge label"
-                          className="w-full bg-[#161618] border border-white/10 rounded px-2 py-0.5 text-[11px] text-white"
+                          className="mac-input w-full !h-[24px] px-2 text-[11.5px]"
                         />
                       )}
                       <div className="flex items-center gap-1">
@@ -2096,7 +2006,7 @@ function EditorSidebar({
                               onUpdateCallout({ ...c, color: col })
                             }}
                             className={`w-3.5 h-3.5 rounded-full border ${
-                              c.color === col ? 'border-white scale-110' : 'border-white/20'
+                              c.color === col ? 'border-white ring-1 ring-white/70' : 'border-white/20'
                             }`}
                             style={{ backgroundColor: col }}
                           />
@@ -2120,13 +2030,13 @@ function EditorSidebar({
             />
 
             {!nativeCursorHidden && (
-              <div className="p-2.5 rounded-xl bg-[#FF9F0A]/10 border border-[#FF9F0A]/30 text-[10.5px] text-[#FFD60A]/90 leading-snug">
+              <div className="p-2.5 rounded-[6px] bg-[#FF9F0A]/10 border border-[#FF9F0A]/30 text-[11px] text-[#FFD60A]/90 leading-snug">
                 OS cursor already baked into this older clip. Leave <strong>Show Cursor</strong> off to prevent double cursors.
               </div>
             )}
 
-            {/* Main Cursor Visibility + 8 SVG Styles + Size */}
-            <div className="space-y-3">
+            {/* Cursor Visibility + 8 SVG Styles + Size */}
+            <InspectorDisclosure title="Cursor Style">
               <ToggleRow
                 label="Show Cursor"
                 checked={settings.customCursorEnabled}
@@ -2135,7 +2045,7 @@ function EditorSidebar({
 
               {settings.customCursorEnabled && (
                 <>
-                  <div className="grid grid-cols-4 gap-2">
+                  <div className="grid grid-cols-4 gap-1.5">
                     {CURSOR_STYLE_ITEMS.map((item) => {
                       const active =
                         (advancedTabs.cursor && settings.cursorAlwaysDefault
@@ -2153,10 +2063,10 @@ function EditorSidebar({
                               cursorStyle: item.id,
                             })
                           }
-                          className={`h-11 rounded-xl border flex items-center justify-center transition-all ${
+                          className={`h-10 rounded-[6px] border flex items-center justify-center transition-colors ${
                             active
-                              ? 'theme-cursor-tile-active bg-[#162944] border-[#2580FF] text-white shadow-[0_0_0_1px_rgba(37,128,255,0.28)]'
-                              : 'theme-cursor-tile bg-[#1A1A1E] border-white/[0.07] text-white hover:border-white/25 hover:bg-[#222228]'
+                              ? 'theme-cursor-tile-active bg-white/[0.14] border-white/40 text-white'
+                              : 'theme-cursor-tile bg-[#181A1F] border-white/[0.08] text-white hover:border-white/25'
                           }`}
                         >
                           <CursorStyleGlyphSvg style={item.id} />
@@ -2165,29 +2075,21 @@ function EditorSidebar({
                     })}
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    <MousePointer2 className="w-3 h-3 text-[#EBEBF5]/45 shrink-0" />
-                    <div className="flex-1 min-w-0">
-                      <SliderControl
-                        label="Cursor Size"
-                        valueLabel={`${settings.cursorSize}px`}
-                        min={16}
-                        max={64}
-                        step={2}
-                        value={settings.cursorSize}
-                        onChange={(val) => update('cursorSize', val)}
-                      />
-                    </div>
-                    <MousePointer2 className="w-4 h-4 text-[#EBEBF5]/75 shrink-0" />
-                  </div>
+                  <SliderControl
+                    label="Cursor Size"
+                    valueLabel={`${settings.cursorSize}px`}
+                    min={16}
+                    max={64}
+                    step={2}
+                    value={settings.cursorSize}
+                    onChange={(val) => update('cursorSize', val)}
+                  />
                 </>
               )}
-            </div>
+            </InspectorDisclosure>
 
-            <div className="h-px bg-white/[0.06]" />
-
-            {/* Click Effects (Main) */}
-            <div className="space-y-3">
+            {/* Click Effects */}
+            <InspectorDisclosure title="Click Effects">
               <ToggleRow
                 label="Click Effects"
                 hint={`${clickCount} click anchors`}
@@ -2197,7 +2099,7 @@ function EditorSidebar({
 
               {settings.ripplesEnabled && (
                 <>
-                  <div className="grid grid-cols-4 gap-2">
+                  <div className="grid grid-cols-4 gap-1.5">
                     {CLICK_EFFECT_ITEMS.map((eff) => {
                       const active = settings.clickEffectStyle === eff.id
                       return (
@@ -2206,10 +2108,10 @@ function EditorSidebar({
                           type="button"
                           title={eff.label}
                           onClick={() => update('clickEffectStyle', eff.id)}
-                          className={`h-11 rounded-xl border flex items-center justify-center transition-all ${
+                          className={`h-10 rounded-[6px] border flex items-center justify-center transition-colors ${
                             active
-                              ? 'bg-[#162944] border-[#2580FF] shadow-[0_0_0_1px_rgba(37,128,255,0.28)]'
-                              : 'bg-[#1A1A1E] border-white/[0.07] hover:border-white/25 hover:bg-[#222228]'
+                              ? 'bg-white/[0.14] border-white/40'
+                              : 'bg-[#181A1F] border-white/[0.08] hover:border-white/25'
                           }`}
                         >
                           <ClickEffectGlyphSvg style={eff.id} color={settings.rippleColor} />
@@ -2228,9 +2130,9 @@ function EditorSidebar({
                           type="button"
                           title={c.name}
                           onClick={() => update('rippleColor', c.hex)}
-                          className={`h-7 rounded-lg border flex items-center justify-center transition-all ${
+                          className={`h-6 rounded-[6px] border flex items-center justify-center transition-colors ${
                             active
-                              ? 'border-white ring-2 ring-[#2580FF]/70 scale-[1.04]'
+                              ? 'border-white ring-1 ring-white/75'
                               : 'border-white/15 hover:border-white/40'
                           }`}
                           style={{ backgroundColor: c.hex }}
@@ -2248,13 +2150,13 @@ function EditorSidebar({
                     })}
                   </div>
 
-                  <label className="w-full py-2 px-3 rounded-xl bg-[#1A1A1E] hover:bg-[#222228] border border-white/[0.08] flex items-center justify-between cursor-pointer transition-colors">
-                    <span className="text-[11.5px] font-medium text-[#EBEBF5]/85">
+                  <label className="w-full h-[28px] px-2.5 rounded-[8px] bg-[#181A1F] hover:bg-[#1F2229] border border-white/[0.08] flex items-center justify-between cursor-pointer transition-colors">
+                    <span className="text-[12px] font-medium text-[#EBEBF5]/85">
                       Custom effect color
                     </span>
                     <div className="flex items-center gap-2">
                       <span
-                        className="w-4 h-4 rounded-md border border-white/25"
+                        className="w-4 h-4 rounded-[4px] border border-white/25"
                         style={{ backgroundColor: settings.rippleColor }}
                       />
                       <input
@@ -2267,20 +2169,17 @@ function EditorSidebar({
                   </label>
                 </>
               )}
-            </div>
+            </InspectorDisclosure>
 
-            <div className="h-px bg-white/[0.06]" />
-
-            {/* Core Auto-Zoom (Main) */}
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[#EBEBF5]/45">
-                  Auto-Zoom
-                </span>
-                <span className="text-[10.5px] font-mono tabular-nums px-2 py-0.5 rounded-full bg-[#163159] text-[#3B82F6]">
+            {/* Core Auto-Zoom */}
+            <InspectorDisclosure
+              title="Auto-Zoom"
+              rightBadge={
+                <span className="text-[10.5px] font-mono tabular-nums px-1.5 py-px rounded-[4px] bg-white/[0.09] text-[#F4F4F5]">
                   {segmentCount} zooms
                 </span>
-              </div>
+              }
+            >
               <ToggleRow
                 label="Auto-Zoom on Clicks"
                 checked={settings.autoZoom && settings.autoZoomOnClicks}
@@ -2304,7 +2203,7 @@ function EditorSidebar({
                   onChange={(val) => update('zoomStrength', val)}
                 />
               )}
-            </div>
+            </InspectorDisclosure>
 
             {/* Advanced Cursor, Click Sound & Zoom Controls */}
             <AdvancedSection open={advancedTabs.cursor}>
@@ -2354,7 +2253,7 @@ function EditorSidebar({
                 />
                 {settings.cursorScaleOnClick && (
                   <>
-                    <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#0D0D0F] border border-white/[0.06]">
+                    <div className="apple-segmented grid grid-cols-3 gap-0.5">
                       {(
                         [
                           { id: 'spring-press', label: 'Spring Press' },
@@ -2368,10 +2267,10 @@ function EditorSidebar({
                             key={opt.id}
                             type="button"
                             onClick={() => update('cursorClickAnimStyle', opt.id)}
-                            className={`py-1 px-1.5 rounded-lg text-[10.5px] font-medium transition-all ${
+                            className={`py-1 px-1.5 text-[10.5px] font-medium transition-colors ${
                               isSel
-                                ? 'bg-[#2580FF] text-white shadow-sm'
-                                : 'text-[#EBEBF5]/55 hover:text-white'
+                                ? 'apple-segmented-active'
+                                : 'text-[#98989D] hover:text-[#F5F5F7]'
                             }`}
                           >
                             {opt.label}
@@ -2460,13 +2359,13 @@ function EditorSidebar({
                               playClickSoundPreview(snd.id, settings.clickSoundVolume)
                             }}
                             title={snd.hint}
-                            className={`w-full px-2.5 py-1.5 rounded-xl border flex items-center justify-between gap-2 cursor-pointer transition-all ${
+                            className={`w-full px-2.5 h-[28px] rounded-[6px] border flex items-center justify-between gap-2 cursor-pointer transition-colors ${
                               selected
-                                ? 'bg-[#162944] border-[#2580FF] text-white'
-                                : 'bg-[#1A1A1E] border-white/[0.06] text-[#EBEBF5]/75 hover:border-white/20 hover:text-white'
+                                ? 'bg-white/[0.14] border-white/35 text-white'
+                                : 'bg-[#181A1F] border-white/[0.08] text-[#EBEBF5]/80 hover:border-white/25'
                             }`}
                           >
-                            <span className="text-[11.5px] font-medium truncate">{snd.name}</span>
+                            <span className="text-[12px] font-medium truncate">{snd.name}</span>
                             <button
                               type="button"
                               title={`Preview ${snd.name}`}
@@ -2474,7 +2373,7 @@ function EditorSidebar({
                                 e.stopPropagation()
                                 playClickSoundPreview(snd.id, settings.clickSoundVolume)
                               }}
-                              className="w-6 h-6 rounded-lg bg-white/[0.07] hover:bg-[#2580FF] text-white/80 hover:text-white flex items-center justify-center shrink-0 transition-colors"
+                              className="w-5 h-5 rounded-[5px] bg-white/[0.08] hover:bg-white text-white/80 hover:text-[#090A0C] flex items-center justify-center shrink-0 transition-colors"
                             >
                               <Play className="w-2.5 h-2.5 fill-current translate-x-[0.5px]" />
                             </button>
@@ -2526,7 +2425,7 @@ function EditorSidebar({
                       <button
                         type="button"
                         onClick={onRegenerateSmartZooms}
-                        className="w-full py-2 px-3 rounded-xl bg-[#162944] hover:bg-[#1D385C] border border-[#2580FF]/45 text-[11.5px] font-medium text-[#60A5FA] flex items-center justify-center gap-1.5 transition-colors"
+                        className="w-full h-[28px] px-3 rounded-[8px] bg-white/[0.10] hover:bg-white/[0.16] border border-white/20 text-[12px] font-medium text-[#F4F4F5] flex items-center justify-center gap-1.5 transition-colors"
                       >
                         <RefreshCw className="w-3.5 h-3.5" />
                         <span>Regenerate Click Zooms</span>
@@ -2555,81 +2454,99 @@ function EditorSidebar({
             />
 
             {!hasWebcam && (
-              <div className="p-2.5 rounded-xl bg-[#0D0D0F] border border-white/[0.06] text-[11px] text-[#EBEBF5]/55 leading-relaxed">
+              <div className="p-2.5 rounded-[8px] bg-[#15171B] border border-white/[0.08] text-[11.5px] text-[#8B8E98] leading-relaxed">
                 This clip does not contain a separate camera track. Layout preferences saved here still apply to camera recordings and presets.
               </div>
             )}
 
             {/* Main Camera Controls */}
-            <div className="space-y-3">
+            <div className="space-y-2.5">
               <ToggleRow
                 label="Show Camera Bubble"
                 checked={settings.webcamEnabled}
                 onToggle={() => update('webcamEnabled', !settings.webcamEnabled)}
               />
 
-              <div className="space-y-1.5">
-                <div className="text-[12px] text-[#EBEBF5]/75">Shape</div>
-                <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#0D0D0F] border border-white/[0.06]">
+              <InspectorDisclosure title="Bubble Style &amp; Size">
+                <div className="apple-segmented grid grid-cols-2 gap-0.5">
                   <button
                     type="button"
                     onClick={() => update('webcamShape', 'circle')}
-                    className={`py-1.5 rounded-lg text-[11.5px] font-medium transition-colors ${
+                    className={`h-[26px] flex items-center justify-center gap-1.5 text-[11.5px] font-medium transition-colors ${
                       settings.webcamShape === 'circle'
-                        ? 'bg-[#262629] text-white'
-                        : 'text-[#EBEBF5]/50 hover:text-white'
+                        ? 'apple-segmented-active'
+                        : 'text-[#98989D] hover:text-[#F5F5F7]'
                     }`}
                   >
-                    Circle
+                    <span className="w-3.5 h-3.5 rounded-full border-[1.5px] border-current" />
+                    <span>Circle</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => update('webcamShape', 'rounded-square')}
-                    className={`py-1.5 rounded-lg text-[11.5px] font-medium transition-colors ${
+                    className={`h-[26px] flex items-center justify-center gap-1.5 text-[11.5px] font-medium transition-colors ${
                       settings.webcamShape === 'rounded-square'
-                        ? 'bg-[#262629] text-white'
-                        : 'text-[#EBEBF5]/50 hover:text-white'
+                        ? 'apple-segmented-active'
+                        : 'text-[#98989D] hover:text-[#F5F5F7]'
                     }`}
                   >
-                    Rounded Sq
+                    <span className="w-3.5 h-3.5 rounded-[4px] border-[1.5px] border-current" />
+                    <span>Rounded Sq</span>
                   </button>
                 </div>
-              </div>
 
-              <SliderControl
-                label="Bubble Size"
-                valueLabel={`${settings.webcamSize}px`}
-                min={120}
-                max={340}
-                step={4}
-                value={settings.webcamSize}
-                onChange={(val) => update('webcamSize', val)}
-              />
+                <SliderControl
+                  label="Bubble Size"
+                  valueLabel={`${settings.webcamSize}px`}
+                  min={120}
+                  max={340}
+                  step={4}
+                  value={settings.webcamSize}
+                  onChange={(val) => update('webcamSize', val)}
+                />
+              </InspectorDisclosure>
 
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[12px] text-[#EBEBF5]/75">Position</span>
-                  {activeWebcamAnchor === 'custom' && (
-                    <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-white/[0.06] text-[#EBEBF5]/60">
+              <InspectorDisclosure
+                title="Position"
+                rightBadge={
+                  activeWebcamAnchor === 'custom' ? (
+                    <span className="text-[10.5px] font-medium px-1.5 py-px rounded-[4px] bg-white/[0.08] text-[#98989D]">
                       Custom
                     </span>
-                  )}
-                </div>
+                  ) : undefined
+                }
+              >
                 <div className="grid grid-cols-4 gap-1.5">
                   {CORNERS.map((c) => {
                     const active = activeWebcamAnchor === c.id
+                    const dotPos =
+                      c.id === 'top-left'
+                        ? 'top-1 left-1'
+                        : c.id === 'top-right'
+                        ? 'top-1 right-1'
+                        : c.id === 'bottom-left'
+                        ? 'bottom-1 left-1'
+                        : 'bottom-1 right-1'
                     return (
                       <button
                         key={c.id}
                         type="button"
                         onClick={() => handleSelectPreset(c.id)}
-                        className={`py-1.5 rounded-lg text-[11px] font-mono border transition-colors ${
+                        title={c.id.replace('-', ' ')}
+                        className={`p-1.5 rounded-[6px] border flex flex-col items-center gap-1 transition-colors ${
                           active
-                            ? 'bg-[#163159] border-[#3B82F6]/60 text-[#3B82F6] font-semibold'
-                            : 'bg-[#0D0D0F] border-white/[0.07] text-[#EBEBF5]/60 hover:text-white'
+                            ? 'bg-white/[0.14] border-white/35 text-white font-semibold'
+                            : 'bg-[#181A1F] border-white/[0.08] text-[#8B8E98] hover:text-[#F4F4F6] hover:border-white/25'
                         }`}
                       >
-                        {c.label}
+                        <div className="relative w-8 h-5 rounded-[4px] border border-white/20 bg-black/30">
+                          <span
+                            className={`absolute ${dotPos} w-1.5 h-1.5 rounded-full ${
+                              active ? 'bg-white' : 'bg-[#EBEBF5]/55'
+                            }`}
+                          />
+                        </div>
+                        <span className="text-[10px] font-mono leading-none">{c.label}</span>
                       </button>
                     )
                   })}
@@ -2643,10 +2560,10 @@ function EditorSidebar({
                           key={p.id}
                           type="button"
                           onClick={() => handleSelectPreset(p.id)}
-                          className={`py-1.5 rounded-lg text-[11px] font-medium border transition-colors ${
+                          className={`h-[26px] rounded-[6px] text-[11.5px] font-medium border transition-colors ${
                             active
-                              ? 'bg-[#163159] border-[#3B82F6]/60 text-[#3B82F6] font-semibold'
-                              : 'bg-[#0D0D0F] border-white/[0.07] text-[#EBEBF5]/60 hover:text-white'
+                              ? 'bg-white/[0.14] border-white/35 text-white font-semibold'
+                              : 'bg-[#181A1F] border-white/[0.08] text-[#8B8E98] hover:text-[#F4F4F6]'
                           }`}
                         >
                           {p.label}
@@ -2655,34 +2572,36 @@ function EditorSidebar({
                     })}
                   </div>
                 )}
-              </div>
+              </InspectorDisclosure>
 
               {!isNormalMode && (
-                <div className="space-y-2 pt-1 border-t border-white/[0.06]">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[12px] text-[#EBEBF5]/75">Camera Framing</span>
+                <InspectorDisclosure
+                  title="Camera Framing"
+                  rightBadge={
                     <button
                       type="button"
                       disabled={!isFramingModified}
-                      onClick={() =>
+                      onClick={(e) => {
+                        e.stopPropagation()
                         onChange({
                           ...settings,
                           camZoom: 1.0,
                           camPanX: 0,
                           camPanY: 0,
                         })
-                      }
+                      }}
                       title="Reset camera framing to 1.0x centered"
-                      className={`inline-flex items-center gap-1 text-[10.5px] font-medium transition-colors ${
+                      className={`inline-flex items-center gap-1 text-[11px] font-medium transition-colors ${
                         isFramingModified
-                          ? 'text-[#3B82F6] hover:text-[#60A5FA] cursor-pointer'
-                          : 'text-[#EBEBF5]/25 cursor-default'
+                          ? 'text-[#F4F4F5] hover:underline cursor-pointer'
+                          : 'text-[#98989D]/45 cursor-default'
                       }`}
                     >
                       <RotateCcw className="w-3 h-3" strokeWidth={1.75} />
                       Reset
                     </button>
-                  </div>
+                  }
+                >
                   <SliderControl
                     label="Zoom"
                     valueLabel={`${camZoomVal.toFixed(2)}x`}
@@ -2712,7 +2631,7 @@ function EditorSidebar({
                     centered
                     onChange={(val) => update('camPanY', val)}
                   />
-                </div>
+                </InspectorDisclosure>
               )}
             </div>
 
@@ -2786,7 +2705,7 @@ function EditorSidebar({
                     <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[#EBEBF5]/45">
                       Templates
                     </span>
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#163159] border border-[#3B82F6]/40 text-[#60A5FA]">
+                    <span className="text-[10.5px] font-mono px-1.5 py-px rounded-[4px] bg-white/[0.09] border border-white/15 text-[#F4F4F5]">
                       {settings.aspectRatio}
                     </span>
                   </div>
@@ -2802,7 +2721,7 @@ function EditorSidebar({
                               <div className="w-full flex justify-end">
                                 <div className="w-2 h-2 rounded-full bg-[#30D158]/70 border border-white/40" />
                               </div>
-                              <div className="w-full h-[18px] rounded-[3px] bg-[#2580FF]/55 border border-white/40 shadow-sm" />
+                              <div className="w-full h-[18px] rounded-[3px] bg-[#3B82F6]/55 border border-white/40 shadow-sm" />
                               <div className="h-1 w-4/5 rounded-full bg-[#FACC15]" />
                             </div>
                           ),
@@ -2817,7 +2736,7 @@ function EditorSidebar({
                                 <div className="h-1 w-5/6 mx-auto rounded-full bg-white/85" />
                                 <div className="h-1 w-3/5 mx-auto rounded-full bg-[#EF4444]" />
                               </div>
-                              <div className="w-full h-5 rounded-[3px] bg-[#2580FF]/45 border border-[#60A5FA]/50" />
+                              <div className="w-full h-5 rounded-[3px] bg-[#3B82F6]/45 border border-[#60A5FA]/50" />
                               <div className="h-1 w-4/5 rounded-full bg-[#FACC15]" />
                             </div>
                           ),
@@ -2832,7 +2751,7 @@ function EditorSidebar({
                               <div className="w-full h-1 bg-[#FACC15] flex items-center justify-center">
                                 <div className="w-5 h-2 rounded-[2px] bg-white -rotate-2" />
                               </div>
-                              <div className="w-full h-4 rounded-[3px] bg-[#2580FF]/45 border border-[#60A5FA]/50" />
+                              <div className="w-full h-4 rounded-[3px] bg-[#3B82F6]/45 border border-[#60A5FA]/50" />
                             </div>
                           ),
                         },
@@ -2841,7 +2760,7 @@ function EditorSidebar({
                           title: 'Bubble',
                           sub: 'Full screen + circle cam',
                           thumb: (
-                            <div className="w-8 h-12 rounded-[5px] bg-[#2580FF]/30 border border-[#60A5FA]/45 relative overflow-hidden p-1 flex items-end justify-between">
+                            <div className="w-8 h-12 rounded-[5px] bg-[#3B82F6]/30 border border-[#60A5FA]/45 relative overflow-hidden p-1 flex items-end justify-between">
                               <div className="w-3.5 h-3.5 rounded-full bg-[#30D158]/50 border-[1.5px] border-[#FACC15] mb-1.5" />
                               <div className="w-5 h-1 rounded-full bg-[#FACC15] mb-0.5" />
                             </div>
@@ -2855,7 +2774,7 @@ function EditorSidebar({
                             <div className="w-8 h-12 rounded-[5px] bg-gradient-to-b from-[#1e1b4b]/80 via-[#312e81]/60 to-[#09090d] border border-white/15 p-1 flex flex-col items-center justify-center gap-1">
                               <div className="h-0.5 w-3 rounded-full bg-white/50" />
                               <div className="h-1 w-5 rounded-full bg-white/90" />
-                              <div className="w-full h-4 rounded-[2px] bg-[#2580FF]/50 border border-white/25" />
+                              <div className="w-full h-4 rounded-[2px] bg-[#3B82F6]/50 border border-white/25" />
                               <div className="h-1 w-4 rounded-full bg-white/75" />
                             </div>
                           ),
@@ -2871,7 +2790,7 @@ function EditorSidebar({
                                 <div className="h-1 w-full rounded-full bg-white/90" />
                               </div>
                               <div>
-                                <div className="w-full h-4 bg-[#2580FF]/45 border-t border-white/20" />
+                                <div className="w-full h-4 bg-[#3B82F6]/45 border-t border-white/20" />
                                 <div className="w-full h-1.5 bg-[#18181B] border-t border-[#EF4444]" />
                               </div>
                               <div className="h-1 w-4/5 mx-auto rounded-full bg-[#FACC15] mb-0.5" />
@@ -2899,10 +2818,10 @@ function EditorSidebar({
                               ...(tpl.id === 'hook-card' ? { mobileHookEnabled: true } : {}),
                             })
                           }}
-                          className={`p-2 rounded-xl border text-left flex items-center gap-2 transition-all ${
+                          className={`p-2 rounded-[6px] border text-left flex items-center gap-2 transition-colors ${
                             active
-                              ? 'bg-[#162944] border-[#2580FF] text-white shadow-[0_0_0_1px_rgba(37,128,255,0.28)]'
-                              : 'bg-[#1A1A1E] border-white/[0.07] text-[#EBEBF5]/85 hover:border-white/25'
+                              ? 'bg-white/[0.14] border-white/35 text-white'
+                              : 'bg-[#181A1F] border-white/[0.08] text-[#EBEBF5]/85 hover:border-white/25'
                           }`}
                         >
                           <div className="shrink-0">{tpl.thumb}</div>
@@ -2921,7 +2840,7 @@ function EditorSidebar({
                 </div>
 
                 {/* Essential 2-3 Contextual Template Controls (Main) */}
-                <div className="p-2.5 rounded-xl bg-[#0D0D0F] border border-white/[0.07] space-y-2.5">
+                <div className="p-2.5 rounded-[10px] bg-[#15171B] border border-white/[0.08] space-y-2.5">
                   {settings.mobileLayoutPreset === 'clean-studio' && (
                     <>
                       <SliderControl
@@ -2971,7 +2890,7 @@ function EditorSidebar({
                           maxLength={96}
                           onChange={(e) => update('mobileHookText', e.target.value)}
                           placeholder="Why creators switched to *this workflow*…"
-                          className="w-full bg-[#161618] border border-white/[0.12] rounded-lg px-2.5 py-1.5 text-[11.5px] text-white resize-none focus:outline-none focus:border-[#2580FF]"
+                          className="mac-input w-full !h-auto px-2.5 py-1.5 text-[12px] resize-none"
                         />
                       </div>
                       <div className="flex items-center justify-between gap-2">
@@ -2998,14 +2917,14 @@ function EditorSidebar({
                         maxLength={32}
                         onChange={(e) => update('mobileHandleTag', e.target.value)}
                         placeholder="@handle"
-                        className="w-full bg-[#161618] border border-white/[0.1] rounded-lg px-2.5 py-1 text-[11px] text-white focus:outline-none focus:border-[#2580FF]"
+                        className="mac-input w-full px-2.5 text-[11.5px]"
                       />
                     </>
                   )}
                   {settings.mobileLayoutPreset === 'stack' && (
                     <>
                       {!hasWebcam && (
-                        <div className="text-[10.5px] text-[#FFD60A]/85 bg-[#FF9F0A]/10 border border-[#FF9F0A]/25 rounded-lg px-2 py-1">
+                        <div className="text-[10.5px] text-[#FFD60A]/85 bg-[#FF9F0A]/10 border border-[#FF9F0A]/25 rounded-[6px] px-2 py-1">
                           No webcam recorded — top cam slot collapses cleanly.
                         </div>
                       )}
@@ -3019,7 +2938,7 @@ function EditorSidebar({
                           maxLength={48}
                           onChange={(e) => update('mobileStackHeadline', e.target.value)}
                           placeholder="WAIT FOR THE RESULT"
-                          className="w-full bg-[#161618] border border-white/[0.12] rounded-lg px-2.5 py-1.5 text-[11.5px] text-white focus:outline-none focus:border-[#2580FF]"
+                          className="mac-input w-full px-2.5 text-[12px]"
                         />
                       </div>
                       <div className="flex items-center justify-between gap-2">
@@ -3065,10 +2984,10 @@ function EditorSidebar({
                               key={c.id}
                               type="button"
                               onClick={() => handleSelectPreset(c.id)}
-                              className={`py-1 rounded-lg text-[10.5px] font-mono border ${
+                              className={`h-[24px] rounded-[5px] text-[11px] font-mono border transition-colors ${
                                 settings.mobileBubbleCorner === c.id && activeWebcamAnchor !== 'custom'
-                                  ? 'bg-[#163159] border-[#3B82F6] text-white font-semibold'
-                                  : 'bg-[#161618] border-white/[0.08] text-[#EBEBF5]/65'
+                                  ? 'bg-white/[0.14] border-white/35 text-white font-semibold'
+                                  : 'bg-[#181A1F] border-white/[0.08] text-[#8B8E98]'
                               }`}
                             >
                               {c.label}
@@ -3079,7 +2998,7 @@ function EditorSidebar({
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] text-[#EBEBF5]/65">Ring Color</span>
                         <div className="flex items-center gap-1.5">
-                          {['#FACC15', '#2580FF', '#22D3EE', '#30D158', '#EF4444', '#FFFFFF'].map(
+                          {['#FACC15', '#3B82F6', '#22D3EE', '#30D158', '#EF4444', '#FFFFFF'].map(
                             (col) => (
                               <button
                                 key={col}
@@ -3115,7 +3034,7 @@ function EditorSidebar({
                         maxLength={36}
                         onChange={(e) => update('mobileCinematicKicker', e.target.value)}
                         placeholder="CHAPTER 1 · DEMO"
-                        className="w-full bg-[#161618] border border-white/[0.1] rounded-lg px-2.5 py-1 text-[11px] text-white uppercase tracking-wider focus:outline-none focus:border-[#2580FF]"
+                        className="mac-input w-full px-2.5 text-[11.5px] uppercase tracking-wider"
                       />
                       <input
                         type="text"
@@ -3123,7 +3042,7 @@ function EditorSidebar({
                         maxLength={48}
                         onChange={(e) => update('mobileCinematicTitle', e.target.value)}
                         placeholder="Main Centered Title"
-                        className="w-full bg-[#161618] border border-white/[0.12] rounded-lg px-2.5 py-1.5 text-[11.5px] text-white focus:outline-none focus:border-[#2580FF]"
+                        className="mac-input w-full px-2.5 text-[12px]"
                       />
                       <SliderControl
                         label="Ambient Blur"
@@ -3145,7 +3064,7 @@ function EditorSidebar({
                           maxLength={16}
                           onChange={(e) => update('mobileNewsBadgeText', e.target.value)}
                           placeholder="BREAKING"
-                          className="col-span-1 bg-[#EF4444]/15 border border-[#EF4444]/50 rounded-lg px-2 py-1 text-[10.5px] font-bold text-white uppercase focus:outline-none"
+                          className="col-span-1 bg-[#EF4444]/15 border border-[#EF4444]/50 rounded-[6px] px-2 h-[26px] text-[10.5px] font-bold text-white uppercase focus:outline-none"
                         />
                         <input
                           type="text"
@@ -3153,7 +3072,7 @@ function EditorSidebar({
                           maxLength={32}
                           onChange={(e) => update('mobileNewsSourceText', e.target.value)}
                           placeholder="SOURCE: STUDIO"
-                          className="col-span-2 bg-[#161618] border border-white/[0.1] rounded-lg px-2 py-1 text-[10.5px] text-white focus:outline-none focus:border-[#2580FF]"
+                          className="mac-input col-span-2 px-2 text-[11px]"
                         />
                       </div>
                       <input
@@ -3162,7 +3081,7 @@ function EditorSidebar({
                         maxLength={64}
                         onChange={(e) => update('mobileNewsHeadline', e.target.value)}
                         placeholder="MAIN UPPERCASE HEADLINE"
-                        className="w-full bg-[#161618] border border-white/[0.12] rounded-lg px-2.5 py-1.5 text-[11.5px] text-white focus:outline-none focus:border-[#2580FF]"
+                        className="mac-input w-full px-2.5 text-[12px]"
                       />
                       <input
                         type="text"
@@ -3170,35 +3089,35 @@ function EditorSidebar({
                         maxLength={120}
                         onChange={(e) => update('mobileNewsTickerText', e.target.value)}
                         placeholder="Scrolling news ticker text…"
-                        className="w-full bg-[#161618] border border-white/[0.1] rounded-lg px-2.5 py-1 text-[11px] text-white focus:outline-none focus:border-[#2580FF]"
+                        className="mac-input w-full px-2.5 text-[11.5px]"
                       />
                     </>
                   )}
                 </div>
               </div>
             ) : (
-              <div className="p-2.5 rounded-xl bg-[#0D0D0F] border border-white/[0.06] text-[11px] text-[#EBEBF5]/60 leading-relaxed flex items-start gap-2">
-                <Eye className="w-3.5 h-3.5 text-[#3B82F6] shrink-0 mt-0.5" />
+              <div className="p-2.5 rounded-[10px] bg-[#15171B] border border-white/[0.08] text-[11.5px] text-[#8B8E98] leading-relaxed flex items-start gap-2">
+                <Eye className="w-3.5 h-3.5 text-[#D4D4D8] shrink-0 mt-0.5" />
                 <span>
-                  Switch aspect ratio above canvas to <span className="font-mono text-white">9:16</span>,{' '}
-                  <span className="font-mono text-white">4:5</span>, or <span className="font-mono text-white">3:4</span> for the 6 Vertical Templates.
+                  Switch aspect ratio above canvas to <span className="font-mono text-[#F5F5F7]">9:16</span>,{' '}
+                  <span className="font-mono text-[#F5F5F7]">4:5</span>, or <span className="font-mono text-[#F5F5F7]">3:4</span> for the 6 Vertical Templates.
                 </span>
               </div>
             )}
 
-            <div className="h-px bg-white/[0.06]" />
+            <div className="h-px bg-white/[0.08]" />
 
             {/* Quick jump to Captions & Groq Transcribe */}
-            <div className="p-2.5 rounded-xl bg-[#0D0D0F] border border-white/[0.07] space-y-2">
+            <div className="p-2.5 rounded-[10px] bg-[#15171B] border border-white/[0.08] space-y-2">
               <div className="flex items-center justify-between">
-                <span className="flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-[#EBEBF5]/55">
+                <span className="flex items-center gap-1.5 text-[11px] font-semibold text-[#98989D]">
                   <MessageSquareText className="w-3 h-3 text-[#22D3EE]" />
                   Captions{captions.length > 0 ? ` (${captions.length})` : ''}
                 </span>
                 <button
                   type="button"
                   onClick={() => setActiveTab('captions')}
-                  className="text-[10.5px] font-medium text-[#3B82F6] hover:text-[#60A5FA] transition-colors"
+                  className="text-[11px] font-medium text-[#F4F4F5] hover:underline transition-colors"
                 >
                   Open Transcribe →
                 </button>
@@ -3215,14 +3134,14 @@ function EditorSidebar({
               {isMobileMode && (
                 <div className="space-y-2.5">
                   {settings.mobileLayoutPreset !== 'bubble' && (
-                    <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#0D0D0F] border border-white/[0.06]">
+                    <div className="apple-segmented grid grid-cols-2 gap-0.5">
                       <button
                         type="button"
                         onClick={() => update('mobileScreenFraming', 'smart-follow')}
-                        className={`py-1 rounded-lg text-[10.5px] font-medium transition-colors ${
+                        className={`py-1 text-[11px] font-medium transition-colors ${
                           settings.mobileScreenFraming === 'smart-follow'
-                            ? 'bg-[#2580FF] text-white'
-                            : 'text-[#EBEBF5]/55 hover:text-white'
+                            ? 'apple-segmented-active'
+                            : 'text-[#98989D] hover:text-[#F5F5F7]'
                         }`}
                       >
                         Smart Follow
@@ -3230,10 +3149,10 @@ function EditorSidebar({
                       <button
                         type="button"
                         onClick={() => update('mobileScreenFraming', 'full-fit')}
-                        className={`py-1 rounded-lg text-[10.5px] font-medium transition-colors ${
+                        className={`py-1 text-[11px] font-medium transition-colors ${
                           settings.mobileScreenFraming === 'full-fit'
-                            ? 'bg-[#2580FF] text-white'
-                            : 'text-[#EBEBF5]/55 hover:text-white'
+                            ? 'apple-segmented-active'
+                            : 'text-[#98989D] hover:text-[#F5F5F7]'
                         }`}
                       >
                         Full Screen Fit
@@ -3315,23 +3234,23 @@ function EditorSidebar({
 
             {!groqConfigured ? (
               /* Clean Settings-First Setup Card when API key is not configured */
-              <div className="p-3 rounded-xl bg-[#0D0D0F] border border-white/[0.08] space-y-2.5">
+              <div className="p-3 rounded-[10px] bg-[#15171B] border border-white/[0.08] space-y-2.5">
                 <div className="flex items-center gap-2">
-                  <div className="w-6 h-6 rounded-lg bg-[#163159] border border-[#3B82F6]/35 flex items-center justify-center shrink-0">
-                    <KeyRound className="w-3.5 h-3.5 text-[#60A5FA]" />
+                  <div className="w-6 h-6 rounded-[6px] bg-white/[0.08] border border-white/15 flex items-center justify-center shrink-0">
+                    <KeyRound className="w-3.5 h-3.5 text-[#D4D4D8]" />
                   </div>
-                  <div className="text-[11.5px] font-semibold text-white">
+                  <div className="text-[12.5px] font-semibold text-[#F5F5F7]">
                     Groq Whisper Setup Required
                   </div>
                 </div>
-                <p className="text-[10.5px] text-[#EBEBF5]/60 leading-relaxed">
+                <p className="text-[11px] text-[#98989D] leading-relaxed">
                   Add your Groq API key in Settings to generate synced captions and transcribe
                   pre-made videos.
                 </p>
                 <button
                   type="button"
                   onClick={() => onOpenSettings?.('transcription')}
-                  className="w-full py-2 px-3 rounded-xl bg-[#2580FF] hover:bg-[#3A8EFF] text-white text-[11.5px] font-semibold flex items-center justify-center gap-1.5 shadow-[0_4px_14px_rgba(37,128,255,0.3)] transition-all"
+                  className="btn-studio-primary w-full h-[28px] px-3 text-[12px]"
                 >
                   <Settings className="w-3.5 h-3.5" />
                   <span>Open Settings to Add API Key</span>
@@ -3342,13 +3261,13 @@ function EditorSidebar({
               <div className="space-y-2.5">
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-[#EBEBF5]/45">
+                    <span className="text-[11px] font-semibold text-[#98989D]">
                       Language
                     </span>
                     <button
                       type="button"
                       onClick={() => onOpenSettings?.('transcription')}
-                      className="text-[10px] text-[#60A5FA] hover:text-[#93C5FD] flex items-center gap-1 transition-colors"
+                      className="text-[11px] text-[#D4D4D8] hover:underline flex items-center gap-1 transition-colors"
                       title="Change Groq API Key or Whisper Model in Settings"
                     >
                       <span className="font-mono">
@@ -3360,7 +3279,7 @@ function EditorSidebar({
                   <select
                     value={groqLanguage}
                     onChange={(e) => handleChangeGroqLanguage(e.target.value)}
-                    className="w-full bg-[#0D0D0F] border border-white/[0.1] rounded-xl px-2.5 py-2 text-[11.5px] text-white focus:outline-none focus:border-[#2580FF]"
+                    className="mac-input w-full px-2.5 text-[12px]"
                   >
                     <option value="auto">Auto-Detect</option>
                     <option value="roman-ur">Roman Urdu</option>
@@ -3385,7 +3304,7 @@ function EditorSidebar({
                     onClick={() =>
                       onAutoTranscribe({ model: groqModel, language: groqLanguage })
                     }
-                    className="w-full py-2 px-3 rounded-xl bg-[#2580FF] hover:bg-[#3A8EFF] disabled:opacity-60 text-white text-[12px] font-semibold flex items-center justify-center gap-2 shadow-[0_4px_14px_rgba(37,128,255,0.35)] transition-all"
+                    className="btn-studio-primary w-full h-[28px] px-3 text-[12px]"
                   >
                     <Wand2 className={`w-3.5 h-3.5 ${transcribing ? 'animate-spin' : ''}`} />
                     <span>
@@ -3398,7 +3317,7 @@ function EditorSidebar({
                   type="button"
                   disabled={externalTranscribing || transcribing}
                   onClick={handleTranscribeExternalMedia}
-                  className="w-full py-2 px-3 rounded-xl bg-[#1C1C1F] hover:bg-[#242429] disabled:opacity-60 border border-white/[0.09] text-white text-[11.5px] font-medium flex items-center justify-center gap-2 transition-all"
+                  className="btn-studio-secondary w-full h-[28px] px-3 text-[12px]"
                 >
                   <FileAudio
                     className={`w-3.5 h-3.5 text-[#22D3EE] ${
@@ -3418,18 +3337,18 @@ function EditorSidebar({
 
               {(transcribing || externalTranscribing) &&
                 (transcribeProgress || externalProgress) && (
-                  <div className="p-2 rounded-xl bg-[#0D0D0F] border border-white/[0.07] space-y-1.5">
-                    <div className="flex items-center justify-between text-[10.5px] text-[#EBEBF5]/75">
+                  <div className="p-2 rounded-[8px] bg-[#15171B] border border-white/[0.08] space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] text-[#EBEBF5]/80">
                       <span className="truncate">
                         {(externalTranscribing ? externalProgress : transcribeProgress)?.stage}
                       </span>
-                      <span className="font-mono shrink-0">
+                      <span className="font-mono tabular-nums shrink-0">
                         {(externalTranscribing ? externalProgress : transcribeProgress)?.pct ?? 0}%
                       </span>
                     </div>
                     <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
                       <div
-                        className="h-full bg-[#22D3EE] transition-all duration-150"
+                        className="h-full bg-white transition-all duration-150"
                         style={{
                           width: `${
                             (externalTranscribing ? externalProgress : transcribeProgress)?.pct ?? 0
@@ -3441,17 +3360,17 @@ function EditorSidebar({
                 )}
 
               {externalError && !externalTranscribing && (
-                <div className="px-2.5 py-1.5 rounded-lg bg-[#FF453A]/10 border border-[#FF453A]/35 text-[10.5px] text-[#FF8A80]">
+                <div className="px-2.5 py-1.5 rounded-[8px] bg-[#FF3B4E]/10 border border-[#FF3B4E]/35 text-[11px] text-[#FF8A80]">
                   {externalError}
                 </div>
               )}
 
               {transcribeStatus && !transcribing && (
                 <div
-                  className={`px-2.5 py-1.5 rounded-lg border text-[10.5px] ${
+                  className={`px-2.5 py-1.5 rounded-[6px] border text-[11px] ${
                     transcribeStatus.startsWith('Error:')
-                      ? 'bg-[#FF453A]/10 border-[#FF453A]/35 text-[#FF8A80]'
-                      : 'bg-[#0D0D0F] border-white/[0.06] text-[#EBEBF5]/70'
+                      ? 'bg-[#FF3B4E]/10 border-[#FF3B4E]/35 text-[#FF8A80]'
+                      : 'bg-[#15171B] border-white/[0.08] text-[#8B8E98]'
                   }`}
                 >
                   {transcribeStatus}
@@ -3459,7 +3378,7 @@ function EditorSidebar({
               )}
 
               {exportedNotice && (
-                <div className="px-2.5 py-1 rounded-lg bg-[#30D158]/15 border border-[#30D158]/35 text-[10.5px] text-[#30D158]">
+                <div className="px-2.5 py-1 rounded-[6px] bg-[#34D399]/14 border border-[#34D399]/35 text-[11px] text-[#34D399]">
                   {exportedNotice}
                 </div>
               )}
@@ -3467,13 +3386,13 @@ function EditorSidebar({
 
             {/* External Pre-Made Media Timestamped Transcript Card */}
             {externalTranscript && (
-              <div className="p-2.5 rounded-xl bg-[#0D0D0F] border border-[#22D3EE]/30 space-y-2">
+              <div className="p-2.5 rounded-[10px] bg-[#16181C] border border-white/20 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="text-[11px] font-semibold text-white truncate">
+                    <div className="text-[12px] font-semibold text-[#F5F5F7] truncate">
                       {externalTranscript.fileName}
                     </div>
-                    <div className="text-[9.5px] text-[#EBEBF5]/50 font-mono">
+                    <div className="text-[10px] text-[#98989D] font-mono">
                       {externalTranscript.segments.length} segments ·{' '}
                       {externalTranscript.language.toUpperCase()}
                     </div>
@@ -3481,7 +3400,7 @@ function EditorSidebar({
                   <button
                     type="button"
                     onClick={() => setExternalTranscript(null)}
-                    className="text-[#EBEBF5]/40 hover:text-white p-0.5"
+                    className="text-[#98989D] hover:text-[#F5F5F7] p-0.5"
                     title="Close external transcript"
                   >
                     <X className="w-3.5 h-3.5" />
@@ -3492,7 +3411,7 @@ function EditorSidebar({
                   <button
                     type="button"
                     onClick={() => handleCopyTranscriptText(externalTranscript.text, 'ext')}
-                    className="py-1 px-1.5 rounded-lg bg-[#1A1A1E] hover:bg-[#242429] border border-white/[0.08] text-[10px] font-medium text-white flex items-center justify-center gap-1"
+                    className="btn-studio-secondary h-[24px] px-1.5 text-[11px]"
                   >
                     <Copy className="w-2.5 h-2.5 text-[#22D3EE]" />
                     <span>{copiedNotice === 'ext' ? 'Copied!' : 'Copy'}</span>
@@ -3506,9 +3425,9 @@ function EditorSidebar({
                         'srt'
                       )
                     }
-                    className="py-1 px-1.5 rounded-lg bg-[#1A1A1E] hover:bg-[#242429] border border-white/[0.08] text-[10px] font-medium text-white flex items-center justify-center gap-1"
+                    className="btn-studio-secondary h-[24px] px-1.5 text-[11px]"
                   >
-                    <Download className="w-2.5 h-2.5 text-[#3B82F6]" />
+                    <Download className="w-2.5 h-2.5 text-[#D4D4D8]" />
                     <span>.SRT</span>
                   </button>
                   <button
@@ -3520,14 +3439,14 @@ function EditorSidebar({
                         'txt'
                       )
                     }
-                    className="py-1 px-1.5 rounded-lg bg-[#1A1A1E] hover:bg-[#242429] border border-white/[0.08] text-[10px] font-medium text-white flex items-center justify-center gap-1"
+                    className="btn-studio-secondary h-[24px] px-1.5 text-[11px]"
                   >
                     <Download className="w-2.5 h-2.5 text-[#A855F7]" />
                     <span>.TXT</span>
                   </button>
                 </div>
 
-                <div className="max-h-48 overflow-y-auto space-y-1 pr-0.5">
+                <div className="max-h-48 overflow-y-auto timeline-slim-scroll space-y-1 pr-0.5">
                   {externalTranscript.segments.map((seg) => {
                     const effectiveDir = resolveEffectiveDirection(
                       seg.text,
@@ -3537,13 +3456,13 @@ function EditorSidebar({
                       <div
                         key={seg.id}
                         dir={effectiveDir}
-                        className={`px-2 py-1.5 rounded-lg bg-[#141416] border border-white/[0.05] text-[10.5px] leading-snug text-[#EBEBF5]/90 ${
+                        className={`px-2 py-1.5 rounded-[6px] bg-[#0C0D10] border border-white/[0.06] text-[11px] leading-snug text-[#EBEBF5]/90 ${
                           effectiveDir === 'rtl' ? 'text-right' : 'text-left'
                         }`}
                       >
                         <span
                           dir="ltr"
-                          className={`inline-block font-mono text-[9.5px] text-[#22D3EE] ${
+                          className={`inline-block font-mono text-[10px] text-[#22D3EE] ${
                             effectiveDir === 'rtl' ? 'ml-1.5' : 'mr-1.5'
                           }`}
                         >
@@ -3557,12 +3476,12 @@ function EditorSidebar({
               </div>
             )}
 
-            <div className="h-px bg-white/[0.06]" />
+            <div className="h-px bg-white/[0.08]" />
 
             {/* Core Recording Timeline Captions Controls */}
-            <div className="space-y-3">
+            <div className="space-y-2.5">
               <div className="flex items-center justify-between">
-                <span className="flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-[#EBEBF5]/45">
+                <span className="flex items-center gap-1.5 text-[11px] font-semibold text-[#98989D]">
                   <MessageSquareText className="w-3 h-3 text-[#22D3EE]" />
                   Recording Captions
                 </span>
@@ -3570,7 +3489,7 @@ function EditorSidebar({
                   <button
                     type="button"
                     onClick={onClearCaptions}
-                    className="text-[10.5px] text-[#FF453A] hover:underline"
+                    className="text-[11px] text-[#FF3B4E] hover:underline"
                   >
                     Clear ({captions.length})
                   </button>
@@ -3587,7 +3506,7 @@ function EditorSidebar({
                         'rec'
                       )
                     }
-                    className="py-1 px-1.5 rounded-lg bg-[#1A1A1E] hover:bg-[#242429] border border-white/[0.08] text-[10px] font-medium text-white flex items-center justify-center gap-1"
+                    className="btn-studio-secondary h-[24px] px-1.5 text-[11px]"
                   >
                     <Copy className="w-2.5 h-2.5 text-[#22D3EE]" />
                     <span>{copiedNotice === 'rec' ? 'Copied!' : 'Copy'}</span>
@@ -3601,9 +3520,9 @@ function EditorSidebar({
                         'srt'
                       )
                     }
-                    className="py-1 px-1.5 rounded-lg bg-[#1A1A1E] hover:bg-[#242429] border border-white/[0.08] text-[10px] font-medium text-white flex items-center justify-center gap-1"
+                    className="btn-studio-secondary h-[24px] px-1.5 text-[11px]"
                   >
-                    <Download className="w-2.5 h-2.5 text-[#3B82F6]" />
+                    <Download className="w-2.5 h-2.5 text-[#D4D4D8]" />
                     <span>.SRT</span>
                   </button>
                   <button
@@ -3615,7 +3534,7 @@ function EditorSidebar({
                         'txt'
                       )
                     }
-                    className="py-1 px-1.5 rounded-lg bg-[#1A1A1E] hover:bg-[#242429] border border-white/[0.08] text-[10px] font-medium text-white flex items-center justify-center gap-1"
+                    className="btn-studio-secondary h-[24px] px-1.5 text-[11px]"
                   >
                     <Download className="w-2.5 h-2.5 text-[#A855F7]" />
                     <span>.TXT</span>
@@ -3631,8 +3550,8 @@ function EditorSidebar({
 
               {/* Compact Text Direction Selector (Auto | LTR | RTL) */}
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-medium text-[#EBEBF5]/70">Text Direction</span>
-                <div className="grid grid-cols-3 gap-0.5 p-0.5 rounded-lg bg-[#0D0D0F] border border-white/[0.07]">
+                <span className="text-[12px] font-medium text-[#EBEBF5]/80">Text Direction</span>
+                <div className="apple-segmented grid grid-cols-3 gap-0.5">
                   {(
                     [
                       { id: 'auto', label: 'Auto' },
@@ -3646,10 +3565,10 @@ function EditorSidebar({
                         key={opt.id}
                         type="button"
                         onClick={() => update('captionDirection', opt.id)}
-                        className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition-colors ${
+                        className={`px-2 py-0.5 text-[10.5px] font-semibold transition-colors ${
                           active
-                            ? 'bg-[#2580FF] text-white'
-                            : 'text-[#EBEBF5]/55 hover:text-white'
+                            ? 'apple-segmented-active'
+                            : 'text-[#98989D] hover:text-[#F5F5F7]'
                         }`}
                       >
                         {opt.label}
@@ -3675,10 +3594,10 @@ function EditorSidebar({
                         key={st.id}
                         type="button"
                         onClick={() => update('captionStyle', st.id)}
-                        className={`py-1.5 px-2 rounded-lg border text-[11px] font-medium transition-all ${
+                        className={`h-[26px] px-2 rounded-[6px] border text-[11.5px] font-medium transition-colors ${
                           active
-                            ? 'bg-[#162944] border-[#2580FF] text-white'
-                            : 'bg-[#1A1A1E] border-white/[0.07] text-[#EBEBF5]/75 hover:text-white'
+                            ? 'bg-white/[0.14] border-white/35 text-white'
+                            : 'bg-[#181A1F] border-white/[0.08] text-[#EBEBF5]/80 hover:border-white/25'
                         }`}
                       >
                         {st.label}
@@ -3709,7 +3628,7 @@ function EditorSidebar({
                   <button
                     type="button"
                     onClick={() => srtInputRef.current?.click()}
-                    className="py-1.5 px-2 rounded-lg bg-[#1A1A1E] hover:bg-[#222228] border border-white/[0.08] text-[11px] font-medium text-[#EBEBF5]/85 flex items-center justify-center gap-1.5 transition-colors"
+                    className="btn-studio-secondary h-[26px] px-2 text-[11.5px]"
                   >
                     <FileUp className="w-3 h-3 text-[#22D3EE]" />
                     <span>Import .srt</span>
@@ -3717,19 +3636,19 @@ function EditorSidebar({
                   <button
                     type="button"
                     onClick={() => setPasteScriptOpen((v) => !v)}
-                    className={`py-1.5 px-2 rounded-lg border text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors ${
+                    className={`h-[26px] px-2 rounded-[6px] border text-[11.5px] font-medium flex items-center justify-center gap-1.5 transition-colors ${
                       pasteScriptOpen
-                        ? 'bg-[#163159] border-[#3B82F6] text-white'
-                        : 'bg-[#1A1A1E] hover:bg-[#222228] border-white/[0.08] text-[#EBEBF5]/85'
+                        ? 'bg-white/[0.14] border-white/35 text-white'
+                        : 'bg-[#181A1F] hover:bg-[#1F2229] border-white/[0.08] text-[#EBEBF5]/85'
                     }`}
                   >
-                    <MessageSquareText className="w-3 h-3 text-[#3B82F6]" />
+                    <MessageSquareText className="w-3 h-3 text-[#D4D4D8]" />
                     <span>Paste Script</span>
                   </button>
                 </div>
 
                 {pasteScriptOpen && onSyncPastedScript && (
-                  <div className="p-2.5 rounded-xl bg-[#0D0D0F] border border-white/[0.08] space-y-2">
+                  <div className="p-2.5 rounded-[10px] bg-[#15171B] border border-white/[0.08] space-y-2">
                     {(() => {
                       const draftDir = resolveEffectiveDirection(
                         scriptDraft,
@@ -3742,7 +3661,7 @@ function EditorSidebar({
                           value={scriptDraft}
                           onChange={(e) => setScriptDraft(e.target.value)}
                           placeholder="Paste your voiceover script here to auto-sync with speech peaks…"
-                          className={`w-full bg-[#161618] border border-white/[0.1] rounded-lg px-2 py-1.5 text-[11px] text-white resize-none focus:outline-none focus:border-[#2580FF] ${
+                          className={`mac-input w-full !h-auto px-2 py-1.5 text-[11.5px] resize-none ${
                             draftDir === 'rtl' ? 'text-right' : 'text-left'
                           }`}
                         />
@@ -3755,7 +3674,7 @@ function EditorSidebar({
                         onSyncPastedScript(scriptDraft)
                         setPasteScriptOpen(false)
                       }}
-                      className="w-full py-1.5 rounded-lg bg-[#2580FF] hover:bg-[#3A8EFF] disabled:opacity-40 text-white text-[11px] font-semibold"
+                      className="btn-studio-primary w-full h-[26px] text-[11.5px]"
                     >
                       Auto-Sync to Speech
                     </button>
@@ -3765,16 +3684,16 @@ function EditorSidebar({
                 {settings.captionsEnabled && (
                   <>
                     <div className="flex items-center justify-between gap-2 pt-0.5">
-                      <span className="text-[11px] text-[#EBEBF5]/65">Active Color</span>
+                      <span className="text-[12px] text-[#EBEBF5]/75">Active Color</span>
                       <div className="flex items-center gap-1.5">
-                        {['#FFD60A', '#2580FF', '#22D3EE', '#30D158', '#FF453A', '#FFFFFF'].map((c) => (
+                        {['#FFD60A', '#0A84FF', '#22D3EE', '#30D158', '#FF453A', '#FFFFFF'].map((c) => (
                           <button
                             key={c}
                             type="button"
                             onClick={() => update('captionHighlightColor', c)}
-                            className={`w-4 h-4 rounded-full border transition-transform ${
+                            className={`w-4 h-4 rounded-full border ${
                               settings.captionHighlightColor.toUpperCase() === c
-                                ? 'border-[#2580FF] scale-[1.15] ring-2 ring-[#2580FF]/45'
+                                ? 'border-white ring-2 ring-white/75'
                                 : 'border-white/20'
                             }`}
                             style={{ backgroundColor: c }}
@@ -3811,14 +3730,14 @@ function EditorSidebar({
                       onChange={(val) => update('captionVerticalOffset', val)}
                     />
 
-                    <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#0D0D0F] border border-white/[0.06]">
+                    <div className="apple-segmented grid grid-cols-2 gap-0.5">
                       <button
                         type="button"
                         onClick={() => update('captionPosition', 'bottom')}
-                        className={`py-1 rounded-lg text-[11px] font-medium transition-colors ${
+                        className={`py-1 text-[11px] font-medium transition-colors ${
                           settings.captionPosition === 'bottom'
-                            ? 'bg-[#262629] text-white'
-                            : 'text-[#EBEBF5]/55 hover:text-white'
+                            ? 'apple-segmented-active'
+                            : 'text-[#98989D] hover:text-[#F5F5F7]'
                         }`}
                       >
                         Bottom Safe
@@ -3826,10 +3745,10 @@ function EditorSidebar({
                       <button
                         type="button"
                         onClick={() => update('captionPosition', 'center-low')}
-                        className={`py-1 rounded-lg text-[11px] font-medium transition-colors ${
+                        className={`py-1 text-[11px] font-medium transition-colors ${
                           settings.captionPosition === 'center-low'
-                            ? 'bg-[#262629] text-white'
-                            : 'text-[#EBEBF5]/55 hover:text-white'
+                            ? 'apple-segmented-active'
+                            : 'text-[#98989D] hover:text-[#F5F5F7]'
                         }`}
                       >
                         Center-Low
@@ -3840,8 +3759,8 @@ function EditorSidebar({
 
                 {/* Inline Transcript Editor List */}
                 {captions.length > 0 && (
-                  <div className="space-y-1.5 pt-1 max-h-56 overflow-y-auto pr-0.5">
-                    <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#EBEBF5]/40">
+                  <div className="space-y-1.5 pt-1 max-h-56 overflow-y-auto timeline-slim-scroll pr-0.5">
+                    <div className="text-[11px] font-semibold text-[#98989D]">
                       Transcript ({captions.length})
                     </div>
                     {captions.map((cap) => {
@@ -3857,13 +3776,13 @@ function EditorSidebar({
                             onSelectCaption?.(cap.id)
                             onSeekToMs?.(cap.startTime + 60)
                           }}
-                          className={`p-2 rounded-xl border space-y-1 cursor-pointer transition-colors ${
+                          className={`p-2 rounded-[6px] border space-y-1 cursor-pointer transition-colors ${
                             isSel
-                              ? 'bg-[#162944] border-[#22D3EE]/70'
-                              : 'bg-[#0D0D0F] border-white/[0.06] hover:border-white/15'
+                              ? 'bg-white/[0.14] border-white/35'
+                              : 'bg-[#1E1E1E] border-white/[0.08] hover:border-white/25'
                           }`}
                         >
-                          <div className="flex items-center justify-between text-[9.5px] font-mono text-[#EBEBF5]/55">
+                          <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-[#98989D]">
                             <span>
                               {(cap.startTime / 1000).toFixed(1)}s – {(cap.endTime / 1000).toFixed(1)}s
                             </span>
@@ -3874,7 +3793,7 @@ function EditorSidebar({
                                   e.stopPropagation()
                                   onDeleteCaption(cap.id)
                                 }}
-                                className="text-[#EBEBF5]/40 hover:text-[#FF453A]"
+                                className="text-[#8B8E98] hover:text-[#FF3B4E]"
                                 title="Delete caption"
                               >
                                 <Trash2 className="w-3 h-3" />
@@ -3899,7 +3818,7 @@ function EditorSidebar({
                                 true
                               )
                             }}
-                            className={`w-full bg-[#161618] border border-white/[0.08] rounded-md px-2 py-1 text-[11px] text-white focus:outline-none focus:border-[#22D3EE] ${
+                            className={`mac-input w-full !h-[24px] px-2 text-[11.5px] ${
                               effectiveDir === 'rtl' ? 'text-right' : 'text-left'
                             }`}
                           />
@@ -3925,45 +3844,39 @@ function EditorSidebar({
             />
 
             {/* Voice Enhancer (Main) */}
-            <div className="space-y-3">
-              <div className="flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-[#EBEBF5]/45">
-                <Volume2 className="w-3 h-3 text-[#3B82F6]" />
-                Voice
-              </div>
+            <InspectorDisclosure title="Voice">
               <ToggleRow
                 label="Studio Voice Enhancer"
                 hint="HPF 85Hz + clarity + compressor"
                 checked={settings.voiceEnhancerEnabled}
                 onToggle={() => update('voiceEnhancerEnabled', !settings.voiceEnhancerEnabled)}
               />
-            </div>
-
-            <div className="h-px bg-white/[0.06]" />
+            </InspectorDisclosure>
 
             {/* Background Music Quick Selector & Volume (Main) */}
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-[#EBEBF5]/45">
-                  <Music className="w-3 h-3 text-[#A855F7]" />
-                  Background Music
-                </span>
-                {musicConfig && onRemoveMusic && (
+            <InspectorDisclosure
+              title="Background Music"
+              rightBadge={
+                musicConfig && onRemoveMusic ? (
                   <button
                     type="button"
-                    onClick={onRemoveMusic}
-                    className="text-[10.5px] text-[#FF453A] hover:underline"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onRemoveMusic()
+                    }}
+                    className="text-[11px] text-[#FF3B4E] hover:underline"
                   >
                     Remove
                   </button>
-                )}
-              </div>
-
+                ) : undefined
+              }
+            >
               {onImportMusicFile && (
                 <button
                   type="button"
                   disabled={musicLoading}
                   onClick={onImportMusicFile}
-                  className="w-full py-2 px-3 rounded-xl bg-[#1C1C1F] hover:bg-[#242429] disabled:opacity-50 border border-white/[0.09] text-[11.5px] font-medium text-white flex items-center justify-center gap-2 transition-all"
+                  className="btn-studio-secondary w-full h-[28px] px-3 text-[12px]"
                 >
                   <Upload className="w-3.5 h-3.5 text-[#A855F7]" />
                   <span>{musicLoading ? 'Loading Audio…' : 'Import Music (.mp3, .wav)'}</span>
@@ -3972,7 +3885,7 @@ function EditorSidebar({
 
               {onSelectBuiltInMusic && (
                 <div className="space-y-1.5">
-                  <div className="text-[10px] font-medium text-[#EBEBF5]/45">
+                  <div className="text-[11px] font-medium text-[#98989D]">
                     Built-In Studio Loops
                   </div>
                   <div className="grid grid-cols-1 gap-1.5">
@@ -3985,22 +3898,22 @@ function EditorSidebar({
                           type="button"
                           disabled={musicLoading}
                           onClick={() => onSelectBuiltInMusic(lp.id)}
-                          className={`px-2.5 py-2 rounded-xl border text-left flex items-center justify-between transition-all ${
+                          className={`px-2.5 py-2 rounded-[6px] border text-left flex items-center justify-between transition-colors ${
                             active
-                              ? 'bg-[#163159] border-[#3B82F6] text-white'
-                              : 'bg-[#0D0D0F] border-white/[0.07] text-[#EBEBF5]/85 hover:border-white/20'
+                              ? 'bg-white/[0.14] border-white/35 text-white'
+                              : 'bg-[#181A1F] border-white/[0.08] text-[#EBEBF5]/85 hover:border-white/25'
                           }`}
                         >
                           <div className="min-w-0">
-                            <div className="text-[11.5px] font-medium truncate">{lp.name}</div>
-                            <div className="text-[9.5px] text-[#EBEBF5]/45 truncate">
+                            <div className="text-[12px] font-medium truncate">{lp.name}</div>
+                            <div className="text-[10.5px] text-[#98989D] truncate">
                               {lp.tagline} · {lp.bpm} BPM
                             </div>
                           </div>
                           {active ? (
-                            <Check className="w-3.5 h-3.5 text-[#3B82F6] shrink-0" />
+                            <Check className="w-3.5 h-3.5 text-white shrink-0" />
                           ) : (
-                            <Play className="w-3 h-3 text-[#EBEBF5]/45 shrink-0" />
+                            <Play className="w-3 h-3 text-[#98989D] shrink-0" />
                           )}
                         </button>
                       )
@@ -4010,10 +3923,10 @@ function EditorSidebar({
               )}
 
               {musicConfig && onUpdateMusicConfig && (
-                <div className="p-2.5 rounded-xl bg-[#0D0D0F] border border-white/[0.07] space-y-2.5">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-medium text-white truncate">{musicConfig.name}</span>
-                    <span className="font-mono text-[10px] text-[#A855F7] shrink-0">Active</span>
+                <div className="p-2.5 rounded-[8px] bg-[#15171B] border border-white/[0.08] space-y-2">
+                  <div className="flex items-center justify-between text-[11.5px]">
+                    <span className="font-medium text-[#F5F5F7] truncate">{musicConfig.name}</span>
+                    <span className="font-mono text-[10.5px] text-[#A855F7] shrink-0">Active</span>
                   </div>
                   <SliderControl
                     label="Music Volume"
@@ -4026,7 +3939,7 @@ function EditorSidebar({
                   />
                 </div>
               )}
-            </div>
+            </InspectorDisclosure>
 
             {/* Advanced Audio Controls (Ducking, Loop, Fades, Silence Trim) */}
             {!isNormalMode && (
@@ -4079,24 +3992,24 @@ function EditorSidebar({
               )}
 
               {musicConfig && onUpdateMusicConfig && onToggleSilenceRemoval && (
-                <div className="h-px bg-white/[0.06]" />
+                <div className="h-px bg-white/[0.08]" />
               )}
 
               {onToggleSilenceRemoval && (
                 <div className="space-y-2">
-                  <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#EBEBF5]/40">
+                  <div className="text-[11px] font-semibold text-[#98989D]">
                     Silence Cleanup
                   </div>
                   <button
                     type="button"
                     disabled={silenceCount === 0 && !silenceRemoved}
                     onClick={onToggleSilenceRemoval}
-                    className={`w-full py-2 px-3 rounded-xl border text-[11.5px] font-medium flex items-center justify-between transition-all ${
+                    className={`w-full h-[28px] px-3 rounded-[6px] border text-[12px] font-medium flex items-center justify-between transition-colors ${
                       silenceRemoved
-                        ? 'bg-[#30D158]/15 border-[#30D158]/40 text-[#30D158]'
+                        ? 'bg-[#34D399]/14 border-[#34D399]/40 text-[#34D399]'
                         : silenceCount > 0
-                        ? 'bg-[#1C1C1F] hover:bg-[#242428] border-white/[0.09] text-[#EBEBF5]/90'
-                        : 'bg-[#0D0D0F] border-white/[0.05] text-[#EBEBF5]/30 cursor-not-allowed'
+                        ? 'bg-[#181A1F] hover:bg-[#1F2229] border-white/[0.08] text-[#EBEBF5]/90'
+                        : 'bg-[#15171B] border-white/[0.05] text-[#EBEBF5]/30 cursor-not-allowed'
                     }`}
                   >
                     <span className="flex items-center gap-2">
@@ -4115,10 +4028,10 @@ function EditorSidebar({
         {/* ───────── TAB 5: EDITOR PREFERENCES & SHORTCUTS ───────── */}
         {activeTab === 'settings' && (
           <>
-            <h2 className="text-[15px] font-semibold text-white tracking-[-0.015em]">
+            <h2 className="text-[13px] font-semibold text-[#F5F5F7] tracking-tight pb-2 border-b border-white/[0.08]">
               Studio Shortcuts
             </h2>
-            <div className="space-y-2 text-[11.5px]">
+            <div className="space-y-1.5 text-[12px]">
               {[
                 { key: 'Space', label: 'Play / Pause canvas' },
                 { key: 'S', label: 'Split clip at playhead' },
@@ -4130,20 +4043,21 @@ function EditorSidebar({
               ].map((item) => (
                 <div
                   key={item.key}
-                  className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[#0D0D0F] border border-white/[0.06]"
+                  className="flex items-center justify-between px-2.5 h-[28px] rounded-[8px] bg-[#181A1F] border border-white/[0.07]"
                 >
-                  <span className="text-[#EBEBF5]/75">{item.label}</span>
-                  <kbd className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/[0.08] text-white">
+                  <span className="text-[#EBEBF5]/80">{item.label}</span>
+                  <kbd className="kbd-cap">
                     {item.key}
                   </kbd>
                 </div>
               ))}
             </div>
-            <div className="p-2.5 rounded-xl bg-[#0D0D0F] border border-white/[0.06] text-[11px] text-[#EBEBF5]/55 leading-relaxed">
+            <div className="p-2.5 rounded-[8px] bg-[#15171B] border border-white/[0.07] text-[11px] text-[#8B8E98] leading-relaxed">
               Changes to styling, zoom blocks, splits, cuts, blurs, and callouts are auto-saved per project automatically.
             </div>
           </>
         )}
+        </div>
       </div>
     </aside>
   )

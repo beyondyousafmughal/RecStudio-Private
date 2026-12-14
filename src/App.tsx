@@ -13,7 +13,8 @@ import {
   RotateCcw,
   X,
 } from 'lucide-react'
-import TitleBar from './components/TitleBar'
+import TitleBar, { MainWorkspaceView } from './components/TitleBar'
+import CaptureView from './components/CaptureView'
 import LibraryView from './components/LibraryView'
 import EditorView, { EditorCommandBridge } from './components/EditorView'
 import CommandPalette, { CommandAction } from './components/CommandPalette'
@@ -28,6 +29,7 @@ import PerformanceModeModal, {
 } from './components/PerformanceModeModal'
 import { APP_HANDLE } from './constants/brand'
 import {
+  applyDocumentAccent,
   applyDocumentTheme,
   loadStudioPreferences,
   normalizeStudioPreferences,
@@ -189,6 +191,8 @@ export default function App() {
     videoPath: string
     eventsPath: string
   } | null>(null)
+  const [activeMainTab, setActiveMainTab] = useState<MainWorkspaceView>('library')
+  const [librarySidebarOpen, setLibrarySidebarOpen] = useState(true)
 
   const editorCommandsRef = useRef<EditorCommandBridge | null>(null)
 
@@ -196,6 +200,7 @@ export default function App() {
   useEffect(() => {
     const initialPrefs = loadStudioPreferences()
     applyDocumentTheme(initialPrefs.themeMode)
+    applyDocumentAccent(initialPrefs.accentColor)
 
     window.electronAPI
       ?.loadAppSettings?.()
@@ -203,6 +208,7 @@ export default function App() {
         if (diskPrefs && typeof diskPrefs === 'object') {
           const normalized = normalizeStudioPreferences(diskPrefs)
           applyDocumentTheme(normalized.themeMode)
+          applyDocumentAccent(normalized.accentColor)
           try {
             localStorage.setItem('recstudio_studio_preferences_v1', JSON.stringify(normalized))
           } catch {
@@ -355,7 +361,7 @@ export default function App() {
           label: 'Record New (Floating Dock)',
           category: 'Navigation',
           shortcut: 'Ctrl+Shift+R',
-          icon: <Video className="w-4 h-4 text-[#FF453A]" />,
+          icon: <Video className="w-4 h-4 text-[#FF3B4E]" />,
           onRun: handleReturnToDock,
         },
         {
@@ -374,7 +380,7 @@ export default function App() {
         label: 'Record new (Launch Floating Dock)',
         category: 'Recorder',
         shortcut: 'Ctrl+Shift+R',
-        icon: <Video className="w-4 h-4 text-[#1677FF]" />,
+        icon: <Video className="w-4 h-4 text-[#EF4444]" />,
         onRun: handleReturnToDock,
       },
       {
@@ -388,11 +394,16 @@ export default function App() {
   }, [editorSession, perfState.mode, handleBackToLibrary, handleReturnToDock])
 
   return (
-    <div className="studio-light-root flex flex-col h-screen w-screen bg-[#09090B] text-[#F5F5F7] overflow-hidden">
+    <div className="studio-light-root bento-canvas-bg flex flex-col h-screen w-screen bg-[#0A0B0D] text-[#F4F4F5] overflow-hidden relative">
+
       {!editorSession && (
         <TitleBar
-          title="Library"
+          activeView={activeMainTab}
+          onChangeView={setActiveMainTab}
+          sidebarOpen={librarySidebarOpen}
+          onToggleSidebar={() => setLibrarySidebarOpen((v) => !v)}
           onOpenCommandPalette={() => setPaletteOpen(true)}
+          onLaunchFloatingDock={handleReturnToDock}
           onOpenSettings={() => setSettingsOpen(true)}
         />
       )}
@@ -428,19 +439,30 @@ export default function App() {
       )}
 
       {updateBanner && !updateBanner.dismissed && (
-        <div className="fixed bottom-4 right-4 z-50 w-[320px] p-3 rounded-2xl bg-[#141418]/95 backdrop-blur-md border border-[#2580FF]/40 shadow-[0_16px_44px_rgba(0,0,0,0.65)] text-[#F5F5F7] space-y-2.5">
+        <div className="fixed bottom-4 right-4 z-50 w-[320px] p-3.5 bento-island bg-[#111215] text-[#F4F4F6] space-y-2.5">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <div className="text-[12.5px] font-semibold text-white">
-                {updateBanner.phase === 'downloaded'
-                  ? `${APP_HANDLE} v${updateBanner.version || 'Update'} ready`
-                  : updateBanner.phase === 'downloading'
-                  ? `Downloading v${updateBanner.version || 'update'}…`
-                  : updateBanner.phase === 'error'
-                  ? 'Update error'
-                  : `${APP_HANDLE} v${updateBanner.version} is available`}
+              <div className="flex items-center gap-2">
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    updateBanner.phase === 'downloaded'
+                      ? 'bg-[#34D399]'
+                      : updateBanner.phase === 'error'
+                      ? 'bg-[#EF4444]'
+                      : 'bg-white/80'
+                  }`}
+                />
+                <div className="text-[13px] font-semibold text-white truncate">
+                  {updateBanner.phase === 'downloaded'
+                    ? `${APP_HANDLE} v${updateBanner.version || 'Update'} ready`
+                    : updateBanner.phase === 'downloading'
+                    ? `Downloading v${updateBanner.version || 'update'}…`
+                    : updateBanner.phase === 'error'
+                    ? 'Update error'
+                    : `${APP_HANDLE} v${updateBanner.version} is available`}
+                </div>
               </div>
-              <div className="text-[11px] text-[#EBEBF5]/55 mt-0.5 truncate">
+              <div className="text-[11px] font-mono text-[#8B8E98] mt-1 truncate">
                 {updateBanner.phase === 'downloaded'
                   ? `Restart ${APP_HANDLE} to finish installing the update.`
                   : updateBanner.phase === 'downloading'
@@ -456,7 +478,7 @@ export default function App() {
                 setUpdateBanner((prev) => (prev ? { ...prev, dismissed: true } : null))
               }
               title="Dismiss"
-              className="text-[#EBEBF5]/45 hover:text-white p-0.5 shrink-0"
+              className="mac-toolbar-btn w-6 h-6 shrink-0"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -465,7 +487,7 @@ export default function App() {
           {updateBanner.phase === 'downloading' ? (
             <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
               <div
-                className="h-full bg-[#2580FF] transition-all duration-150"
+                className="h-full bg-[var(--accent)] export-progress-shimmer transition-all duration-150"
                 style={{ width: `${updateBanner.percent}%` }}
               />
             </div>
@@ -485,7 +507,7 @@ export default function App() {
                   )
                 })
               }}
-              className="w-full py-1.5 px-3 rounded-xl bg-[#30D158] hover:bg-[#34D85E] text-[#051B0B] text-[11.5px] font-semibold flex items-center justify-center gap-1.5 transition-colors"
+              className="btn-studio-primary w-full h-[28px] px-3 text-[12px]"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Restart &amp; Update</span>
@@ -506,7 +528,7 @@ export default function App() {
                   )
                 })
               }}
-              className="w-full py-1.5 px-3 rounded-xl bg-[#2580FF] hover:bg-[#3A8EFF] text-white text-[11.5px] font-semibold flex items-center justify-center gap-1.5 transition-colors"
+              className="btn-studio-primary w-full h-[28px] px-3 text-[12px]"
             >
               <Download className="w-3.5 h-3.5" />
               <span>{updateBanner.phase === 'error' ? 'Retry' : 'Download'}</span>
@@ -519,34 +541,46 @@ export default function App() {
         title="Application Error"
         onBack={editorSession ? handleBackToLibrary : undefined}
       >
-        {editorSession ? (
-          <ErrorBoundary
-            key={editorSession.videoPath}
-            title="Editor failed to render"
-            onBack={handleBackToLibrary}
-          >
-            <EditorView
-              videoPath={editorSession.videoPath}
-              eventsPath={editorSession.eventsPath}
-              performanceMode={perfState.mode}
+        <div
+          key={editorSession ? `editor-${editorSession.videoPath}` : `workspace-${activeMainTab}`}
+          className="flex-1 flex flex-col min-h-0 animate-view-enter"
+        >
+          {editorSession ? (
+            <ErrorBoundary
+              key={editorSession.videoPath}
+              title="Editor failed to render"
               onBack={handleBackToLibrary}
-              onNewRecording={handleReturnToDock}
-              onOpenCommandPalette={() => setPaletteOpen(true)}
-              onOpenSettings={openSettingsModal}
-              onActiveMotionChange={setActiveEditorMotion}
-              onSwitchSession={openEditorForSession}
-              onRegisterCommands={(cmds) => {
-                editorCommandsRef.current = cmds
-              }}
+            >
+              <EditorView
+                videoPath={editorSession.videoPath}
+                eventsPath={editorSession.eventsPath}
+                performanceMode={perfState.mode}
+                onBack={handleBackToLibrary}
+                onNewRecording={handleReturnToDock}
+                onOpenCommandPalette={() => setPaletteOpen(true)}
+                onOpenSettings={openSettingsModal}
+                onActiveMotionChange={setActiveEditorMotion}
+                onSwitchSession={openEditorForSession}
+                onRegisterCommands={(cmds) => {
+                  editorCommandsRef.current = cmds
+                }}
+              />
+            </ErrorBoundary>
+          ) : activeMainTab === 'capture' ? (
+            <CaptureView
+              performanceMode={perfState.mode}
+              onRecordingSaved={openEditorForSession}
+              onLaunchFloatingDock={handleReturnToDock}
             />
-          </ErrorBoundary>
-        ) : (
-          <LibraryView
-            onOpenEditor={openEditorForSession}
-            onRecordNew={handleReturnToDock}
-            onOpenSettings={() => openSettingsModal('general')}
-          />
-        )}
+          ) : (
+            <LibraryView
+              sidebarOpen={librarySidebarOpen}
+              onOpenEditor={openEditorForSession}
+              onRecordNew={() => setActiveMainTab('capture')}
+              onOpenSettings={() => openSettingsModal('general')}
+            />
+          )}
+        </div>
       </ErrorBoundary>
     </div>
   )

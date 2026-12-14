@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react'
 import {
-  Home,
+  ChevronLeft,
+  ChevronsUpDown,
+  PanelRight,
   Film,
   ChevronDown,
   Undo2,
   Redo2,
-  Search,
-  Minus,
-  Square,
   X,
   Download,
   Crop,
@@ -15,7 +14,17 @@ import {
   Check,
   Smartphone,
   FolderOpen,
+  Settings,
+  MousePointer2,
+  ArrowUpRight,
+  Type,
+  Lock,
+  Sun,
+  ZoomIn,
+  Layers,
+  Maximize2,
 } from 'lucide-react'
+import { WindowControls } from './TitleBar'
 import EditorSidebar from './EditorSidebar'
 import AspectRatioPopover from './AspectRatioPopover'
 import VideoCropOverlay from './VideoCropOverlay'
@@ -126,6 +135,7 @@ import {
   loadMusicBufferFromConfig,
 } from '../utils/musicEngine'
 import {
+  formatAutoRecordingTitle,
   loadProjectEditorState,
   loadProjectMetaMap,
   loadStudioPreferences,
@@ -445,7 +455,7 @@ export default function EditorView({
   onBack,
   onNewRecording,
   onRegisterCommands,
-  onOpenCommandPalette,
+  onOpenCommandPalette: _onOpenCommandPalette,
   onSwitchSession,
   onOpenSettings,
   onActiveMotionChange,
@@ -496,6 +506,7 @@ export default function EditorView({
     tab: 'scene' | 'cursor' | 'camera' | 'mobile' | 'captions' | 'audio' | 'settings'
     nonce: number
   } | null>(null)
+  const [inspectorOpen, setInspectorOpen] = useState(true)
   const [showMobileSafeZone, setShowMobileSafeZone] = useState(false)
   const [captions, setCaptions] = useState<CaptionSegment[]>([])
   const [selectedCaptionId, setSelectedCaptionId] = useState<string | null>(null)
@@ -610,8 +621,9 @@ export default function EditorView({
   const [confirmingCancelExport, setConfirmingCancelExport] = useState(false)
 
   // Header & Stage UI state: inline project title, Clips popover, Auto|Crop bar, Aspect popover
-  const defaultTitle =
+  const rawDefaultTitle =
     (videoPath.split(/[\\/]/).pop() ?? 'Untitled Recording').replace(/\.(webm|mp4)$/i, '')
+  const defaultTitle = formatAutoRecordingTitle(rawDefaultTitle) ?? rawDefaultTitle
   const [projectMetaId, setProjectMetaId] = useState<string | null>(null)
   const [projectTitle, setProjectTitle] = useState<string>(defaultTitle)
   const [editingTitle, setEditingTitle] = useState(false)
@@ -635,6 +647,7 @@ export default function EditorView({
   const blurAutoDetectAbortRef = useRef<{ blurId: string; controller: AbortController } | null>(null)
   const autoDetectNoticeTimerRef = useRef<number | null>(null)
   const videoUrlRef = useRef<string>('')
+  const [loadedVideoUrl, setLoadedVideoUrl] = useState<string>('')
   const [draftBlurRect, setDraftBlurRect] = useState<{
     normX: number
     normY: number
@@ -1522,16 +1535,23 @@ export default function EditorView({
             const metaMap = loadProjectMetaMap()
             if (match) {
               setProjectMetaId(match.id)
+              const customTitle = metaMap[match.id]?.title?.trim()
+              const rawMatchTitle = (
+                match.displayTitle ?? match.name.replace(/\.(webm|mp4)$/i, '')
+              ).trim()
               resolvedMetaTitle =
-                metaMap[match.id]?.title ??
-                match.displayTitle ??
-                match.name.replace(/\.(webm|mp4)$/i, '')
+                customTitle ||
+                formatAutoRecordingTitle(rawMatchTitle) ||
+                formatAutoRecordingTitle(match.name) ||
+                rawMatchTitle
               setProjectTitle(resolvedMetaTitle)
             } else {
               const fallbackName =
                 (videoPath.split(/[\\/]/).pop() ?? 'Recording').replace(/\.(webm|mp4)$/i, '')
               setProjectMetaId(null)
-              resolvedMetaTitle = metaMap[fallbackName]?.title ?? fallbackName
+              const customTitle = metaMap[fallbackName]?.title?.trim()
+              resolvedMetaTitle =
+                customTitle || formatAutoRecordingTitle(fallbackName) || fallbackName
               setProjectTitle(resolvedMetaTitle)
             }
           }
@@ -1547,6 +1567,7 @@ export default function EditorView({
 
         const video = document.createElement('video')
         videoUrlRef.current = session.videoUrl
+        setLoadedVideoUrl(session.videoUrl)
         video.src = session.videoUrl
         video.preload = 'auto'
         video.playsInline = true
@@ -2013,11 +2034,14 @@ export default function EditorView({
             ? (savedMusicRaw as BackgroundMusicConfig)
             : null
         const hydratedSilence = Boolean(savedState?.silenceRemoved)
-        const savedTitle =
+        const rawSavedTitle =
           typeof (fileSaved as { projectTitle?: unknown } | null)?.projectTitle === 'string' &&
           ((fileSaved as { projectTitle?: string }).projectTitle?.trim()?.length ?? 0) > 0
             ? (fileSaved as { projectTitle: string }).projectTitle.trim()
             : undefined
+        const savedTitle = rawSavedTitle
+          ? (formatAutoRecordingTitle(rawSavedTitle) ?? rawSavedTitle)
+          : undefined
 
         const effectiveTitle = savedTitle ?? resolvedMetaTitle ?? defaultTitle
         if (savedTitle) setProjectTitle(savedTitle)
@@ -2142,6 +2166,7 @@ export default function EditorView({
       transcribeOffRef.current?.()
       transcribeOffRef.current = null
       videoUrlRef.current = ''
+      setLoadedVideoUrl('')
       pendingSeekedCleanupRef.current?.()
       pendingSeekedCleanupRef.current = null
       cleanupMediaListeners?.()
@@ -3460,6 +3485,36 @@ export default function EditorView({
 
   const handleDeleteZoomSegment = useCallback((id: string) => {
     setSegments((prev) => prev.filter((s) => s.id !== id))
+  }, [])
+
+  const handleDuplicateZoomSegment = useCallback((id: string) => {
+    const dur = Math.max(650, durationMsRef.current)
+    suppressUndoSnapshotRef.current = false
+    setSegments((prev) => {
+      const orig = prev.find((s) => s.id === id)
+      if (!orig) return prev
+      const span = Math.max(400, orig.outEndMs - orig.inStartMs)
+      const gapMs = 140
+      let shift = span + gapMs
+      if (orig.outEndMs + gapMs + span > dur) {
+        if (orig.inStartMs - gapMs - span >= 0) {
+          shift = -(span + gapMs)
+        } else {
+          shift = Math.max(-orig.inStartMs, dur - orig.outEndMs)
+        }
+      }
+      const dup: ZoomSegment = {
+        ...orig,
+        id: `zoom-dup-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        isManual: true,
+        inStartMs: orig.inStartMs + shift,
+        holdStartMs: orig.holdStartMs + shift,
+        holdEndMs: orig.holdEndMs + shift,
+        outEndMs: orig.outEndMs + shift,
+        points: orig.points.map((p) => ({ ...p, ts: p.ts + shift })),
+      }
+      return sanitizeZoomBlocks([...prev, dup], dur)
+    })
   }, [])
 
   const handleAddZoomAtPlayhead = useCallback((timeMs: number) => {
@@ -5702,25 +5757,32 @@ export default function EditorView({
 
   const isCroppedActive = hasActiveSourceCrop(settings.crop)
   const isDrawingMode = blurToolActive || spotlightToolActive || calloutToolKind !== null
-  const api = window.electronAPI
+
+  const isFitDefault = settings.aspectRatio === 'auto' && stageMode !== 'crop'
+  const handleFitReset = useCallback(() => {
+    if (stageMode === 'crop') setStageMode('auto')
+    if (settingsRef.current.aspectRatio !== 'auto') {
+      switchAspectRatio('auto')
+    }
+  }, [stageMode, switchAspectRatio])
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 bg-[#000000] text-[#F5F5F7] animate-fade-in relative">
-      {/* Top Header Bar (48px) */}
-      <header className="theme-editor-chrome h-12 px-3 border-b border-white/[0.06] bg-[#000000] flex items-center justify-between gap-3 shrink-0 drag-region">
-        {/* Left Navigation & Project Identity */}
+    <div className="flex-1 flex flex-col min-h-0 p-[10px] gap-[10px] bg-transparent text-[#F4F4F5] animate-fade-in relative">
+      {/* Calm Detached Floating Top Bar (Editor Mode) */}
+      <header className="bento-island h-[46px] rounded-[14px] px-3.5 grid grid-cols-[1fr_auto_1fr] items-center gap-3 shrink-0 drag-region relative z-30">
+        {/* Left: Library Back, Editable Project Title & Clips */}
         <div className="flex items-center gap-2 min-w-0 no-drag">
           <button
             type="button"
             onClick={onBack}
             title="Return to Library"
-            className="h-7 px-2.5 rounded-lg hover:bg-white/[0.07] active:scale-[0.98] text-[12px] font-medium text-[#EBEBF5]/80 hover:text-white flex items-center gap-1.5 transition-all shrink-0"
+            className="inline-flex items-center gap-0.5 h-[28px] px-2 rounded-[8px] text-[12.5px] font-medium text-[#8E929B] hover:bg-white/[0.06] hover:text-white transition-colors shrink-0"
           >
-            <Home className="w-3.5 h-3.5 text-[#EBEBF5]/75" strokeWidth={1.75} />
-            <span>Home</span>
+            <ChevronLeft className="w-4 h-4 -ml-0.5 opacity-80" strokeWidth={1.9} />
+            <span>Library</span>
           </button>
 
-          <span className="text-white/20 text-xs select-none">/</span>
+          <span className="text-white/20 text-xs select-none shrink-0">/</span>
 
           {/* Inline-Editable Project Title */}
           {editingTitle ? (
@@ -5734,7 +5796,7 @@ export default function EditorView({
                 if (e.key === 'Enter') handleCommitTitle()
                 if (e.key === 'Escape') setEditingTitle(false)
               }}
-              className="h-7 px-2 rounded-lg bg-[#141416] border border-[#2580FF] text-[12.5px] font-medium text-white w-48 focus:outline-none"
+              className="mac-input px-2 w-36 font-medium"
             />
           ) : (
             <button
@@ -5744,37 +5806,33 @@ export default function EditorView({
                 setEditingTitle(true)
               }}
               title="Click to rename project"
-              className="h-7 px-2 rounded-lg hover:bg-white/[0.06] text-[12.5px] font-medium text-white/90 truncate max-w-[200px] transition-colors text-left"
+              className="h-[28px] px-2 rounded-[8px] hover:bg-white/[0.06] text-[12.5px] font-semibold tracking-tight text-[#F4F4F5] truncate max-w-[160px] transition-colors text-left"
             >
               {projectTitle}
             </button>
           )}
 
-          <div className="h-3.5 w-px bg-white/[0.08] mx-0.5 shrink-0" />
-
-          {/* Clips Toggle Pill + Popover */}
-          <div className="relative" ref={clipsMenuRef}>
+          {/* Clips Native Pop-Up Menu */}
+          <div className="relative shrink-0" ref={clipsMenuRef}>
             <button
               type="button"
               onClick={() => setClipsMenuOpen((v) => !v)}
-              className={`h-7 px-2.5 rounded-lg border text-[11.5px] font-medium flex items-center gap-1.5 transition-all ${
-                clipsMenuOpen
-                  ? 'bg-[#163159] border-[#3B82F6]/60 text-[#60A5FA]'
-                  : 'bg-[#141416] hover:bg-[#1C1C20] border-white/[0.08] text-[#EBEBF5]/85 hover:text-white'
+              className={`mac-popup-btn ${
+                clipsMenuOpen ? '!bg-white/[0.14] !border-white/25 !text-white' : ''
               }`}
             >
-              <Film className="w-3.5 h-3.5 text-[#2580FF]" strokeWidth={1.75} />
-              <span>Clips</span>
-              <span className="font-mono text-[10px] text-[#EBEBF5]/50">
+              <Film className="w-3.5 h-3.5 text-[#D4D4D8]" strokeWidth={1.75} />
+              <span className="hidden sm:inline">Clips</span>
+              <span className="font-mono tabular-nums text-[10.5px] text-[#8E929B]">
                 {availableClips.length > 0 ? availableClips.length : splitPointsMs.length + 1}
               </span>
-              <ChevronDown className="w-3 h-3 opacity-60" />
+              <ChevronDown className="w-3 h-3 opacity-65" />
             </button>
 
             {clipsMenuOpen && (
-              <div className="absolute left-0 top-full mt-2 w-72 rounded-2xl bg-[#141416] border border-white/[0.1] shadow-2xl p-2 z-50">
-                <div className="flex items-center justify-between px-2 py-1.5 border-b border-white/[0.06] mb-1">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#EBEBF5]/45">
+              <div className="mac-menu animate-popover-enter absolute left-0 top-full mt-1.5 w-72 z-50">
+                <div className="flex items-center justify-between px-2 py-1 border-b border-white/[0.08] mb-1">
+                  <span className="text-[10.5px] font-mono uppercase tracking-[0.06em] text-[#8E929B]">
                     Project Recordings
                   </span>
                   {onNewRecording && (
@@ -5784,7 +5842,7 @@ export default function EditorView({
                         setClipsMenuOpen(false)
                         onNewRecording()
                       }}
-                      className="text-[11px] font-medium text-[#3B82F6] hover:text-[#60A5FA] flex items-center gap-1"
+                      className="text-[11.5px] font-medium text-white/90 hover:text-white hover:underline flex items-center gap-1"
                     >
                       <Video className="w-3 h-3" />
                       Record New
@@ -5792,16 +5850,20 @@ export default function EditorView({
                   )}
                 </div>
 
-                <div className="max-h-56 overflow-y-auto space-y-1">
+                <div className="max-h-56 overflow-y-auto space-y-0.5 timeline-slim-scroll">
                   {availableClips.length === 0 ? (
-                    <div className="px-2.5 py-3 text-[11.5px] text-[#EBEBF5]/50 text-center">
+                    <div className="px-2.5 py-3 text-[12px] text-[#8E929B] text-center">
                       No other clips found
                     </div>
                   ) : (
                     availableClips.map((clip) => {
                       const active = clip.videoPath === videoPath
-                      const title =
+                      const rawTitle =
                         clip.displayTitle ?? clip.name.replace(/\.(webm|mp4)$/i, '')
+                      const title =
+                        formatAutoRecordingTitle(rawTitle) ||
+                        formatAutoRecordingTitle(clip.name) ||
+                        rawTitle
                       return (
                         <button
                           key={clip.id}
@@ -5812,20 +5874,18 @@ export default function EditorView({
                               onSwitchSession(clip.videoPath, clip.eventsPath)
                             }
                           }}
-                          className={`w-full px-2.5 py-2 rounded-xl text-left flex items-center justify-between gap-2 transition-colors ${
-                            active
-                              ? 'bg-[#163159] text-white'
-                              : 'hover:bg-white/[0.06] text-[#EBEBF5]/85'
+                          className={`mac-menu-item !h-auto !py-1.5 ${
+                            active ? 'is-focused' : ''
                           }`}
                         >
-                          <div className="min-w-0">
-                            <div className="text-[12px] font-medium truncate">{title}</div>
-                            <div className="text-[10px] font-mono text-[#EBEBF5]/45">
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[12.5px] font-medium truncate">{title}</div>
+                            <div className="text-[10.5px] font-mono tabular-nums opacity-70 mt-0.5">
                               {Math.max(1, Math.round((clip.durationMs || 0) / 1000))}s
                               {clip.hasWebcam ? ' · Cam' : ''}
                             </div>
                           </div>
-                          {active && <Check className="w-3.5 h-3.5 text-[#3B82F6] shrink-0" />}
+                          {active && <Check className="w-3.5 h-3.5 shrink-0" />}
                         </button>
                       )
                     })
@@ -5836,48 +5896,143 @@ export default function EditorView({
           </div>
         </div>
 
-        {/* Right Action Group: Undo/Redo, Command Palette, Zoom Badge, Export CTA, Window Controls */}
-        <div className="flex items-center gap-1.5 shrink-0 no-drag">
+        {/* Center Unified Stage Control Pill: Aspect Ratio, Crop, Fit & Zoom Readout */}
+        <div
+          className="flex items-center justify-center gap-1 shrink-0 relative no-drag bg-[#0C0D10] border border-white/[0.07] rounded-[10px] p-1"
+          ref={stageBarRef}
+        >
+          <button
+            type="button"
+            onClick={() => setAspectPopoverOpen((v) => !v)}
+            title="Aspect Ratio & Social Presets"
+            className={`h-[26px] px-2.5 rounded-[7px] bg-[#1A1C20] hover:bg-[#22252B] border text-[12px] font-mono font-medium text-[#F4F4F5] inline-flex items-center gap-1.5 transition-colors ${
+              aspectPopoverOpen ? 'border-white/35' : 'border-white/[0.07]'
+            }`}
+          >
+            <span className="tabular-nums">{canvasDims.label}</span>
+            <ChevronsUpDown className="w-3 h-3 opacity-65" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (stageMode === 'crop') cancelCropMode()
+              else enterCropMode()
+            }}
+            title={isCroppedActive ? 'Edit Source Crop (Active)' : 'Crop Source Video'}
+            className={`inline-flex items-center gap-1.5 h-[26px] px-2.5 rounded-[7px] border text-[12px] font-medium transition-all duration-150 active:scale-[0.97] ${
+              stageMode === 'crop' && !aspectPopoverOpen
+                ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent-light)]'
+                : isCroppedActive
+                ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-white'
+                : 'bg-[#1B1D24] hover:bg-[#242731] border-white/[0.07] text-[#F4F4F5]/85'
+            }`}
+          >
+            <Crop className="w-3.5 h-3.5 text-[#D4D4D8]" />
+            <span>Crop</span>
+            {isCroppedActive && stageMode !== 'crop' && (
+              <span className="w-1.5 h-1.5 rounded-full bg-white" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            disabled={isFitDefault}
+            onClick={handleFitReset}
+            title={isFitDefault ? 'Canvas fitted to source (Auto)' : 'Reset aspect ratio & exit crop'}
+            className="inline-flex items-center gap-1 h-[26px] px-2 rounded-[7px] bg-[#1A1C20] hover:bg-[#22252B] border border-white/[0.07] text-[12px] font-medium text-[#8E929B] hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          >
+            <Maximize2 className="w-3 h-3" />
+            <span>Fit</span>
+          </button>
+
+          {!isNormalMode && (
+            <span
+              ref={zoomBadgeRef}
+              data-zoomed={activeZoomDisplay > 1.03 ? 'true' : 'false'}
+              className="hidden sm:inline-flex items-center text-[11px] font-mono tabular-nums px-2 h-[26px] rounded-[7px] border transition-colors data-[zoomed=true]:bg-[var(--accent-soft)] data-[zoomed=true]:text-[var(--accent-light)] data-[zoomed=true]:border-[var(--accent-border)] data-[zoomed=false]:bg-[#1B1D24] data-[zoomed=false]:text-[#8E929B] data-[zoomed=false]:border-white/[0.07]"
+              title="Live camera zoom factor"
+            >
+              {activeZoomDisplay.toFixed(2)}x
+            </span>
+          )}
+
+          {/* Scrollable Visual Aspect Ratio & Social Presets Popover */}
+          {aspectPopoverOpen && (
+            <AspectRatioPopover
+              activeMode={settings.aspectRatio}
+              width={canvasDims.width}
+              height={canvasDims.height}
+              sourceDims={videoDims}
+              onSelectPreset={(mode) => {
+                switchAspectRatio(mode)
+                setStageMode('auto')
+                setAspectPopoverOpen(false)
+              }}
+              onCommitCustomDimensions={(w, h) => {
+                switchAspectRatio('custom', { w, h })
+              }}
+            />
+          )}
+
+          {isMobileMode && !isNormalMode && (
+            <button
+              type="button"
+              onClick={() => {
+                setInspectorOpen(true)
+                setFocusTabRequest((prev) => ({ tab: 'mobile', nonce: (prev?.nonce ?? 0) + 1 }))
+              }}
+              title="Open Mobile Studio & Captions Inspector"
+              className="h-[26px] px-2 rounded-[7px] bg-white/[0.12] hover:bg-white/[0.18] border border-white/20 text-white text-[11.5px] font-medium flex items-center gap-1 transition-colors"
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Mobile</span>
+            </button>
+          )}
+        </div>
+
+        {/* Right Action Group: Undo/Redo, Settings, Inspector, Pure White EXPORT & Window Controls */}
+        <div className="flex items-center justify-end gap-1 shrink-0 no-drag">
           <button
             type="button"
             onClick={handleUndo}
             disabled={!canUndo}
             title="Undo (Ctrl+Z)"
-            className="w-7 h-7 rounded-full bg-[#141416] hover:bg-[#1E1E22] disabled:opacity-30 border border-white/[0.07] text-[#EBEBF5]/85 hover:text-white flex items-center justify-center transition-all"
+            className="mac-toolbar-btn shrink-0"
           >
-            <Undo2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <Undo2 className="w-[14px] h-[14px]" strokeWidth={1.7} />
           </button>
           <button
             type="button"
             onClick={handleRedo}
             disabled={!canRedo}
             title="Redo (Ctrl+Y / Ctrl+Shift+Z)"
-            className="w-7 h-7 rounded-full bg-[#141416] hover:bg-[#1E1E22] disabled:opacity-30 border border-white/[0.07] text-[#EBEBF5]/85 hover:text-white flex items-center justify-center transition-all"
+            className="mac-toolbar-btn shrink-0"
           >
-            <Redo2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <Redo2 className="w-[14px] h-[14px]" strokeWidth={1.7} />
           </button>
 
-          {onOpenCommandPalette && (
+          {onOpenSettings && (
             <button
               type="button"
-              onClick={onOpenCommandPalette}
-              title="Command Palette (Ctrl+K)"
-              className="w-7 h-7 rounded-full bg-[#141416] hover:bg-[#1E1E22] border border-white/[0.07] text-[#EBEBF5]/75 hover:text-white flex items-center justify-center transition-all"
+              onClick={() => onOpenSettings()}
+              title="Studio Settings & Shortcuts"
+              className="mac-toolbar-btn"
             >
-              <Search className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <Settings className="w-[15px] h-[15px]" strokeWidth={1.7} />
             </button>
           )}
 
-          {!isNormalMode && (
-            <span
-              ref={zoomBadgeRef}
-              data-zoomed={activeZoomDisplay > 1.03 ? 'true' : 'false'}
-              className="text-[11px] font-mono tabular-nums px-2 h-7 inline-flex items-center rounded-lg border transition-colors data-[zoomed=true]:bg-[#163159] data-[zoomed=true]:text-[#60A5FA] data-[zoomed=true]:border-[#3B82F6]/45 data-[zoomed=false]:bg-[#141416] data-[zoomed=false]:text-[#EBEBF5]/55 data-[zoomed=false]:border-white/[0.07]"
-              title="Live camera zoom factor"
-            >
-              {activeZoomDisplay.toFixed(2)}x
-            </span>
-          )}
+          <button
+            type="button"
+            onClick={() => setInspectorOpen((v) => !v)}
+            title={inspectorOpen ? 'Hide Inspector' : 'Show Inspector'}
+            className={`mac-toolbar-btn ${inspectorOpen ? 'is-active' : ''}`}
+          >
+            <PanelRight className="w-[15px] h-[15px]" strokeWidth={1.7} />
+          </button>
+
+          <div className="h-4 w-px bg-white/[0.08] mx-1 shrink-0" />
 
           <button
             type="button"
@@ -5888,367 +6043,346 @@ export default function EditorView({
               exportState.status === 'rendering' ||
               exportState.status === 'finalizing'
             }
-            className="h-7 px-3.5 rounded-lg bg-[#2580FF] hover:bg-[#3A8EFF] active:scale-[0.98] disabled:opacity-40 text-white text-[12px] font-medium flex items-center gap-1.5 transition-all ml-1"
+            className="btn-studio-primary h-[28px] px-3.5 text-[12.5px] font-semibold"
           >
-            <Download className="w-3.5 h-3.5" strokeWidth={1.85} />
+            <Download className="w-3.5 h-3.5" strokeWidth={2} />
             <span>Export</span>
           </button>
 
-          <div className="h-3.5 w-px bg-white/[0.08] mx-1" />
-
-          <button
-            type="button"
-            onClick={() => api?.minimize?.()}
-            title="Minimize"
-            className="w-7 h-7 rounded-lg hover:bg-white/[0.08] text-[#EBEBF5]/55 hover:text-white flex items-center justify-center transition-colors"
-          >
-            <Minus className="w-3.5 h-3.5" strokeWidth={1.6} />
-          </button>
-          <button
-            type="button"
-            onClick={() => api?.maximize?.()}
-            title="Maximize"
-            className="w-7 h-7 rounded-lg hover:bg-white/[0.08] text-[#EBEBF5]/55 hover:text-white flex items-center justify-center transition-colors"
-          >
-            <Square className="w-3 h-3" strokeWidth={1.6} />
-          </button>
-          <button
-            type="button"
-            onClick={() => api?.close?.()}
-            title="Close"
-            className="w-7 h-7 rounded-lg hover:bg-[#FF453A]/85 text-[#EBEBF5]/55 hover:text-white flex items-center justify-center transition-colors"
-          >
-            <X className="w-3.5 h-3.5" strokeWidth={1.6} />
-          </button>
+          <div className="h-4 w-px bg-white/[0.08] mx-0.5 shrink-0" />
+          <WindowControls />
         </div>
       </header>
 
-      {/* Main Editor Workspace: Left Icon Rail + Floating Inspector Card | Canvas Stage + Bottom Filmstrip Timeline */}
-      <div className="flex-1 flex min-h-0 overflow-hidden bg-[#000000]">
-        <EditorSidebar
-          settings={settings}
-          performanceMode={performanceMode}
-          onChange={setSettings}
-          clickCount={clicks.length}
-          segmentCount={segments.length}
-          keystrokeCount={keystrokes.length}
-          hasWebcam={hasWebcam}
-          nativeCursorHidden={telemetry?.nativeCursorHidden ?? false}
-          onRegenerateSmartZooms={handleRegenerateSmartZooms}
-          onSelectWebcamPreset={handleSelectWebcamPreset}
-          fullCamCount={fullCamSegments.length}
-          onAddFullCamAtPlayhead={handleSidebarAddFullCam}
-          blurRegions={blurRegions}
-          onUpdateBlur={handleUpdateBlurRegion}
-          onRemoveBlur={handleRemoveBlurRegion}
-          onClearBlurs={handleClearBlurRegions}
-          spotlightRegions={spotlightRegions}
-          onUpdateSpotlight={handleUpdateSpotlightRegion}
-          onRemoveSpotlight={handleRemoveSpotlightRegion}
-          onClearSpotlights={handleClearSpotlightRegions}
-          spotlightToolActive={spotlightToolActive}
-          onToggleSpotlightTool={handleToggleSpotlightToolCb}
-          musicConfig={musicConfig}
-          musicLoading={musicLoading}
-          onSelectBuiltInMusic={handleSelectBuiltInMusic}
-          onImportMusicFile={handleImportMusicFile}
-          onUpdateMusicConfig={handleUpdateMusicFromSidebar}
-          onRemoveMusic={handleRemoveMusic}
-          callouts={callouts}
-          onUpdateCallout={handleUpdateCalloutItem}
-          onRemoveCallout={handleRemoveCalloutItem}
-          onClearCallouts={handleClearCalloutsAll}
-          liveAnnotations={liveAnnotations}
-          onUpdateLiveAnnotation={handleUpdateLiveAnnItem}
-          onRemoveLiveAnnotation={handleRemoveLiveAnnItem}
-          selectedOverlay={selectedOverlay}
-          onSelectOverlay={setSelectedOverlay}
-          onDuplicateOverlay={handleDuplicateOverlay}
-          captions={captions}
-          selectedCaptionId={selectedCaptionId}
-          onSelectCaption={setSelectedCaptionId}
-          onUpdateCaption={handleUpdateCaption}
-          onDeleteCaption={handleDeleteCaption}
-          onClearCaptions={handleClearCaptionsAll}
-          onSeekToMs={handleSeek}
-          onAutoTranscribe={handleAutoTranscribe}
-          transcribing={transcribing}
-          transcribeProgress={transcribeProgress}
-          transcribeStatus={transcribeStatus}
-          onImportSrt={handleImportSrt}
-          onSyncPastedScript={handleSyncPastedScript}
-          showMobileSafeZone={showMobileSafeZone}
-          onToggleMobileSafeZone={handleToggleMobileSafeZoneCb}
-          focusTabRequest={focusTabRequest}
-          silenceCount={detectedSilences.length}
-          silenceRemoved={silenceRemoved}
-          onToggleSilenceRemoval={handleToggleSilenceRemovalCb}
-          blurToolActive={blurToolActive}
-          onToggleBlurTool={handleToggleBlurToolCb}
-          calloutToolKind={calloutToolKind}
-          onSelectCalloutTool={handleSelectCalloutToolCb}
-          onOpenSettings={onOpenSettings}
-        />
+      {/* Main 5A Detached Floating Bento Workspace: [Left Rail + Viewfinder Stage + Bottom Timeline] | Right Inspector Island */}
+      <div className="flex-1 flex min-h-0 gap-[10px] overflow-hidden">
+        {/* Left/Center Stack: Viewfinder Stage Row + Detached Bottom Timeline Island */}
+        <div className="theme-editor-stage flex-1 flex flex-col min-w-0 min-h-0 gap-[10px]">
+          {/* Preview Row: Slim Left Vertical Micro-Tool Rail + Centered Viewfinder Stage */}
+          <div className="flex-1 flex items-center min-h-0 gap-[10px] relative">
+            {/* Slim Floating Left Vertical Micro-Tool Rail */}
+            <div
+              aria-label="Canvas Quick Tools"
+              className="w-[46px] bento-island rounded-[14px] py-2 px-1.5 flex flex-col items-center gap-1 shrink-0 self-center z-20"
+            >
+              <button
+                type="button"
+                title="Pointer / Select"
+                onClick={() => {
+                  setBlurToolActive(false)
+                  setSpotlightToolActive(false)
+                  setCalloutToolKind(null)
+                  if (stageMode === 'crop') cancelCropMode()
+                }}
+                className={`w-[32px] h-[32px] rounded-[9px] flex items-center justify-center border transition-all duration-150 active:scale-[0.94] ${
+                  !isDrawingMode && stageMode !== 'crop'
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent-light)]'
+                    : 'border-transparent text-[#8E929B] hover:bg-white/[0.06] hover:text-white'
+                }`}
+              >
+                <MousePointer2 className="w-4 h-4" strokeWidth={1.75} />
+              </button>
 
-        {/* Right Stack: Canvas Stage + Bottom Filmstrip Timeline */}
-        <div className="theme-editor-stage flex-1 flex flex-col min-w-0 min-h-0 bg-[#000000]">
-          {/* Canvas Stage */}
-          <div className="theme-editor-stage flex-1 flex flex-col min-h-0 px-4 pt-2.5 pb-3 gap-2.5 bg-[#000000] relative">
-            {/* Centered Floating Auto ⌄ | Crop Bar + Mobile Mode Pill + Aspect Ratio & Social Popover */}
-            <div className="flex items-center justify-center gap-2 shrink-0 relative z-20" ref={stageBarRef}>
-              <div className="inline-flex items-center p-1 rounded-xl bg-[#141416] border border-white/[0.08] shadow-lg relative">
-                <button
-                  type="button"
-                  onClick={() => setAspectPopoverOpen((v) => !v)}
-                  title="Aspect Ratio & Social Presets"
-                  className={`px-3 py-1 rounded-lg text-[11.5px] font-medium flex items-center gap-1.5 transition-all ${
-                    aspectPopoverOpen || stageMode === 'auto'
-                      ? 'bg-[#163159] text-[#60A5FA] shadow-sm'
-                      : 'text-[#EBEBF5]/70 hover:text-white'
-                  }`}
-                >
-                  <span>{canvasDims.label}</span>
-                  <ChevronDown
-                    className={`w-3 h-3 transition-transform ${aspectPopoverOpen ? 'rotate-180' : ''}`}
-                  />
-                </button>
-
-                <div className="w-px h-4 bg-white/[0.08] mx-0.5" />
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (stageMode === 'crop') cancelCropMode()
-                    else enterCropMode()
-                  }}
-                  title={isCroppedActive ? 'Edit Source Crop (Active)' : 'Crop Source Video'}
-                  className={`px-3 py-1 rounded-lg text-[11.5px] font-medium flex items-center gap-1.5 transition-all ${
-                    stageMode === 'crop' && !aspectPopoverOpen
-                      ? 'bg-[#163159] text-[#60A5FA] shadow-sm'
-                      : isCroppedActive
-                      ? 'bg-[#163159]/55 text-[#60A5FA] hover:bg-[#163159]/80'
-                      : 'text-[#EBEBF5]/55 hover:text-white'
-                  }`}
-                >
-                  <Crop className="w-3 h-3 text-[#3B82F6]" />
-                  <span>Crop</span>
-                  {isCroppedActive && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#2580FF]" />
-                  )}
-                </button>
-
-                {/* Scrollable Visual Aspect Ratio & Social Presets Popover */}
-                {aspectPopoverOpen && (
-                  <AspectRatioPopover
-                    activeMode={settings.aspectRatio}
-                    width={canvasDims.width}
-                    height={canvasDims.height}
-                    sourceDims={videoDims}
-                    onSelectPreset={(mode) => {
-                      switchAspectRatio(mode)
-                      setStageMode('auto')
-                      setAspectPopoverOpen(false)
-                    }}
-                    onCommitCustomDimensions={(w, h) => {
-                      switchAspectRatio('custom', { w, h })
-                    }}
-                  />
-                )}
-              </div>
-
-              {isMobileMode && !isNormalMode && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setFocusTabRequest((prev) => ({ tab: 'mobile', nonce: (prev?.nonce ?? 0) + 1 }))
-                  }
-                  title="Open Mobile Studio & Captions Inspector"
-                  className="h-8 px-2.5 rounded-full bg-[#163159]/90 hover:bg-[#1D4073] border border-[#3B82F6]/45 text-[#60A5FA] text-[11px] font-semibold flex items-center gap-1.5 shadow-lg transition-all"
-                >
-                  <Smartphone className="w-3.5 h-3.5" />
-                  <span>Mobile Mode</span>
-                </button>
-              )}
-            </div>
-
-            {blurToolActive && (
-              <div className="flex items-center justify-between px-3.5 py-1.5 rounded-xl bg-[#163159]/75 border border-[#3B82F6]/45 text-xs text-[#F5F5F7] shrink-0">
-                <span>
-                  <strong>Privacy Blur:</strong> Drag over sensitive areas on the video (stays locked during zoom).
-                </span>
-                <button
-                  onClick={() => setBlurToolActive(false)}
-                  className="px-2.5 py-0.5 rounded-lg bg-[#2580FF] hover:bg-[#3A8EFF] text-white font-medium text-[11px]"
-                >
-                  Done (Esc)
-                </button>
-              </div>
-            )}
-
-            {spotlightToolActive && (
-              <div className="flex items-center justify-between px-3.5 py-1.5 rounded-xl bg-[#78350F]/65 border border-[#F59E0B]/45 text-xs text-[#FEF3C7] shrink-0">
-                <span>
-                  <strong>Spotlight Focus:</strong> Drag a bright cutout over any area (smooth dim outside).
-                </span>
-                <button
-                  onClick={() => setSpotlightToolActive(false)}
-                  className="px-2.5 py-0.5 rounded-lg bg-[#F59E0B] hover:bg-[#D97706] text-black font-semibold text-[11px]"
-                >
-                  Done (Esc)
-                </button>
-              </div>
-            )}
-
-            {calloutToolKind && (
-              <div className="flex items-center justify-between gap-3 px-3.5 py-1.5 rounded-xl bg-[#163159]/75 border border-[#3B82F6]/45 text-xs text-[#F5F5F7] shrink-0 flex-wrap">
-                <span>
-                  <strong>
-                    {calloutToolKind === 'arrow'
-                      ? 'Arrow Callout: Drag from tail to target'
-                      : calloutToolKind === 'ring'
-                      ? 'Highlight Ring: Click target area'
-                      : 'Text Badge: Click anchor point'}
-                  </strong>{' '}
-                  <span className="text-[#EBEBF5]/60">(3s, zoom-locked)</span>
-                </span>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={calloutText}
-                    maxLength={28}
-                    onChange={(e) => setCalloutText(e.target.value)}
-                    placeholder="Optional label…"
-                    className="bg-[#0D0D0F] border border-white/15 rounded-lg px-2 py-0.5 text-[11px] text-white w-32 focus:outline-none focus:border-[#2580FF]"
-                  />
-                  <div className="flex items-center gap-1">
-                    {CALLOUT_COLOR_PRESETS.map((col) => (
-                      <button
-                        key={col}
-                        onClick={() => setCalloutColor(col)}
-                        className={`w-4 h-4 rounded-full border transition-transform ${
-                          calloutColor === col ? 'border-white scale-110' : 'border-white/20'
-                        }`}
-                        style={{ backgroundColor: col }}
-                      />
-                    ))}
-                  </div>
+              {!isNormalMode && (
+                <>
                   <button
                     type="button"
-                    onClick={() => setCalloutToolKind(null)}
-                    className="px-2.5 py-0.5 rounded-lg bg-[#2580FF] hover:bg-[#3A8EFF] text-white font-medium text-[11px]"
+                    title="Arrow Callout"
+                    onClick={() =>
+                      handleSelectCalloutToolCb(calloutToolKind === 'arrow' ? null : 'arrow')
+                    }
+                    className={`w-[32px] h-[32px] rounded-[9px] flex items-center justify-center border transition-all duration-150 active:scale-[0.94] ${
+                      calloutToolKind === 'arrow'
+                        ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent-light)]'
+                        : 'border-transparent text-[#8E929B] hover:bg-white/[0.06] hover:text-white'
+                    }`}
                   >
-                    Done (Esc)
+                    <ArrowUpRight className="w-4 h-4" strokeWidth={1.75} />
+                  </button>
+
+                  <button
+                    type="button"
+                    title="Text Badge"
+                    onClick={() =>
+                      handleSelectCalloutToolCb(calloutToolKind === 'badge' ? null : 'badge')
+                    }
+                    className={`w-[32px] h-[32px] rounded-[9px] flex items-center justify-center border transition-all duration-150 active:scale-[0.94] ${
+                      calloutToolKind === 'badge'
+                        ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent-light)]'
+                        : 'border-transparent text-[#8E929B] hover:bg-white/[0.06] hover:text-white'
+                    }`}
+                  >
+                    <Type className="w-4 h-4" strokeWidth={1.75} />
+                  </button>
+
+                  <button
+                    type="button"
+                    title="Privacy Blur"
+                    onClick={handleToggleBlurToolCb}
+                    className={`w-[32px] h-[32px] rounded-[9px] flex items-center justify-center border transition-all duration-150 active:scale-[0.94] ${
+                      blurToolActive
+                        ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent-light)]'
+                        : 'border-transparent text-[#8E929B] hover:bg-white/[0.06] hover:text-white'
+                    }`}
+                  >
+                    <Lock className="w-4 h-4" strokeWidth={1.75} />
+                  </button>
+
+                  <button
+                    type="button"
+                    title="Spotlight Focus"
+                    onClick={handleToggleSpotlightToolCb}
+                    className={`w-[32px] h-[32px] rounded-[9px] flex items-center justify-center border transition-all duration-150 active:scale-[0.94] ${
+                      spotlightToolActive
+                        ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent-light)]'
+                        : 'border-transparent text-[#8E929B] hover:bg-white/[0.06] hover:text-white'
+                    }`}
+                  >
+                    <Sun className="w-4 h-4" strokeWidth={1.75} />
+                  </button>
+
+                  <div className="w-5 h-px bg-white/[0.08] my-0.5" />
+
+                  <button
+                    type="button"
+                    title="Add Zoom Block at Playhead"
+                    onClick={() => handleAddZoomAtPlayhead(currentTimeMsRef.current)}
+                    className="w-[32px] h-[32px] rounded-[9px] border border-transparent flex items-center justify-center text-[#8E929B] hover:bg-white/[0.06] hover:text-white transition-all duration-150 active:scale-[0.94]"
+                  >
+                    <ZoomIn className="w-4 h-4" strokeWidth={1.75} />
+                  </button>
+                </>
+              )}
+
+              <button
+                type="button"
+                title={
+                  hasWebcam
+                    ? settings.webcamEnabled
+                      ? 'Hide Webcam Bubble'
+                      : 'Show Webcam Bubble'
+                    : 'Open Camera Inspector'
+                }
+                onClick={() => {
+                  if (hasWebcam) {
+                    setSettings({ ...settingsRef.current, webcamEnabled: !settingsRef.current.webcamEnabled })
+                  } else {
+                    setInspectorOpen(true)
+                    setFocusTabRequest((prev) => ({ tab: 'camera', nonce: (prev?.nonce ?? 0) + 1 }))
+                  }
+                }}
+                className={`w-[32px] h-[32px] rounded-[9px] flex items-center justify-center border transition-all duration-150 active:scale-[0.94] ${
+                  hasWebcam && settings.webcamEnabled
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent-light)]'
+                    : 'border-transparent text-[#8E929B] hover:bg-white/[0.06] hover:text-white'
+                }`}
+              >
+                <Video className="w-4 h-4" strokeWidth={1.75} />
+              </button>
+
+              <button
+                type="button"
+                title={inspectorOpen ? 'Hide Inspector Sidebar' : 'Show Inspector Sidebar'}
+                onClick={() => setInspectorOpen((v) => !v)}
+                className={`w-[32px] h-[32px] rounded-[9px] flex items-center justify-center border transition-all duration-150 active:scale-[0.94] ${
+                  inspectorOpen
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent-light)]'
+                    : 'border-transparent text-[#8E929B] hover:bg-white/[0.06] hover:text-white'
+                }`}
+              >
+                <Layers className="w-4 h-4" strokeWidth={1.75} />
+              </button>
+            </div>
+
+            {/* Video Preview Stage with Generous Breathing Room */}
+            <div className="theme-stage-backdrop flex-1 h-full flex flex-col min-w-0 min-h-0 px-6 py-5 gap-3 relative">
+              {blurToolActive && (
+                <div className="theme-stage-capsule h-8 self-center flex items-center justify-between gap-3 px-3 text-[12px] text-[#F4F4F5] shrink-0 animate-fade-in">
+                  <span>
+                    <strong className="font-semibold text-white">Privacy Blur:</strong> Drag over sensitive areas
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setBlurToolActive(false)}
+                    className="btn-studio-primary h-[22px] px-2.5 text-[11.5px]"
+                  >
+                    Done
+                    <kbd className="kbd-cap ml-1 !bg-[#090A0C]/15 !border-[#090A0C]/25 !text-[#090A0C]">Esc</kbd>
                   </button>
                 </div>
-              </div>
-            )}
+              )}
 
-            {/* Dynamic Aspect-Ratio Canvas Viewport */}
-            <div className="flex-1 min-h-0 flex items-center justify-center overflow-hidden">
-              {loading ? (
-                <div className="flex flex-col items-center gap-3 text-[#EBEBF5]/55">
-                  <svg className="w-7 h-7 animate-spin text-[#2580FF]" fill="none" stroke="currentColor" strokeWidth={1.75} viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                  </svg>
-                  <span className="text-xs">Loading studio session…</span>
+              {spotlightToolActive && (
+                <div className="theme-stage-capsule h-8 self-center flex items-center justify-between gap-3 px-3 text-[12px] text-[#F4F4F5] shrink-0 animate-fade-in">
+                  <span>
+                    <strong className="font-semibold text-white">Spotlight Focus:</strong> Drag a bright cutout over any area
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSpotlightToolActive(false)}
+                    className="btn-studio-primary h-[22px] px-2.5 text-[11.5px]"
+                  >
+                    Done
+                    <kbd className="kbd-cap ml-1 !bg-[#090A0C]/15 !border-[#090A0C]/25 !text-[#090A0C]">Esc</kbd>
+                  </button>
                 </div>
-              ) : loadError ? (
-                <div className="apple-inset-group p-5 border-[#FF453A]/35 text-center max-w-md">
-                  <p className="text-sm font-semibold text-[#FF453A]">Could not load recording</p>
-                  <p className="text-xs text-[#EBEBF5]/55 mt-1">{loadError}</p>
-                </div>
-              ) : stageMode === 'crop' ? (
-                <VideoCropOverlay
-                  sourceVideo={videoRef.current}
-                  videoDims={videoDims}
-                  crop={draftCrop}
-                  currentTimeMs={currentTimeMs}
-                  onChangeCrop={setDraftCrop}
-                  onReset={() => setDraftCrop({ ...DEFAULT_SOURCE_CROP })}
-                  onCancel={cancelCropMode}
-                  onDone={commitCropMode}
-                />
-              ) : (
-                <div className="relative w-full h-full flex items-center justify-center">
-                  <canvas
-                    ref={canvasRef}
-                    width={canvasDims.width}
-                    height={canvasDims.height}
-                    onClick={() => {
-                      if (canvasClickBlockedRef.current) {
-                        canvasClickBlockedRef.current = false
-                        return
-                      }
-                      if (!isDrawingMode) handleTogglePlay()
-                    }}
-                    onDoubleClick={handleCanvasDoubleClick}
-                    onPointerDown={handleCanvasPointerDown}
-                    onPointerMove={handleCanvasPointerMove}
-                    onPointerUp={handleCanvasPointerUp}
-                    onPointerCancel={handleCanvasPointerUp}
-                    onPointerLeave={() => {
-                      if (hoveringWebcamBubble) setHoveringWebcamBubble(false)
-                    }}
-                    style={{
-                      aspectRatio: `${canvasDims.width} / ${canvasDims.height}`,
-                    }}
-                    className={`max-w-full max-h-full w-auto h-auto object-contain rounded-xl shadow-2xl shadow-black/90 border border-white/[0.08] bg-black ${
-                      isDrawingMode
-                        ? 'cursor-crosshair ring-2 ring-[#2580FF]/70'
-                        : isDraggingWebcam
-                        ? 'cursor-grabbing'
-                        : hoveringWebcamBubble
-                        ? 'cursor-grab'
-                        : 'cursor-pointer'
-                    }`}
-                  />
-                  {inlineBadgeEdit && (
+              )}
+
+              {calloutToolKind && (
+                <div className="theme-stage-capsule min-h-[34px] self-center flex items-center justify-between gap-2.5 px-3 py-1 text-[12px] text-[#F4F4F5] shrink-0 flex-wrap animate-fade-in">
+                  <span>
+                    <strong className="font-semibold text-white">
+                      {calloutToolKind === 'arrow'
+                        ? 'Arrow Callout: Drag from tail to target'
+                        : calloutToolKind === 'ring'
+                        ? 'Highlight Ring: Click target area'
+                        : 'Text Badge: Click anchor point'}
+                    </strong>{' '}
+                    <span className="font-mono text-[#8E929B]">(3s)</span>
+                  </span>
+                  <div className="flex items-center gap-2">
                     <input
-                      autoFocus
                       type="text"
-                      maxLength={32}
-                      value={inlineBadgeEdit.text}
-                      onChange={(e) =>
-                        setInlineBadgeEdit((prev) =>
-                          prev ? { ...prev, text: e.target.value } : null
-                        )
-                      }
-                      onBlur={() => {
-                        setCallouts((prev) =>
-                          prev.map((c) =>
-                            c.id === inlineBadgeEdit.id ? { ...c, text: inlineBadgeEdit.text } : c
-                          )
-                        )
-                        setInlineBadgeEdit(null)
+                      value={calloutText}
+                      maxLength={28}
+                      onChange={(e) => setCalloutText(e.target.value)}
+                      placeholder="Optional label…"
+                      className="mac-input !h-[24px] px-2 text-[11.5px] w-32"
+                    />
+                    <div className="flex items-center gap-1">
+                      {CALLOUT_COLOR_PRESETS.map((col) => (
+                        <button
+                          type="button"
+                          key={col}
+                          onClick={() => setCalloutColor(col)}
+                          className={`w-3.5 h-3.5 rounded-full border transition-transform ${
+                            calloutColor === col ? 'border-white scale-110 ring-1 ring-white/80' : 'border-white/25'
+                          }`}
+                          style={{ backgroundColor: col }}
+                        />
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCalloutToolKind(null)}
+                      className="btn-studio-primary h-[22px] px-2.5 text-[11.5px]"
+                    >
+                      Done
+                      <kbd className="kbd-cap ml-1 !bg-[#090A0C]/15 !border-[#090A0C]/25 !text-[#090A0C]">Esc</kbd>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Dynamic Aspect-Ratio Canvas Viewport */}
+              <div className="flex-1 min-h-0 flex items-center justify-center overflow-hidden p-1">
+                {loading ? (
+                  <div className="flex flex-col items-center gap-3 text-[#8E929B]">
+                    <svg className="w-6 h-6 animate-spin text-white/75" fill="none" stroke="currentColor" strokeWidth={1.75} viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                    </svg>
+                    <span className="text-[12.5px] font-mono">Loading studio session…</span>
+                  </div>
+                ) : loadError ? (
+                  <div className="apple-inset-group p-5 border-[#EF4444]/35 text-center max-w-md">
+                    <p className="text-[13px] font-semibold text-[#EF4444]">Could not load recording</p>
+                    <p className="text-[12px] text-[#8E929B] mt-1">{loadError}</p>
+                  </div>
+                ) : stageMode === 'crop' ? (
+                  <VideoCropOverlay
+                    sourceVideo={videoRef.current}
+                    videoDims={videoDims}
+                    crop={draftCrop}
+                    currentTimeMs={currentTimeMs}
+                    onChangeCrop={setDraftCrop}
+                    onReset={() => setDraftCrop({ ...DEFAULT_SOURCE_CROP })}
+                    onCancel={cancelCropMode}
+                    onDone={commitCropMode}
+                  />
+                ) : (
+                  <div className="relative w-full h-full flex items-center justify-center">
+                    <canvas
+                      ref={canvasRef}
+                      width={canvasDims.width}
+                      height={canvasDims.height}
+                      onClick={() => {
+                        if (canvasClickBlockedRef.current) {
+                          canvasClickBlockedRef.current = false
+                          return
+                        }
+                        if (!isDrawingMode) handleTogglePlay()
                       }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
+                      onDoubleClick={handleCanvasDoubleClick}
+                      onPointerDown={handleCanvasPointerDown}
+                      onPointerMove={handleCanvasPointerMove}
+                      onPointerUp={handleCanvasPointerUp}
+                      onPointerCancel={handleCanvasPointerUp}
+                      onPointerLeave={() => {
+                        if (hoveringWebcamBubble) setHoveringWebcamBubble(false)
+                      }}
+                      style={{
+                        aspectRatio: `${canvasDims.width} / ${canvasDims.height}`,
+                      }}
+                      className={`theme-canvas-frame max-w-full max-h-full w-auto h-auto object-contain rounded-[10px] bg-black ${
+                        isDrawingMode
+                          ? 'cursor-crosshair ring-1 ring-white/75'
+                          : isDraggingWebcam
+                          ? 'cursor-grabbing'
+                          : hoveringWebcamBubble
+                          ? 'cursor-grab'
+                          : 'cursor-pointer'
+                      }`}
+                    />
+                    {inlineBadgeEdit && (
+                      <input
+                        autoFocus
+                        type="text"
+                        maxLength={32}
+                        value={inlineBadgeEdit.text}
+                        onChange={(e) =>
+                          setInlineBadgeEdit((prev) =>
+                            prev ? { ...prev, text: e.target.value } : null
+                          )
+                        }
+                        onBlur={() => {
                           setCallouts((prev) =>
                             prev.map((c) =>
-                              c.id === inlineBadgeEdit.id
-                                ? { ...c, text: inlineBadgeEdit.text }
-                                : c
+                              c.id === inlineBadgeEdit.id ? { ...c, text: inlineBadgeEdit.text } : c
                             )
                           )
                           setInlineBadgeEdit(null)
-                        } else if (e.key === 'Escape') {
-                          setInlineBadgeEdit(null)
-                        }
-                      }}
-                      style={{
-                        left: `${inlineBadgeEdit.leftPct}%`,
-                        top: `${inlineBadgeEdit.topPct}%`,
-                      }}
-                      className="absolute -translate-x-1/2 -translate-y-1/2 z-30 px-3 py-1 rounded-xl bg-[#0D0D0F]/95 border-2 border-[#2580FF] text-xs font-semibold text-white shadow-2xl w-44 text-center focus:outline-none"
-                    />
-                  )}
-                </div>
-              )}
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            setCallouts((prev) =>
+                              prev.map((c) =>
+                                c.id === inlineBadgeEdit.id
+                                  ? { ...c, text: inlineBadgeEdit.text }
+                                  : c
+                              )
+                            )
+                            setInlineBadgeEdit(null)
+                          } else if (e.key === 'Escape') {
+                            setInlineBadgeEdit(null)
+                          }
+                        }}
+                        style={{
+                          left: `${inlineBadgeEdit.leftPct}%`,
+                          top: `${inlineBadgeEdit.topPct}%`,
+                        }}
+                        className="mac-input absolute -translate-x-1/2 -translate-y-1/2 z-30 px-2.5 border-2 !border-white/80 text-[12px] font-semibold shadow-2xl w-44 text-center"
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
           <TimelineScrubber
             performanceMode={performanceMode}
+            videoUrl={loadedVideoUrl}
+            videoClipTitle={projectTitle}
             isPlaying={isPlaying}
             currentTimeMs={currentTimeMs}
             durationMs={totalTimelineDurationMs}
@@ -6284,6 +6418,7 @@ export default function EditorView({
             selectedOverlay={selectedOverlay}
             onSelectOverlay={setSelectedOverlay}
             onUpdateOverlayTiming={handleUpdateOverlayTiming}
+            onDuplicateOverlay={handleDuplicateOverlay}
             onDeleteOverlay={handleDeleteOverlay}
             autoDetectingBlurId={autoDetectingBlurId}
             autoDetectProgressPct={autoDetectProgressPct}
@@ -6305,6 +6440,7 @@ export default function EditorView({
             onCutClip={handleCutClip}
             onRestoreClip={handleRestoreClip}
             onUpdateZoomSegment={handleUpdateZoomSegment}
+            onDuplicateZoomSegment={handleDuplicateZoomSegment}
             onDeleteZoomSegment={handleDeleteZoomSegment}
             onAddZoomAtPlayhead={handleAddZoomAtPlayhead}
             onClearEdits={handleClearEdits}
@@ -6318,176 +6454,290 @@ export default function EditorView({
             calloutCount={callouts.length}
           />
         </div>
+
+        {/* Right Pane: Native AppKit Inspector Sidebar */}
+        {inspectorOpen && (
+          <EditorSidebar
+            settings={settings}
+            performanceMode={performanceMode}
+            onChange={setSettings}
+            clickCount={clicks.length}
+            segmentCount={segments.length}
+            keystrokeCount={keystrokes.length}
+            hasWebcam={hasWebcam}
+            nativeCursorHidden={telemetry?.nativeCursorHidden ?? false}
+            onRegenerateSmartZooms={handleRegenerateSmartZooms}
+            onSelectWebcamPreset={handleSelectWebcamPreset}
+            fullCamCount={fullCamSegments.length}
+            onAddFullCamAtPlayhead={handleSidebarAddFullCam}
+            blurRegions={blurRegions}
+            onUpdateBlur={handleUpdateBlurRegion}
+            onRemoveBlur={handleRemoveBlurRegion}
+            onClearBlurs={handleClearBlurRegions}
+            spotlightRegions={spotlightRegions}
+            onUpdateSpotlight={handleUpdateSpotlightRegion}
+            onRemoveSpotlight={handleRemoveSpotlightRegion}
+            onClearSpotlights={handleClearSpotlightRegions}
+            spotlightToolActive={spotlightToolActive}
+            onToggleSpotlightTool={handleToggleSpotlightToolCb}
+            musicConfig={musicConfig}
+            musicLoading={musicLoading}
+            onSelectBuiltInMusic={handleSelectBuiltInMusic}
+            onImportMusicFile={handleImportMusicFile}
+            onUpdateMusicConfig={handleUpdateMusicFromSidebar}
+            onRemoveMusic={handleRemoveMusic}
+            callouts={callouts}
+            onUpdateCallout={handleUpdateCalloutItem}
+            onRemoveCallout={handleRemoveCalloutItem}
+            onClearCallouts={handleClearCalloutsAll}
+            liveAnnotations={liveAnnotations}
+            onUpdateLiveAnnotation={handleUpdateLiveAnnItem}
+            onRemoveLiveAnnotation={handleRemoveLiveAnnItem}
+            selectedOverlay={selectedOverlay}
+            onSelectOverlay={setSelectedOverlay}
+            onDuplicateOverlay={handleDuplicateOverlay}
+            captions={captions}
+            selectedCaptionId={selectedCaptionId}
+            onSelectCaption={setSelectedCaptionId}
+            onUpdateCaption={handleUpdateCaption}
+            onDeleteCaption={handleDeleteCaption}
+            onClearCaptions={handleClearCaptionsAll}
+            onSeekToMs={handleSeek}
+            onAutoTranscribe={handleAutoTranscribe}
+            transcribing={transcribing}
+            transcribeProgress={transcribeProgress}
+            transcribeStatus={transcribeStatus}
+            onImportSrt={handleImportSrt}
+            onSyncPastedScript={handleSyncPastedScript}
+            showMobileSafeZone={showMobileSafeZone}
+            onToggleMobileSafeZone={handleToggleMobileSafeZoneCb}
+            focusTabRequest={focusTabRequest}
+            silenceCount={detectedSilences.length}
+            silenceRemoved={silenceRemoved}
+            onToggleSilenceRemoval={handleToggleSilenceRemovalCb}
+            blurToolActive={blurToolActive}
+            onToggleBlurTool={handleToggleBlurToolCb}
+            calloutToolKind={calloutToolKind}
+            onSelectCalloutTool={handleSelectCalloutToolCb}
+            onOpenSettings={onOpenSettings}
+          />
+        )}
       </div>
 
       {/* Subtle neutral Export Cancelled toast */}
       {exportCancelledToast && exportState.status === 'idle' && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-full bg-[#1C1C1E]/95 border border-white/12 shadow-[0_12px_32px_rgba(0,0,0,0.55)] backdrop-blur-xl flex items-center gap-2 text-xs font-medium text-[#EBEBF5]/90 animate-fade-in pointer-events-none">
-          <span className="w-2 h-2 rounded-full bg-[#FF9F0A] shrink-0" />
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-[10px] bento-island bg-[#111215] border border-white/12 shadow-[0_12px_32px_rgba(0,0,0,0.55)] flex items-center gap-2 text-[12px] font-medium text-[#F4F4F6] animate-fade-in pointer-events-none">
+          <span className="w-2 h-2 rounded-full bg-[#F59E0B] shrink-0" />
           <span>Export cancelled — No file was saved</span>
         </div>
       )}
 
-      {/* macOS Export Configuration & Progress Sheet */}
+      {/* 5A Bento Export Sheet / Modal */}
       {exportState.status !== 'idle' && (
-        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 animate-backdrop-enter">
           <div
             role="dialog"
             aria-modal="true"
-            className="w-full max-w-md max-h-[90vh] overflow-y-auto glass-elevated rounded-[16px] p-6 space-y-4"
+            className="bento-island w-full max-w-[468px] max-h-[90vh] overflow-y-auto rounded-[14px] bg-[#131419] border border-white/[0.10] shadow-[0_28px_80px_rgba(0,0,0,0.78)] timeline-slim-scroll animate-modal-enter"
           >
-            {exportState.status === 'configure' ? (
+            {exportState.status === 'configure' ? (() => {
+              const effAspect: AspectRatioMode =
+                exportPreset === 'shorts-hd' ? '9:16' : settings.aspectRatio
+              const effBase = resolveCanvasDimensions(
+                effAspect,
+                videoDims,
+                settings.customWidth,
+                settings.customHeight
+              )
+              const effDims =
+                !isNormalMode && exportPreset === '4k-60' && effBase.width < 2560
+                  ? { width: effBase.width * 2, height: effBase.height * 2 }
+                  : { width: effBase.width, height: effBase.height }
+              const effFps = isNormalMode || exportPreset === '1080p-30' ? 30 : 60
+              return (
               <>
-                <div className="flex items-center justify-between gap-3 min-w-0">
-                  <div className="min-w-0">
-                    <h3 className="text-sm font-semibold text-[#F5F5F7] tracking-[-0.01em] truncate">
-                      Export MP4
-                    </h3>
-                    <p className="text-[11px] text-[#EBEBF5]/50 mt-0.5 truncate">
-                      Choose resolution, frame rate &amp; encoder
-                    </p>
+                {/* Sheet Header */}
+                <div className="px-5 py-3.5 border-b border-white/[0.08] flex items-center justify-between gap-3 min-w-0">
+                  <div className="min-w-0 flex items-center gap-2.5">
+                    <div className="min-w-0">
+                      <h3 className="text-[14px] font-semibold text-[#F4F4F5] tracking-tight truncate">
+                        Export Studio Render
+                      </h3>
+                      <p className="text-[11px] font-mono text-[#8E929B] mt-0.5 truncate">
+                        Select resolution, frame rate, and output destination
+                      </p>
+                    </div>
                   </div>
                   <button
                     type="button"
                     onClick={() => setExportState({ status: 'idle' })}
-                    aria-label="Close export modal"
-                    className="w-7 h-7 rounded-[7px] hover:bg-white/[0.08] text-[#EBEBF5]/55 hover:text-white flex items-center justify-center transition-colors shrink-0"
+                    aria-label="Close export sheet"
+                    className="mac-toolbar-btn shrink-0"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
 
-                {/* Preset Picker */}
-                <div className="grid grid-cols-2 gap-2">
-                  {(
-                    (isNormalMode
-                      ? [
-                          { id: '1080p-30', title: '1080p 30fps', sub: 'Lightweight HD · Cool CPU' },
-                          { id: 'shorts-hd', title: '9:16 Vertical', sub: '1080×1920 · 30fps' },
-                        ]
-                      : [
-                          { id: '1080p-60', title: '1080p 60fps', sub: 'Fluid Studio HD' },
-                          { id: '4k-60', title: '4K 60fps', sub: 'Ultra HD Master' },
-                          { id: 'shorts-hd', title: '9:16 Shorts HD', sub: '1080×1920 · 60fps' },
-                          { id: '1080p-30', title: '1080p 30fps', sub: 'Fastest Balanced' },
-                        ]) as Array<{ id: ExportPresetId; title: string; sub: string }>
-                  ).map((p) => {
-                    const active = exportPreset === p.id
-                    const est = estimateExportPresetMetrics(
-                      p.id,
-                      editedTimeline.editedDurationMs,
-                      !isNormalMode && useGpuExport && gpuInfo.available,
-                      isNormalMode ? 30 : undefined
-                    )
-                    return (
+                {/* Sheet Preference Body */}
+                <div className="p-5 space-y-4">
+                  {/* Quality / Resolution Presets */}
+                  <div className="space-y-1.5">
+                    <div className="text-[10.5px] font-mono uppercase tracking-[0.06em] text-[#8B8E98]">
+                      Quality &amp; Frame Rate
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(
+                        (isNormalMode
+                          ? [
+                              { id: '1080p-30', title: '1080p 30fps', sub: 'Lightweight HD · Cool CPU' },
+                              { id: 'shorts-hd', title: '9:16 Vertical', sub: '1080×1920 · 30fps' },
+                            ]
+                          : [
+                              { id: '1080p-60', title: '1080p 60fps', sub: 'Fluid Studio HD' },
+                              { id: '4k-60', title: '4K 60fps', sub: 'Ultra HD Master' },
+                              { id: 'shorts-hd', title: '9:16 Shorts HD', sub: '1080×1920 · 60fps' },
+                              { id: '1080p-30', title: '1080p 30fps', sub: 'Fastest Balanced' },
+                            ]) as Array<{ id: ExportPresetId; title: string; sub: string }>
+                      ).map((p) => {
+                        const active = exportPreset === p.id
+                        const est = estimateExportPresetMetrics(
+                          p.id,
+                          editedTimeline.editedDurationMs,
+                          !isNormalMode && useGpuExport && gpuInfo.available,
+                          isNormalMode ? 30 : undefined
+                        )
+                        return (
+                          <button
+                            type="button"
+                            key={p.id}
+                            onClick={() => setExportPreset(p.id)}
+                            className={`p-2.5 rounded-[10px] border text-left transition-all duration-150 active:scale-[0.98] ${
+                              active
+                                ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] ring-1 ring-[var(--accent-border)] text-[#F4F4F5]'
+                                : 'bg-[#171920] border-white/[0.08] text-[#F4F4F5]/85 hover:bg-[#242731]'
+                            }`}
+                          >
+                            <div className="text-[12.5px] font-semibold">{p.title}</div>
+                            <div className="text-[11px] text-[#8E929B] mt-0.5">{p.sub}</div>
+                            <div
+                              className={`text-[10.5px] font-mono tabular-nums mt-1 ${
+                                active ? 'text-[#D4D4D8]' : 'text-[#8E929B]'
+                              }`}
+                            >
+                              {est.sizeText} · {est.timeText}
+                            </div>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Recessed Monospace Output Summary Strip */}
+                  <div className="bg-[#0B0C0F] border border-white/[0.08] rounded-[10px] px-3.5 py-2.5 grid grid-cols-3 gap-2">
+                    <div>
+                      <div className="text-[10px] font-mono uppercase tracking-[0.05em] text-[#8B8E98]">Resolution</div>
+                      <div className="text-[12.5px] font-mono tabular-nums font-semibold text-[#F4F4F6] mt-0.5">
+                        {effDims.width}×{effDims.height}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] font-mono uppercase tracking-[0.05em] text-[#8B8E98]">Frame Rate</div>
+                      <div className="text-[12.5px] font-mono tabular-nums font-semibold text-[#F4F4F6] mt-0.5">
+                        {effFps} FPS
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] font-mono uppercase tracking-[0.05em] text-[#8B8E98]">Format</div>
+                      <div className="text-[12.5px] font-mono tabular-nums font-semibold text-[#F4F4F5] mt-0.5">
+                        MP4 · H.264
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Grouped Preference Rows */}
+                  <div className="bg-[#15171B] border border-white/[0.08] rounded-[12px] divide-y divide-white/[0.07]">
+                    {!isNormalMode && (
+                      <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                        <div className="min-w-0">
+                          <div className="text-[13px] font-medium text-[#F4F4F6] flex items-center gap-2">
+                            <span>Hardware Acceleration</span>
+                            <span
+                              className={`text-[10.5px] font-mono px-1.5 py-px rounded-[5px] ${
+                                gpuInfo.available
+                                  ? 'bg-[#34D399]/14 text-[#34D399] border border-[#34D399]/30'
+                                  : 'bg-white/[0.07] text-[#8E929B]'
+                              }`}
+                            >
+                              {gpuInfo.label}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#8B8E98] mt-0.5">
+                            {gpuInfo.available
+                              ? `Uses ${gpuInfo.label} hardware H.264 encoder`
+                              : 'No supported GPU encoder detected — using CPU (x264)'}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={useGpuExport && gpuInfo.available}
+                          disabled={!gpuInfo.available}
+                          onClick={() => setUseGpuExport((v) => !v)}
+                          className={`toggle ${
+                            !gpuInfo.available ? 'opacity-45 cursor-not-allowed' : ''
+                          }`}
+                        >
+                          <span
+                            className={`toggle-thumb ${
+                              useGpuExport && gpuInfo.available ? 'translate-x-4' : 'translate-x-0'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between gap-2.5 px-3.5 py-2.5">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[10.5px] font-mono uppercase tracking-[0.05em] text-[#8B8E98]">Save to</div>
+                        <div
+                          title={exportOutputDir || fallbackExportDir}
+                          className="text-[12px] font-mono text-[#F4F4F6] truncate mt-0.5"
+                        >
+                          {exportOutputDir || fallbackExportDir || 'Resolving folder…'}
+                        </div>
+                      </div>
                       <button
                         type="button"
-                        key={p.id}
-                        onClick={() => setExportPreset(p.id)}
-                        className={`p-3 rounded-[10px] border text-left active:scale-[0.98] transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
-                          active
-                            ? 'bg-[#2580FF]/15 border-[#2580FF] text-white'
-                            : 'bg-[#1C1C1E] border-white/[0.07] text-[#EBEBF5]/85 hover:border-white/20'
-                        }`}
+                        onClick={handleSelectExportFolder}
+                        className="btn-studio-secondary shrink-0 h-[28px] px-2.5 text-[12px]"
                       >
-                        <div className="text-[12px] font-semibold">{p.title}</div>
-                        <div className="text-[11px] text-[#EBEBF5]/45 mt-0.5">{p.sub}</div>
-                        <div
-                          className={`text-[10px] font-mono tabular-nums mt-1.5 ${
-                            active ? 'text-[#93C5FD]/85' : 'text-[#EBEBF5]/40'
-                          }`}
-                        >
-                          {est.sizeText} · {est.timeText}
-                        </div>
+                        Change…
                       </button>
-                    )
-                  })}
-                </div>
-
-                {/* Hardware Acceleration Toggle (Advanced Mode only) */}
-                {!isNormalMode && (
-                  <div className="flex items-center justify-between apple-inset-group px-3.5 py-2.5">
-                    <div>
-                      <div className="text-[12px] font-medium text-[#F5F5F7] flex items-center gap-2">
-                        Hardware Acceleration
-                        <span
-                          className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
-                            gpuInfo.available
-                              ? 'bg-[#30D158]/15 text-[#30D158]'
-                              : 'bg-[#2C2C2E] text-[#EBEBF5]/60'
-                          }`}
-                        >
-                          {gpuInfo.label}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-[#EBEBF5]/45 mt-0.5">
-                        {gpuInfo.available
-                          ? `Uses ${gpuInfo.label} hardware H.264 encoder`
-                          : 'No supported GPU encoder detected — using CPU (x264)'}
-                      </p>
-                    </div>
-                    <button
-                      role="switch"
-                      aria-checked={useGpuExport && gpuInfo.available}
-                      disabled={!gpuInfo.available}
-                      onClick={() => setUseGpuExport((v) => !v)}
-                      className={`toggle focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
-                        !gpuInfo.available
-                          ? 'bg-[#2C2C2E] opacity-45 cursor-not-allowed'
-                          : useGpuExport
-                          ? 'bg-[#2580FF]'
-                          : 'bg-[#3A3A3C]'
-                      }`}
-                    >
-                      <span
-                        className={`toggle-thumb ${
-                          useGpuExport && gpuInfo.available ? 'translate-x-4' : 'translate-x-0'
-                        }`}
-                      />
-                    </button>
-                  </div>
-                )}
-
-                {/* Export Folder Location ("Save to" + Change...) */}
-                <div className="flex items-center justify-between gap-2.5 apple-inset-group px-3.5 py-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[10.5px] font-medium uppercase tracking-wider text-[#EBEBF5]/45">
-                      Save to
-                    </div>
-                    <div
-                      title={exportOutputDir || fallbackExportDir}
-                      className="text-[11.5px] font-mono text-[#EBEBF5]/85 truncate mt-0.5"
-                    >
-                      {exportOutputDir || fallbackExportDir || 'Resolving folder…'}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleSelectExportFolder}
-                    className="shrink-0 px-2.5 py-1 rounded-[7px] text-[11px] font-medium bg-[#2C2C2E] hover:bg-[#3A3A3C] text-[#F5F5F7] border border-white/[0.08] active:scale-[0.98] transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
-                  >
-                    Change…
-                  </button>
                 </div>
 
-                <div className="flex items-center justify-end gap-2 pt-1">
+                {/* Bottom-Right Sheet Footer */}
+                <div className="px-5 py-3 border-t border-white/[0.08] bg-[#0D0E11] flex items-center justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setExportState({ status: 'idle' })}
-                    className="px-3.5 py-1.5 rounded-[8px] text-xs font-medium text-[#EBEBF5]/75 hover:text-white bg-[#2C2C2E] hover:bg-[#3A3A3C] active:scale-[0.98] transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
+                    className="btn-studio-secondary h-[30px] px-3.5 text-[12.5px]"
                   >
                     Cancel
                   </button>
                   <button
                     type="button"
                     onClick={handleStartExport}
-                    className="px-4 py-1.5 rounded-[8px] bg-[#2580FF] hover:bg-[#3A8EFF] active:scale-[0.98] text-white text-xs font-semibold shadow-sm transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
+                    className="btn-studio-primary h-[30px] px-4 text-[12.5px] font-semibold"
                   >
-                    Start Export
+                    <Download className="w-3.5 h-3.5" strokeWidth={2} />
+                    <span>Export</span>
                   </button>
                 </div>
               </>
-            ) : exportState.status === 'rendering' || exportState.status === 'finalizing' ? (() => {
+              )
+            })() : exportState.status === 'rendering' || exportState.status === 'finalizing' ? (() => {
               let etaText = ''
               if (
                 exportState.status === 'rendering' &&
@@ -6507,113 +6757,115 @@ export default function EditorView({
               }
               return (
                 <>
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold text-[#F5F5F7]">
-                      {exportState.status === 'finalizing'
-                        ? 'Finalizing MP4 Container…'
-                        : 'Exporting Video…'}
-                    </h3>
-                    <div className="flex items-center gap-2.5 shrink-0">
-                      <span className="text-[11px] font-mono tabular-nums text-[#EBEBF5]/55">
-                        Elapsed {formatElapsedClock(exportElapsedSec)}
-                        {etaText ? ` · ${etaText}` : ''}
-                      </span>
-                      <span className="text-xs font-mono tabular-nums text-[#2580FF] font-semibold">
-                        {exportState.pct}%
-                      </span>
+                  <div className="p-5 space-y-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-[14px] font-semibold text-[#F4F4F6]">
+                        {exportState.status === 'finalizing'
+                          ? 'Finalizing MP4 Container…'
+                          : 'Exporting Movie…'}
+                      </h3>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-[11.5px] font-mono tabular-nums text-[#8B8E98]">
+                          {formatElapsedClock(exportElapsedSec)}
+                          {etaText ? ` · ${etaText}` : ''}
+                        </span>
+                        <span className="text-[12.5px] font-mono tabular-nums text-[#F4F4F5] font-bold">
+                          {exportState.pct}%
+                        </span>
+                      </div>
                     </div>
-                  </div>
 
-                  <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-[#2580FF] transition-all duration-150 rounded-full"
-                      style={{ width: `${exportState.pct}%` }}
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between text-[11px] text-[#EBEBF5]/55">
-                    <span className="tabular-nums">
-                      {exportState.status === 'rendering'
-                        ? `Frame ${exportState.frame} of ${exportState.totalFrames}`
-                        : 'Muxing synchronized audio…'}
-                    </span>
-                    <span className="font-mono tabular-nums">{exportState.label}</span>
-                  </div>
-
-                  {exportOutputDir && (
-                    <div
-                      title={exportOutputDir}
-                      className="flex items-center gap-1.5 text-[10.5px] text-[#EBEBF5]/50 bg-[#0D0D0F]/70 px-2.5 py-1.5 rounded-[8px] border border-white/[0.06] min-w-0"
-                    >
-                      <span className="shrink-0 text-[#EBEBF5]/40">Save to:</span>
-                      <span className="font-mono truncate text-[#EBEBF5]/75">{exportOutputDir}</span>
+                    <div className="w-full h-2 bg-white/10 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-[var(--accent)] export-progress-shimmer transition-all duration-150 rounded-full"
+                        style={{ width: `${exportState.pct}%` }}
+                      />
                     </div>
-                  )}
 
-                  {confirmingCancelExport ? (
-                    <div className="flex items-center justify-end gap-2 pt-1 animate-fade-in">
-                      <span className="text-[11px] font-medium text-[#EBEBF5]/70 mr-1">
-                        Cancel export?
+                    <div className="flex items-center justify-between text-[11.5px] text-[#8B8E98]">
+                      <span className="font-mono tabular-nums">
+                        {exportState.status === 'rendering'
+                          ? `Frame ${exportState.frame} of ${exportState.totalFrames}`
+                          : 'Muxing synchronized audio…'}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmingCancelExport(false)}
-                        className="px-3 py-1.5 rounded-[8px] text-xs font-medium text-[#EBEBF5]/85 hover:text-white bg-[#2C2C2E] hover:bg-[#3A3A3C] active:scale-[0.98] transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
+                      <span className="font-mono tabular-nums">{exportState.label}</span>
+                    </div>
+
+                    {exportOutputDir && (
+                      <div
+                        title={exportOutputDir}
+                        className="flex items-center gap-1.5 text-[11px] text-[#8B8E98] bg-[#0B0C0F] px-2.5 py-1.5 rounded-[8px] border border-white/[0.08] min-w-0"
                       >
-                        Keep Exporting
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setConfirmingCancelExport(false)
-                          handleCancelExport()
-                        }}
-                        className="px-3 py-1.5 rounded-[8px] text-xs font-semibold text-[#FF453A] hover:text-white bg-[#FF453A]/15 hover:bg-[#FF453A] border border-[#FF453A]/35 active:scale-[0.98] transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
-                      >
-                        Yes, Cancel
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="flex justify-end pt-1">
+                        <span className="shrink-0">Save to:</span>
+                        <span className="font-mono truncate text-[#F4F4F6]">{exportOutputDir}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="px-5 py-3 border-t border-white/[0.08] bg-[#0D0E11] flex items-center justify-end gap-2">
+                    {confirmingCancelExport ? (
+                      <>
+                        <span className="text-[12px] font-medium text-[#F4F4F6]/75 mr-1">
+                          Cancel export?
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmingCancelExport(false)}
+                          className="btn-studio-secondary h-[28px] px-3 text-[12.5px]"
+                        >
+                          Keep Exporting
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmingCancelExport(false)
+                            handleCancelExport()
+                          }}
+                          className="keep-white-text h-[28px] px-3 rounded-[8px] text-[12.5px] font-medium text-white bg-[#FF3B4E] hover:brightness-110 transition-all"
+                        >
+                          Yes, Cancel
+                        </button>
+                      </>
+                    ) : (
                       <button
                         type="button"
                         onClick={() => setConfirmingCancelExport(true)}
-                        className="px-3.5 py-1.5 rounded-[8px] text-xs font-medium text-[#EBEBF5]/75 hover:text-white bg-[#2C2C2E] hover:bg-[#3A3A3C] active:scale-[0.98] transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
+                        className="btn-studio-secondary h-[28px] px-3.5 text-[12.5px]"
                       >
                         Cancel
                       </button>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </>
               )
             })() : exportState.status === 'done' ? (
               <>
-                <div className="flex items-start gap-3">
-                  <div className="w-9 h-9 rounded-[10px] bg-[#30D158]/15 text-[#30D158] flex items-center justify-center shrink-0">
+                <div className="p-5 flex items-start gap-3">
+                  <div className="animate-check-spring w-9 h-9 rounded-[10px] bg-[#10B981]/16 border border-[#34D399]/40 text-[#34D399] flex items-center justify-center shrink-0">
                     <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2.25} viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
                     </svg>
                   </div>
                   <div className="min-w-0 flex-1">
-                    <h3 className="text-sm font-semibold text-[#30D158]">Export Complete</h3>
-                    <p className="text-[11px] text-[#EBEBF5]/55 mt-1 break-all font-mono">
+                    <h3 className="text-[14px] font-semibold text-[#F4F4F5]">Export Complete</h3>
+                    <p className="text-[11.5px] text-[#8B8E98] mt-1 break-all font-mono">
                       {exportState.outputPath}
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-end gap-2 pt-2">
+                <div className="px-5 py-3 border-t border-white/[0.08] bg-[#0D0E11] flex items-center justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setExportState({ status: 'idle' })}
-                    className="px-3.5 py-1.5 rounded-[8px] text-xs font-medium text-[#EBEBF5]/75 hover:text-white bg-[#2C2C2E] hover:bg-[#3A3A3C] transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
+                    className="btn-studio-secondary h-[28px] px-3.5 text-[12.5px]"
                   >
                     Done
                   </button>
                   <button
                     type="button"
                     onClick={() => window.electronAPI.openInFolder(exportState.outputPath)}
-                    className="px-3.5 py-1.5 rounded-[8px] bg-[#2580FF] hover:bg-[#3A8EFF] text-white text-xs font-semibold flex items-center gap-1.5 transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
+                    className="btn-studio-primary h-[28px] px-3.5 text-[12.5px]"
                   >
                     <FolderOpen className="w-3.5 h-3.5" />
                     Open Folder
@@ -6622,17 +6874,17 @@ export default function EditorView({
               </>
             ) : (
               <>
-                <div>
-                  <h3 className="text-sm font-semibold text-[#FF453A]">Export Failed</h3>
-                  <p className="text-xs text-[#EBEBF5]/75 mt-1.5 break-words font-mono bg-[#0D0D0F] p-2.5 rounded-[8px] border border-white/[0.08] max-h-32 overflow-y-auto">
+                <div className="p-5">
+                  <h3 className="text-[14px] font-semibold text-[#EF4444]">Export Failed</h3>
+                  <p className="text-[12px] text-[#F4F4F6]/80 mt-2 break-words font-mono bg-[#0B0C0F] p-2.5 rounded-[8px] border border-white/[0.08] max-h-32 overflow-y-auto">
                     {exportState.message}
                   </p>
                 </div>
-                <div className="flex justify-end">
+                <div className="px-5 py-3 border-t border-white/[0.08] bg-[#0D0E11] flex justify-end">
                   <button
                     type="button"
                     onClick={() => setExportState({ status: 'idle' })}
-                    className="px-3.5 py-1.5 rounded-[8px] bg-[#2C2C2E] hover:bg-[#3A3A3C] text-white text-xs font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
+                    className="btn-studio-secondary h-[28px] px-3.5 text-[12.5px]"
                   >
                     Dismiss
                   </button>

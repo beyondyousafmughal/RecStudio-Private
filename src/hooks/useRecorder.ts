@@ -33,6 +33,7 @@ export function useRecorder(options?: { fromDock?: boolean }) {
   const [markerCount, setMarkerCount] = useState(0)
   const [isFullCam, setIsFullCam] = useState(false)
   const [webcamActive, setWebcamActive] = useState(false)
+  const [webcamStream, setWebcamStream] = useState<MediaStream | null>(null)
   const [micActive, setMicActive] = useState(false)
   const [micLevels, setMicLevels] = useState<number[]>(DEFAULT_LEVELS)
   const [warning, setWarning] = useState<string | null>(null)
@@ -40,6 +41,13 @@ export function useRecorder(options?: { fromDock?: boolean }) {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
   const camRecorderRef = useRef<MediaRecorder | null>(null)
   const extraStreamsRef = useRef<MediaStream[]>([])
+  const webcamStreamRef = useRef<MediaStream | null>(null)
+  const hudCamVideoRef = useRef<HTMLVideoElement | null>(null)
+  const hudCamCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const lastHudCamFrameRef = useRef<string | null>(null)
+  const hudHiddenRef = useRef(false)
+  const hudFrameTickRef = useRef(0)
+  const isNormalModeRef = useRef(false)
   const audioCtxRef = useRef<AudioContext | null>(null)
   const analyserRef = useRef<AnalyserNode | null>(null)
   const cropTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -98,6 +106,20 @@ export function useRecorder(options?: { fromDock?: boolean }) {
       }
       cropVideoRef.current = null
     }
+    if (hudCamVideoRef.current) {
+      try {
+        hudCamVideoRef.current.pause()
+        hudCamVideoRef.current.srcObject = null
+      } catch {
+        // ignore
+      }
+      hudCamVideoRef.current = null
+    }
+    hudCamCanvasRef.current = null
+    lastHudCamFrameRef.current = null
+    hudFrameTickRef.current = 0
+    webcamStreamRef.current = null
+    setWebcamStream(null)
     for (const s of extraStreamsRef.current) {
       s.getTracks().forEach((t) => {
         try {
@@ -143,6 +165,30 @@ export function useRecorder(options?: { fromDock?: boolean }) {
       setMicLevels(levels)
       return
     }
+    let nextWebcamFrame: string | null = null
+    if (webcamActiveRef.current && !hudHiddenRef.current) {
+      const vid = hudCamVideoRef.current
+      const canvas = hudCamCanvasRef.current
+      const tick = hudFrameTickRef.current++
+      const shouldSample = !isNormalModeRef.current || tick % 2 === 0
+      if (shouldSample && vid && canvas && vid.readyState >= 2 && vid.videoWidth > 0 && vid.videoHeight > 0) {
+        const ctx = canvas.getContext('2d')
+        if (ctx) {
+          const vw = vid.videoWidth
+          const vh = vid.videoHeight
+          const side = Math.min(vw, vh)
+          const sx = Math.floor((vw - side) / 2)
+          const sy = Math.floor((vh - side) / 2)
+          ctx.drawImage(vid, sx, sy, side, side, 0, 0, canvas.width, canvas.height)
+          try {
+            lastHudCamFrameRef.current = canvas.toDataURL('image/jpeg', 0.62)
+          } catch {
+            // ignore canvas encode failure
+          }
+        }
+      }
+      nextWebcamFrame = lastHudCamFrameRef.current
+    }
     window.electronAPI
       ?.syncHudState?.({
         elapsed: Math.floor(activeMsRef.current / 1000),
@@ -152,6 +198,7 @@ export function useRecorder(options?: { fromDock?: boolean }) {
         markerCount: markerCountRef.current,
         webcamEnabled: webcamActiveRef.current,
         fullCamActive: isFullCamRef.current,
+        webcamFrame: nextWebcamFrame,
       })
       .catch(() => {})
   }, [sampleMicLevels, fromDock])
@@ -206,6 +253,8 @@ export function useRecorder(options?: { fromDock?: boolean }) {
         const perfInfo = await window.electronAPI?.getPerformanceMode?.().catch(() => null)
         if (isCancelledStart()) return
         const isNormalMode = perfInfo?.mode === 'normal'
+        isNormalModeRef.current = isNormalMode
+        hudHiddenRef.current = false
         const effectiveCaptureFps: 30 | 60 = isNormalMode ? 30 : studioPrefs.captureFps
 
         // Try FFmpeg cursor-free screen capture first (Windows gdigrab -draw_mouse 0)
@@ -434,6 +483,25 @@ export function useRecorder(options?: { fromDock?: boolean }) {
             if (isCancelledStart()) {
               cleanupStreams()
               return
+            }
+            webcamStreamRef.current = camStream
+            setWebcamStream(camStream)
+
+            if (!fromDock) {
+              try {
+                const hv = document.createElement('video')
+                hv.muted = true
+                hv.playsInline = true
+                hv.srcObject = camStream
+                hv.play().catch(() => {})
+                hudCamVideoRef.current = hv
+                const hc = document.createElement('canvas')
+                hc.width = 120
+                hc.height = 120
+                hudCamCanvasRef.current = hc
+              } catch {
+                // ignore offscreen HUD preview setup error
+              }
             }
 
             const camMime = isNormalMode
@@ -936,6 +1004,14 @@ export function useRecorder(options?: { fromDock?: boolean }) {
     })
   }, [pushHudState])
 
+  // Track HUD Stealth Hidden state so offscreen HUD preview encoding pauses while hidden
+  useEffect(() => {
+    if (!window.electronAPI?.onHudHiddenState) return
+    return window.electronAPI.onHudHiddenState((payload) => {
+      hudHiddenRef.current = Boolean(payload.hidden)
+    })
+  }, [])
+
   // Listen to Floating HUD commands
   useEffect(() => {
     if (!window.electronAPI?.onHudCommand) return
@@ -973,6 +1049,7 @@ export function useRecorder(options?: { fromDock?: boolean }) {
     markerCount,
     isFullCam,
     webcamActive,
+    webcamStream,
     micActive,
     micLevels,
     warning,

@@ -4,6 +4,7 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
+  ChevronsUpDown,
   Download,
   Film,
   Folder,
@@ -15,8 +16,10 @@ import {
   Plus,
   Search,
   Settings,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
+  Video,
   X,
 } from 'lucide-react'
 import {
@@ -25,6 +28,7 @@ import {
   createFolder,
   deleteFolder,
   enqueueThumbnailExtraction,
+  formatAutoRecordingTitle,
   loadFolders,
   loadProjectMetaMap,
   removeProjectMetaIds,
@@ -36,6 +40,7 @@ type DateFilter = 'all' | '7d' | '30d'
 type SortKey = 'lastEdited' | 'created' | 'name' | 'duration'
 
 interface LibraryViewProps {
+  sidebarOpen?: boolean
   onOpenEditor: (videoPath: string, eventsPath: string) => void
   onRecordNew: () => void
   onOpenSettings: () => void
@@ -69,24 +74,32 @@ function formatBytes(bytes: number): string {
 
 interface ExportGridCardProps {
   ex: ExportedVideoItem
+  cardIndex?: number
   thumb: string | undefined
   onPreview: (ex: ExportedVideoItem) => void
   onOpenFolder: (folder: string) => void
   onDelete: (ex: ExportedVideoItem) => void
+  onContextMenu: (e: React.MouseEvent, ex: ExportedVideoItem) => void
 }
 
 const ExportGridCard = memo(function ExportGridCard({
   ex,
+  cardIndex = 0,
   thumb,
   onPreview,
   onOpenFolder,
   onDelete,
+  onContextMenu,
 }: ExportGridCardProps) {
   return (
-    <div className="flex flex-col gap-2">
+    <div
+      onContextMenu={(e) => onContextMenu(e, ex)}
+      style={{ animationDelay: `${Math.min(cardIndex, 10) * 24}ms` }}
+      className="animate-card-enter group/card rounded-[12px] bg-[#171920] border border-white/[0.06] hover:border-[var(--accent-border)] hover:-translate-y-0.5 p-2 flex flex-col gap-1.5 transition-all duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]"
+    >
       <div
         onClick={() => onPreview(ex)}
-        className="theme-media-dark aspect-video rounded-xl overflow-hidden bg-[#0A0A0C] border border-white/[0.08] hover:border-white/25 relative group cursor-pointer transition-colors"
+        className="theme-media-dark aspect-video rounded-[8px] overflow-hidden bg-[#0B0C0F] border border-white/[0.06] relative cursor-pointer transition-colors duration-150"
       >
         {thumb ? (
           <img
@@ -94,49 +107,51 @@ const ExportGridCard = memo(function ExportGridCard({
             alt={ex.name}
             loading="lazy"
             decoding="async"
-            className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
+            className="w-full h-full object-cover group-hover/card:scale-[1.03] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
           />
         ) : (
-          <div className="w-full h-full flex items-center justify-center text-[#EBEBF5]/20">
-            <Film className="w-8 h-8" strokeWidth={1.25} />
+          <div className="w-full h-full flex items-center justify-center text-[#8E929B]/40">
+            <Film className="w-7 h-7" strokeWidth={1.3} />
           </div>
         )}
-        <div className="absolute inset-0 bg-black/0 group-hover:bg-black/25 flex items-center justify-center transition-colors">
-          <div className="keep-white-text w-10 h-10 rounded-full bg-black/65 backdrop-blur-md border border-white/15 flex items-center justify-center opacity-0 group-hover:opacity-100 scale-90 group-hover:scale-100 transition-all">
-            <Play className="w-4 h-4 text-white fill-white translate-x-0.5" />
+        <div className="absolute inset-0 bg-black/0 group-hover/card:bg-black/25 flex items-center justify-center transition-colors duration-150">
+          <div
+            className="w-8 h-8 rounded-full border border-white/25 flex items-center justify-center opacity-0 scale-90 group-hover/card:opacity-100 group-hover/card:scale-100 transition-all duration-150 shadow-lg"
+            style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+          >
+            <Play className="w-3.5 h-3.5 fill-current translate-x-0.5" />
           </div>
         </div>
-        <span className="thumb-badge keep-white-text absolute bottom-2 right-2 bg-black/75 backdrop-blur-md text-[11px] font-medium px-1.5 py-0.5 rounded-md tabular-nums text-white">
+        <span className="thumb-badge keep-white-text absolute bottom-1.5 right-1.5 bg-[#08090B]/85 border border-white/10 text-[10.5px] font-mono font-medium px-1.5 py-0.5 rounded-[5px] tabular-nums text-[#F4F4F6]">
           {formatBytes(ex.sizeBytes)}
         </span>
       </div>
 
-      <div className="flex items-start justify-between gap-2 px-0.5">
+      <div className="flex items-start justify-between gap-2 px-0.5 pt-0.5">
         <div className="min-w-0">
-          <p className="text-[13px] font-medium text-[#F5F5F7] truncate" title={ex.name}>
+          <p className="text-[13px] font-medium text-[#F4F4F6] truncate leading-tight" title={ex.name}>
             {ex.name}
           </p>
-          <div className="flex items-center gap-2 mt-1">
-            <span className="text-[11px] text-[#EBEBF5]/45">
-              {formatShortDate(ex.createdAtMs)}
-            </span>
-            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-md bg-[#1C1C1F] text-[#EBEBF5]/55 border border-white/[0.06]">
-              MP4 Export
-            </span>
+          <div className="flex items-center gap-1.5 mt-0.5 text-[11px] font-mono text-[#8B8E98] tabular-nums">
+            <span>{formatShortDate(ex.createdAtMs)}</span>
+            <span>·</span>
+            <span>MP4 Export</span>
           </div>
         </div>
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover/card:opacity-100 focus-within:opacity-100 transition-opacity duration-100">
           <button
+            type="button"
             onClick={() => onOpenFolder(ex.folder)}
-            title="Open Folder"
-            className="p-1.5 rounded-lg text-[#EBEBF5]/45 hover:text-white hover:bg-white/[0.06]"
+            title="Show in Explorer"
+            className="mac-toolbar-btn w-6 h-6"
           >
             <Folder className="w-3.5 h-3.5" />
           </button>
           <button
+            type="button"
             onClick={() => onDelete(ex)}
             title="Delete Export"
-            className="p-1.5 rounded-lg text-[#EBEBF5]/45 hover:text-[#FF453A] hover:bg-[#FF453A]/10"
+            className="mac-toolbar-btn w-6 h-6 hover:!text-[#FF3B4E]"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
@@ -148,7 +163,9 @@ const ExportGridCard = memo(function ExportGridCard({
 
 interface ProjectGridCardProps {
   item: RecordingLibraryItem
+  cardIndex?: number
   title: string
+  hideDateSubline?: boolean
   thumb: string | undefined
   selectMode: boolean
   isSelected: boolean
@@ -171,11 +188,14 @@ interface ProjectGridCardProps {
   onCancelRename: () => void
   onOpenFolder: (folder: string) => void
   onDeleteOne: (item: RecordingLibraryItem) => void
+  onContextMenu: (e: React.MouseEvent, item: RecordingLibraryItem, title: string) => void
 }
 
 const ProjectGridCard = memo(function ProjectGridCard({
   item,
+  cardIndex = 0,
   title,
+  hideDateSubline = false,
   thumb,
   selectMode,
   isSelected,
@@ -198,17 +218,22 @@ const ProjectGridCard = memo(function ProjectGridCard({
   onCancelRename,
   onOpenFolder,
   onDeleteOne,
+  onContextMenu,
 }: ProjectGridCardProps) {
   return (
-    <div className="flex flex-col gap-2 relative">
+    <div
+      onContextMenu={(e) => onContextMenu(e, item, title)}
+      style={{ animationDelay: `${Math.min(cardIndex, 10) * 24}ms` }}
+      className={`animate-card-enter group/card rounded-[12px] bg-[#171920] border p-2 flex flex-col gap-1.5 relative transition-all duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        isSelected
+          ? 'border-[var(--accent)] ring-1 ring-[var(--accent-border)]'
+          : 'border-white/[0.06] hover:border-[var(--accent-border)] hover:-translate-y-0.5'
+      }`}
+    >
       {/* 16:9 Thumbnail Box */}
       <div
         onClick={() => onCardClick(item)}
-        className={`theme-media-dark aspect-video rounded-xl overflow-hidden bg-[#0A0A0C] border relative group cursor-pointer transition-all ${
-          isSelected
-            ? 'border-[#1677FF] ring-2 ring-[#1677FF]/45'
-            : 'border-white/[0.08] hover:border-white/25'
-        }`}
+        className="theme-media-dark aspect-video rounded-[8px] overflow-hidden bg-[#0B0C0F] border border-white/[0.06] relative cursor-pointer"
       >
         {thumb ? (
           <img
@@ -216,35 +241,47 @@ const ProjectGridCard = memo(function ProjectGridCard({
             alt={title}
             loading="lazy"
             decoding="async"
-            className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
+            className="w-full h-full object-cover group-hover/card:scale-[1.03] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
           />
         ) : (
-          <div className="w-full h-full bg-gradient-to-br from-[#141418] to-[#0A0A0C] flex items-center justify-center text-[#EBEBF5]/20">
-            <Film className="w-8 h-8" strokeWidth={1.25} />
+          <div className="w-full h-full bg-[#0B0C0F] flex items-center justify-center text-[#8E929B]/40">
+            <Film className="w-7 h-7" strokeWidth={1.3} />
+          </div>
+        )}
+
+        {!selectMode && (
+          <div className="absolute inset-0 bg-black/0 group-hover/card:bg-black/25 flex items-center justify-center transition-colors duration-150 pointer-events-none">
+            <div
+              className="w-8 h-8 rounded-full border border-white/25 flex items-center justify-center opacity-0 scale-90 group-hover/card:opacity-100 group-hover/card:scale-100 transition-all duration-150 shadow-lg"
+              style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+            >
+              <Play className="w-3.5 h-3.5 fill-current translate-x-0.5" />
+            </div>
           </div>
         )}
 
         {/* Multi-select checkbox */}
         {selectMode && (
           <div
-            className={`absolute top-2.5 left-2.5 w-5 h-5 rounded-md border flex items-center justify-center transition-colors ${
+            className={`absolute top-2 left-2 w-4 h-4 rounded-[5px] border flex items-center justify-center transition-colors ${
               isSelected
-                ? 'keep-white-text bg-[#1677FF] border-[#1677FF] text-white'
-                : 'bg-black/65 border-white/30 text-transparent'
+                ? 'bg-[var(--accent)] border-[var(--accent)]'
+                : 'bg-black/70 border-white/35 text-transparent'
             }`}
+            style={isSelected ? { color: 'var(--accent-fg)' } : undefined}
           >
-            <Check className="w-3.5 h-3.5" strokeWidth={2.5} />
+            <Check className="w-3 h-3" strokeWidth={2.75} />
           </div>
         )}
 
-        {/* Duration Pill (ALWAYS dark glass + pure white text in Light & Dark modes) */}
-        <span className="thumb-badge keep-white-text absolute bottom-2 right-2 bg-black/75 backdrop-blur-md text-[11px] font-medium px-1.5 py-0.5 rounded-md tabular-nums text-white">
+        {/* Duration Pill */}
+        <span className="thumb-badge keep-white-text absolute bottom-1.5 right-1.5 bg-[#08090B]/85 border border-white/10 text-[10.5px] font-mono font-medium px-1.5 py-0.5 rounded-[5px] tabular-nums text-[#F4F4F6]">
           {formatCompactDuration(item.durationMs)}
         </span>
       </div>
 
       {/* Card Footer */}
-      <div className="flex items-start justify-between gap-2 px-0.5">
+      <div className="flex items-start justify-between gap-2 px-0.5 pt-0.5">
         <div className="min-w-0 flex-1">
           {isRenaming ? (
             <input
@@ -268,54 +305,78 @@ const ProjectGridCard = memo(function ProjectGridCard({
                 if ((e.currentTarget as HTMLInputElement).dataset.handled === '1') return
                 onCommitRename(item.id)
               }}
-              className="w-full h-6 px-2 rounded-md bg-[#19191C] border border-[#1677FF] text-[13px] font-medium text-white focus:outline-none"
+              className="mac-input w-full px-2 text-[13px] font-medium"
             />
           ) : (
             <p
               onClick={() => onOpenEditor(item.videoPath, item.eventsPath)}
-              className="text-[13px] font-medium text-[#F5F5F7] truncate cursor-pointer hover:text-white"
+              className="text-[13px] font-medium text-[#F4F4F5] truncate leading-tight cursor-pointer hover:text-white"
               title={title}
             >
               {title}
             </p>
           )}
 
-          <div className="flex items-center gap-1.5 mt-1 flex-wrap">
-            <span className="text-[11px] text-[#EBEBF5]/45">
-              {formatShortDate(item.createdAtMs)}
-            </span>
-            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-md bg-[#1C1C1F] text-[#EBEBF5]/55 border border-white/[0.06]">
-              Local only
-            </span>
-            {folderName && (
-              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-md bg-[#1C1C1F] text-[#EBEBF5]/65 border border-white/[0.06] truncate max-w-[90px]">
-                {folderName}
-              </span>
-            )}
-            {item.hasWebcam && (
-              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-md bg-[#30D158]/12 text-[#30D158] border border-[#30D158]/25">
-                CAM
-              </span>
-            )}
-          </div>
+          {(() => {
+            const metaParts: Array<{ key: string; label: string; emphasis?: boolean; truncate?: boolean }> = []
+            if (!hideDateSubline) {
+              const d = formatShortDate(item.createdAtMs)
+              if (d) metaParts.push({ key: 'date', label: d })
+            } else if (item.sizeBytes > 0 && !folderName) {
+              metaParts.push({ key: 'size', label: formatBytes(item.sizeBytes) })
+            }
+            if (folderName) {
+              metaParts.push({ key: 'folder', label: folderName, truncate: true })
+            }
+            if (item.hasWebcam) {
+              metaParts.push({ key: 'cam', label: 'Cam', emphasis: true })
+            }
+            if (metaParts.length === 0) return null
+            return (
+              <div className="flex items-center gap-1.5 mt-0.5 text-[11px] font-mono text-[#8E929B] tabular-nums flex-wrap">
+                {metaParts.map((part, i) => (
+                  <span key={part.key} className="inline-flex items-center gap-1.5 min-w-0">
+                    {i > 0 && <span>·</span>}
+                    <span
+                      className={
+                        part.emphasis
+                          ? 'text-[#D4D4D8] font-medium'
+                          : part.truncate
+                          ? 'truncate max-w-[96px]'
+                          : undefined
+                      }
+                    >
+                      {part.label}
+                    </span>
+                  </span>
+                ))}
+              </div>
+            )
+          })()}
         </div>
 
         {/* ... Context Menu Trigger */}
-        <div className="relative shrink-0" data-card-menu="true">
+        <div
+          className={`relative shrink-0 transition-opacity duration-100 ${
+            menuOpen ? 'opacity-100' : 'opacity-0 group-hover/card:opacity-100 focus-within:opacity-100'
+          }`}
+          data-card-menu="true"
+        >
           <button
+            type="button"
             onClick={(e) => {
               e.stopPropagation()
               onToggleMenu(item.id)
             }}
-            className="w-7 h-7 rounded-lg hover:bg-white/[0.08] text-[#EBEBF5]/50 hover:text-white flex items-center justify-center transition-colors"
+            className="mac-toolbar-btn w-6 h-6"
             title="Project actions"
           >
-            <MoreHorizontal className="w-4 h-4" />
+            <MoreHorizontal className="w-3.5 h-3.5" />
           </button>
 
           {menuOpen && (
             <div
-              className={`absolute right-0 w-44 rounded-xl bg-[#1C1C1F] border border-white/[0.1] shadow-2xl p-1 z-40 ${
+              className={`mac-menu animate-popover-enter absolute right-0 w-44 z-40 ${
                 flipMenuUp ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
               }`}
             >
@@ -324,37 +385,41 @@ const ProjectGridCard = memo(function ProjectGridCard({
                   onCloseMenu()
                   onOpenEditor(item.videoPath, item.eventsPath)
                 }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[12px] text-[#F5F5F7] hover:bg-white/[0.07] text-left"
+                className="mac-menu-item"
               >
-                <Play className="w-3.5 h-3.5 text-[#1677FF]" />
-                Open in Editor
+                <span className="flex items-center gap-2">
+                  <Play className="w-3.5 h-3.5 text-[#D4D4D8]" />
+                  <span>Open in Editor</span>
+                </span>
               </button>
 
               <button
                 onClick={() => onStartRename(item.id, title)}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[12px] text-[#F5F5F7] hover:bg-white/[0.07] text-left"
+                className="mac-menu-item"
               >
-                <Pencil className="w-3.5 h-3.5 text-[#EBEBF5]/60" />
-                Rename
+                <span className="flex items-center gap-2">
+                  <Pencil className="w-3.5 h-3.5 text-[#98989D]" />
+                  <span>Rename</span>
+                </span>
               </button>
 
               <div className="relative" data-bulk-move="true">
                 <button
                   onClick={() => onToggleMoveMenu(item.id)}
-                  className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[12px] text-[#F5F5F7] hover:bg-white/[0.07] text-left"
+                  className="mac-menu-item"
                 >
                   <span className="flex items-center gap-2">
-                    <Folder className="w-3.5 h-3.5 text-[#EBEBF5]/60" />
-                    Move to Folder
+                    <Folder className="w-3.5 h-3.5 text-[#98989D]" />
+                    <span>Move to Folder</span>
                   </span>
-                  <ChevronDown className="w-3 h-3 text-[#EBEBF5]/45 -rotate-90" />
+                  <ChevronDown className="w-3 h-3 text-[#98989D] -rotate-90" />
                 </button>
 
                 {moveMenuOpen && (
                   <div className="mt-1 ml-2 pl-2 border-l border-white/10 space-y-0.5 max-h-32 overflow-y-auto">
                     <button
                       onClick={() => onMoveToFolder(item.id, null)}
-                      className="w-full text-left px-2 py-1 rounded-md text-[11px] text-[#EBEBF5]/70 hover:bg-white/[0.06] hover:text-white"
+                      className="mac-menu-item text-[12px]"
                     >
                       None (All)
                     </button>
@@ -362,9 +427,9 @@ const ProjectGridCard = memo(function ProjectGridCard({
                       <button
                         key={f.id}
                         onClick={() => onMoveToFolder(item.id, f.id)}
-                        className="w-full text-left px-2 py-1 rounded-md text-[11px] text-[#EBEBF5]/80 hover:bg-white/[0.06] hover:text-white truncate"
+                        className="mac-menu-item text-[12px] truncate"
                       >
-                        {f.name}
+                        <span className="truncate">{f.name}</span>
                       </button>
                     ))}
                   </div>
@@ -376,20 +441,24 @@ const ProjectGridCard = memo(function ProjectGridCard({
                   onCloseMenu()
                   onOpenFolder(item.folder)
                 }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[12px] text-[#F5F5F7] hover:bg-white/[0.07] text-left"
+                className="mac-menu-item"
               >
-                <FolderPlus className="w-3.5 h-3.5 text-[#EBEBF5]/60" />
-                Open in Explorer
+                <span className="flex items-center gap-2">
+                  <FolderPlus className="w-3.5 h-3.5 text-[#98989D]" />
+                  <span>Show in Explorer</span>
+                </span>
               </button>
 
-              <div className="my-1 border-t border-white/[0.06]" />
+              <div className="my-1 border-t border-white/[0.08]" />
 
               <button
                 onClick={() => onDeleteOne(item)}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[12px] text-[#FF453A] hover:bg-[#FF453A]/15 text-left"
+                className="mac-menu-item mac-menu-item-danger"
               >
-                <Trash2 className="w-3.5 h-3.5" />
-                Delete
+                <span className="flex items-center gap-2">
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete</span>
+                </span>
               </button>
             </div>
           )}
@@ -400,6 +469,7 @@ const ProjectGridCard = memo(function ProjectGridCard({
 })
 
 export default function LibraryView({
+  sidebarOpen = true,
   onOpenEditor,
   onRecordNew,
   onOpenSettings,
@@ -440,6 +510,12 @@ export default function LibraryView({
   const [renameDraft, setRenameDraft] = useState('')
   const [thumbMap, setThumbMap] = useState<Record<string, string>>({})
   const [previewExport, setPreviewExport] = useState<ExportedVideoItem | null>(null)
+  const [contextMenu, setContextMenu] = useState<
+    | { kind: 'project'; item: RecordingLibraryItem; title: string; x: number; y: number }
+    | { kind: 'export'; ex: ExportedVideoItem; x: number; y: number }
+    | null
+  >(null)
+  const contextMenuRef = useRef<HTMLDivElement | null>(null)
   const previewVideoRef = useRef<HTMLVideoElement | null>(null)
   const isMountedRef = useRef(true)
   const attemptedThumbsRef = useRef<Set<string>>(new Set())
@@ -550,6 +626,9 @@ export default function LibraryView({
       if (!target?.closest('[data-bulk-move="true"]')) {
         setBulkMoveOpen(false)
       }
+      if (contextMenuRef.current && !contextMenuRef.current.contains(e.target as Node)) {
+        setContextMenu(null)
+      }
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
@@ -558,6 +637,7 @@ export default function LibraryView({
       setSortMenuOpen(false)
       setBulkMoveOpen(false)
       setCleanupModalOpen(false)
+      setContextMenu(null)
       closePreviewExport()
     }
     window.addEventListener('mousedown', onDown)
@@ -568,7 +648,7 @@ export default function LibraryView({
     }
   }, [closePreviewExport])
 
-  // Assign friendly sequential project numbers (Untitled Project 1..N oldest-to-newest)
+  // Assign clean human-readable dates to auto-generated rec_YYYY-MM-DD_HH-MM-SS clips while preserving renamed titles
   const friendlyTitles = useMemo(() => {
     const byAge = [...projects].sort((a, b) => a.createdAtMs - b.createdAtMs)
     const map: Record<string, string> = {}
@@ -576,10 +656,10 @@ export default function LibraryView({
       const savedTitle = metaMap[p.id]?.title?.trim()
       if (savedTitle) {
         map[p.id] = savedTitle
-      } else if (p.displayTitle?.trim()) {
-        map[p.id] = p.displayTitle.trim()
       } else {
-        map[p.id] = `Untitled Project ${idx + 1}`
+        const rawTitle = (p.displayTitle || p.name || '').trim()
+        const formatted = formatAutoRecordingTitle(rawTitle) || formatAutoRecordingTitle(p.name)
+        map[p.id] = formatted ?? (rawTitle || `Untitled Project ${idx + 1}`)
       }
     })
     return map
@@ -850,37 +930,64 @@ export default function LibraryView({
     [previewExportId, closePreviewExport, refreshLibrary]
   )
 
+  const handleProjectContextMenu = useCallback(
+    (e: React.MouseEvent, item: RecordingLibraryItem, title: string) => {
+      e.preventDefault()
+      e.stopPropagation()
+      setOpenMenuId(null)
+      setMoveMenuCardId(null)
+      const x = Math.max(8, Math.min(e.clientX, window.innerWidth - 208))
+      const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 220))
+      setContextMenu({ kind: 'project', item, title, x, y })
+    },
+    []
+  )
+
+  const handleExportContextMenu = useCallback((e: React.MouseEvent, ex: ExportedVideoItem) => {
+    e.preventDefault()
+    e.stopPropagation()
+    setOpenMenuId(null)
+    const x = Math.max(8, Math.min(e.clientX, window.innerWidth - 200))
+    const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 160))
+    setContextMenu({ kind: 'export', ex, x, y })
+  }, [])
+
   const activeFolderObj = folders.find((f) => f.id === activeFolderId) ?? null
   const sectionHeading =
     section === 'exports'
       ? 'Exports'
       : section === 'folder' && activeFolderObj
       ? activeFolderObj.name
-      : 'All'
+      : 'All Recordings'
 
   const sortLabelMap: Record<SortKey, string> = {
-    lastEdited: 'Last edited',
-    created: 'Date created',
+    lastEdited: 'Last Edited',
+    created: 'Date Created',
     name: 'Name',
     duration: 'Duration',
   }
 
   return (
-    <div className="flex-1 flex min-h-0 bg-[#09090B] text-[#F5F5F7] select-none">
-      {/* ── Fixed 216px Pure Black Left Sidebar ──────────────────────────────── */}
-      <aside className="w-[216px] shrink-0 bg-[#09090B] flex flex-col px-3 pb-3 pt-1.5">
-        {/* Top Vibrant Blue "Record new" CTA */}
+    <div className="flex-1 flex min-h-0 p-[10px] gap-[10px] bg-transparent text-[#F4F4F6] select-none">
+      {/* ── Detached Floating Bento Left Sidebar Island (216px) ─────────────────── */}
+      {sidebarOpen && (
+      <aside className="bento-island mac-sidebar w-[216px] rounded-[14px] shrink-0 flex flex-col px-2.5 pb-3 pt-3">
         <button
+          type="button"
           onClick={onRecordNew}
-          className="keep-white-text w-full h-10 rounded-xl bg-[#1677FF] hover:bg-[#2B85FF] active:scale-[0.98] text-white text-[13px] font-medium flex items-center justify-center gap-2 shadow-[0_4px_16px_rgba(22,119,255,0.28)] transition-all mb-4"
+          className="btn-studio-primary w-full h-[32px] text-[13px] mb-3.5"
         >
-          <span className="w-2.5 h-2.5 rounded-full bg-white/95 shadow-sm" />
-          Record new
+          <Video className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
+          <span>New Recording</span>
         </button>
 
-        {/* Primary Nav */}
-        <nav className="space-y-1">
+        <div className="px-2 pb-1 text-[10.5px] font-mono uppercase tracking-[0.06em] text-[#8E929B]">
+          Library
+        </div>
+
+        <nav className="space-y-0.5">
           <button
+            type="button"
             onClick={() => {
               setSection('home')
               setActiveFolderId(null)
@@ -888,35 +995,48 @@ export default function LibraryView({
               setSelectMode(false)
               setBulkMoveOpen(false)
             }}
-            className={`w-full h-9 px-3 rounded-xl text-[13px] font-medium flex items-center gap-2.5 transition-colors ${
+            className={`relative w-full h-[30px] px-2.5 rounded-[8px] text-[13px] font-medium flex items-center gap-2 transition-all duration-150 active:scale-[0.98] ${
               section === 'home'
-                ? 'bg-[#1C1C1F] text-white'
-                : 'text-[#EBEBF5]/60 hover:text-white hover:bg-white/[0.04]'
+                ? 'mac-sidebar-active bg-[var(--accent-soft)] text-white'
+                : 'text-[#8E929B] hover:text-white hover:bg-white/[0.05]'
             }`}
           >
-            <Home className="w-4 h-4 shrink-0" strokeWidth={1.6} />
-            <span>Home</span>
+            {section === 'home' && (
+              <span className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-[var(--accent)]" />
+            )}
+            <Home
+              className={`w-3.5 h-3.5 shrink-0 ${section === 'home' ? 'text-[var(--accent-light)]' : 'text-[#8E929B]'}`}
+              strokeWidth={1.75}
+            />
+            <span>All Recordings</span>
           </button>
 
           <button
+            type="button"
             onClick={() => {
               setSection('exports')
               setActiveFolderId(null)
               setSelectMode(false)
               setSelectedIds(new Set())
             }}
-            className={`w-full h-9 px-3 rounded-xl text-[13px] font-medium flex items-center justify-between transition-colors ${
+            className={`relative w-full h-[30px] px-2.5 rounded-[8px] text-[13px] font-medium flex items-center justify-between transition-all duration-150 active:scale-[0.98] ${
               section === 'exports'
-                ? 'bg-[#1C1C1F] text-white'
-                : 'text-[#EBEBF5]/60 hover:text-white hover:bg-white/[0.04]'
+                ? 'mac-sidebar-active bg-[var(--accent-soft)] text-white'
+                : 'text-[#8E929B] hover:text-white hover:bg-white/[0.05]'
             }`}
           >
-            <span className="flex items-center gap-2.5">
-              <Film className="w-4 h-4 shrink-0" strokeWidth={1.6} />
+            {section === 'exports' && (
+              <span className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-[var(--accent)]" />
+            )}
+            <span className="flex items-center gap-2">
+              <Film
+                className={`w-3.5 h-3.5 shrink-0 ${section === 'exports' ? 'text-[var(--accent-light)]' : 'text-[#8E929B]'}`}
+                strokeWidth={1.75}
+              />
               <span>Exports</span>
             </span>
             {exportsList.length > 0 && (
-              <span className="text-[11px] font-mono tabular-nums text-[#EBEBF5]/40">
+              <span className="text-[11px] font-mono tabular-nums text-[#8E929B]">
                 {exportsList.length}
               </span>
             )}
@@ -924,9 +1044,9 @@ export default function LibraryView({
         </nav>
 
         {/* Folders Section */}
-        <div className="mt-6 flex-1 min-h-0 flex flex-col">
-          <div className="flex items-center justify-between px-2.5 mb-1.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#EBEBF5]/40">
+        <div className="mt-4 flex-1 min-h-0 flex flex-col">
+          <div className="flex items-center justify-between px-2 mb-1">
+            <span className="text-[10.5px] font-mono uppercase tracking-[0.06em] text-[#8B8E98]">
               Folders
             </span>
             <button
@@ -936,14 +1056,14 @@ export default function LibraryView({
                 setTimeout(() => newFolderInputRef.current?.focus(), 20)
               }}
               title="New Folder"
-              className="w-5 h-5 rounded-md hover:bg-white/[0.08] text-[#EBEBF5]/55 hover:text-white flex items-center justify-center transition-colors"
+              className="mac-toolbar-btn w-5 h-5"
             >
               <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
             </button>
           </div>
 
           {creatingFolder && (
-            <div className="px-1.5 mb-1.5">
+            <div className="px-1 mb-1">
               <input
                 ref={newFolderInputRef}
                 type="text"
@@ -968,26 +1088,29 @@ export default function LibraryView({
                   if (newFolderHandledRef.current) return
                   handleCreateFolderSubmit()
                 }}
-                className="w-full h-8 px-2.5 rounded-lg bg-[#19191C] border border-[#1677FF] text-xs text-white focus:outline-none"
+                className="mac-input w-full px-2 text-[12.5px]"
               />
             </div>
           )}
 
           <div className="space-y-0.5 overflow-y-auto pr-0.5 flex-1">
             {folders.length === 0 && !creatingFolder ? (
-              <p className="px-2.5 py-1.5 text-[11px] text-[#EBEBF5]/25">No folders yet</p>
+              <p className="px-2 py-1 text-[11px] text-[#8B8E98]/65">No folders yet</p>
             ) : (
               folders.map((f) => {
                 const active = section === 'folder' && activeFolderId === f.id
                 return (
                   <div
                     key={f.id}
-                    className={`group flex items-center justify-between rounded-xl px-2.5 h-8 transition-colors ${
+                    className={`relative group flex items-center justify-between rounded-[8px] px-2.5 h-[30px] transition-all duration-150 ${
                       active
-                        ? 'bg-[#1C1C1F] text-white'
-                        : 'text-[#EBEBF5]/60 hover:text-white hover:bg-white/[0.04]'
+                        ? 'mac-sidebar-active bg-[var(--accent-soft)] text-white'
+                        : 'text-[#8B8E98] hover:text-white hover:bg-white/[0.05]'
                     }`}
                   >
+                    {active && (
+                      <span className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-[var(--accent)]" />
+                    )}
                     <button
                       onClick={() => {
                         setSection('folder')
@@ -996,9 +1119,12 @@ export default function LibraryView({
                         setSelectMode(false)
                         setBulkMoveOpen(false)
                       }}
-                      className="flex-1 flex items-center gap-2 min-w-0 text-left text-[12.5px] font-medium"
+                      className="flex-1 flex items-center gap-2 min-w-0 text-left text-[13px] font-medium"
                     >
-                      <Folder className="w-3.5 h-3.5 shrink-0 text-[#EBEBF5]/50" strokeWidth={1.6} />
+                      <Folder
+                        className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[var(--accent-light)]' : 'text-[#8E929B]'}`}
+                        strokeWidth={1.75}
+                      />
                       <span className="truncate">{f.name}</span>
                     </button>
                     <button
@@ -1012,7 +1138,7 @@ export default function LibraryView({
                         }
                       }}
                       title="Delete folder (keeps videos)"
-                      className="opacity-0 group-hover:opacity-100 p-1 text-[#EBEBF5]/40 hover:text-[#FF453A] transition-opacity"
+                      className="opacity-0 group-hover:opacity-100 p-0.5 text-[#8B8E98] hover:text-[#FF3B4E] transition-opacity"
                     >
                       <X className="w-3 h-3" />
                     </button>
@@ -1024,272 +1150,321 @@ export default function LibraryView({
         </div>
 
         {/* Bottom Pinned Settings */}
-        <div className="pt-2 border-t border-white/[0.06]">
+        <div className="pt-2 border-t border-white/[0.07]">
           <button
             onClick={onOpenSettings}
-            className="w-full h-9 px-3 rounded-xl text-[13px] font-medium text-[#EBEBF5]/65 hover:text-white hover:bg-white/[0.05] flex items-center gap-2.5 transition-colors"
+            className="w-full h-[30px] px-2.5 rounded-[8px] text-[13px] font-medium text-[#8B8E98] hover:text-white hover:bg-white/[0.05] flex items-center gap-2 transition-colors"
           >
-            <Settings className="w-4 h-4 shrink-0" strokeWidth={1.6} />
-            <span>Settings</span>
+            <Settings className="w-3.5 h-3.5 shrink-0 text-[#8B8E98]" strokeWidth={1.75} />
+            <span>Settings…</span>
           </button>
         </div>
       </aside>
+      )}
 
-      {/* ── Inset Rounded Dark Workspace Container ──────────────────────────── */}
-      <main className="bg-[#121214] border border-white/[0.06] rounded-2xl m-2 mt-0 p-6 overflow-y-auto flex-1 relative">
-        {/* Header Row */}
-        <div className="flex items-baseline gap-2.5 mb-4">
-          <h1 className="text-[20px] font-bold text-[#F5F5F7] tracking-[-0.02em]">
-            {section === 'exports' ? 'Exported videos' : 'Your projects'}
-          </h1>
-          <span className="text-[13px] text-[#EBEBF5]/40 tabular-nums">
-            {section === 'exports'
-              ? `${filteredExports.length} ${filteredExports.length === 1 ? 'export' : 'exports'}`
-              : `${filteredProjects.length} ${filteredProjects.length === 1 ? 'project' : 'projects'}`}
-          </span>
-        </div>
-
-        {/* Search & Import Row */}
-        <div className="flex items-center gap-3 mb-4">
-          <div className="flex-1 h-10 rounded-xl bg-[#19191C] border border-white/[0.07] focus-within:border-white/20 flex items-center px-3.5 gap-2.5 transition-colors">
-            <Search className="w-4 h-4 text-[#EBEBF5]/35 shrink-0" strokeWidth={1.6} />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={section === 'exports' ? 'Search exports...' : 'Search projects...'}
-              className="flex-1 bg-transparent text-[13px] text-[#F5F5F7] placeholder-[#EBEBF5]/35 focus:outline-none"
-            />
-            {searchQuery && (
-              <button
-                onClick={() => setSearchQuery('')}
-                className="text-[#EBEBF5]/40 hover:text-white"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
+      {/* ── Detached Floating Bento Main Gallery Island ─────────────────────────── */}
+      <main
+        onScroll={() => setContextMenu(null)}
+        className="bento-island rounded-[14px] flex-1 min-w-0 flex flex-col overflow-hidden relative"
+      >
+        {/* Calm Library Header & Consolidated Action Strip */}
+        <div className="px-5 py-3 border-b border-white/[0.07] flex items-center justify-between gap-3 flex-wrap shrink-0">
+          <div className="flex items-baseline gap-2 min-w-0">
+            <h1 className="text-[14.5px] font-semibold text-[#F4F4F5] tracking-tight truncate">
+              {sectionHeading}
+            </h1>
+            <span className="text-[12px] font-mono text-[#8E929B] tabular-nums shrink-0">
+              ({section === 'exports' ? filteredExports.length : filteredProjects.length})
+            </span>
           </div>
 
-          <button
-            onClick={handleImportVideo}
-            className="h-10 px-4 rounded-xl bg-[#1C1C1F] hover:bg-[#26262A] active:scale-[0.98] border border-white/[0.08] text-[13px] font-medium text-[#F5F5F7] flex items-center gap-2 shrink-0 transition-all"
-          >
-            <Download className="w-4 h-4 text-[#EBEBF5]/75 rotate-180" strokeWidth={1.6} />
-            <span>Import</span>
-          </button>
-        </div>
-
-        {/* Filter & Action Bar */}
-        <div className="flex items-center justify-between gap-3 flex-wrap mb-5">
-          {section !== 'exports' ? (
-            <div className="flex items-center gap-1.5 flex-wrap">
-              {(
-                [
-                  { id: 'all', label: 'All' },
-                  { id: '7d', label: 'Last 7 days' },
-                  { id: '30d', label: 'Last 30 days' },
-                ] as Array<{ id: DateFilter; label: string }>
-              ).map((f) => (
+          <div className="flex items-center gap-2 flex-wrap">
+            {/* Compact Search */}
+            <div className="mac-input w-48 flex items-center px-2.5 gap-1.5">
+              <Search className="w-3.5 h-3.5 text-[#8E929B] shrink-0" strokeWidth={1.7} />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={section === 'exports' ? 'Search exports' : 'Search recordings'}
+                className="flex-1 min-w-0 bg-transparent text-[12.5px] text-[#F4F4F5] placeholder-[#8E929B]/70 focus:outline-none"
+              />
+              {searchQuery && (
                 <button
-                  key={f.id}
-                  onClick={() => setDateFilter(f.id)}
-                  className={`h-8 px-3 rounded-lg text-[12px] font-medium transition-colors ${
-                    dateFilter === f.id
-                      ? 'bg-[#26262A] text-white'
-                      : 'text-[#EBEBF5]/55 hover:text-white hover:bg-white/[0.04]'
-                  }`}
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="text-[#8E929B] hover:text-white"
                 >
-                  {f.label}
+                  <X className="w-3 h-3" />
                 </button>
-              ))}
+              )}
+            </div>
 
-              <div className="h-4 w-px bg-white/[0.08] mx-1" />
+            <button
+              type="button"
+              onClick={handleImportVideo}
+              className="btn-studio-secondary h-[28px] px-2.5 text-[12px]"
+            >
+              <Download className="w-3 h-3 rotate-180 text-[#8E929B]" strokeWidth={1.7} />
+              <span>Import</span>
+            </button>
 
+            {/* Consolidated Filter, Sort & Clean Up Popover */}
+            <div className="relative" data-sort-menu="true">
               <button
+                type="button"
+                onClick={() => setSortMenuOpen((v) => !v)}
+                className={`mac-popup-btn text-[12px] ${
+                  sortMenuOpen ? '!bg-white/[0.12] !border-white/25' : ''
+                }`}
+              >
+                <SlidersHorizontal className="w-3 h-3 text-[#8E929B]" strokeWidth={1.7} />
+                <span>Filter &amp; Sort</span>
+                {section !== 'exports' && dateFilter !== 'all' && (
+                  <span className="text-[10.5px] font-mono text-[#D4D4D8]">· {dateFilter}</span>
+                )}
+                <ChevronsUpDown className="w-3 h-3 text-[#8E929B]" />
+              </button>
+
+              {sortMenuOpen && (
+                <div className="mac-menu animate-popover-enter absolute right-0 top-full mt-1.5 w-56 z-30 p-1.5 space-y-1.5">
+                  {section !== 'exports' && (
+                    <>
+                      <div className="px-1.5 pt-0.5 text-[10px] font-mono uppercase tracking-[0.06em] text-[#8E929B]">
+                        Date Range
+                      </div>
+                      <div className="apple-segmented grid grid-cols-3 gap-0.5">
+                        {(
+                          [
+                            { id: 'all', label: 'All' },
+                            { id: '7d', label: '7d' },
+                            { id: '30d', label: '30d' },
+                          ] as Array<{ id: DateFilter; label: string }>
+                        ).map((f) => (
+                          <button
+                            type="button"
+                            key={f.id}
+                            onClick={() => setDateFilter(f.id)}
+                            className={`h-[22px] text-[11.5px] font-medium ${
+                              dateFilter === f.id
+                                ? 'apple-segmented-active'
+                                : 'text-[#8E929B] hover:text-white rounded-[6px]'
+                            }`}
+                          >
+                            {f.label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="border-t border-white/[0.07]" />
+                    </>
+                  )}
+
+                  <div className="flex items-center justify-between px-1.5">
+                    <span className="text-[10px] font-mono uppercase tracking-[0.06em] text-[#8E929B]">
+                      Sort By
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSortAsc((v) => !v)}
+                      className="inline-flex items-center gap-1 text-[10.5px] text-[#D4D4D8] hover:text-white px-1.5 py-0.5 rounded bg-white/[0.06]"
+                    >
+                      {sortAsc ? <ArrowUp className="w-2.5 h-2.5" /> : <ArrowDown className="w-2.5 h-2.5" />}
+                      <span>{sortAsc ? 'Asc' : 'Desc'}</span>
+                    </button>
+                  </div>
+
+                  <div className="space-y-0.5">
+                    {(section === 'exports'
+                      ? (['created', 'name'] as SortKey[])
+                      : (['lastEdited', 'created', 'name', 'duration'] as SortKey[])
+                    ).map((k) => (
+                      <button
+                        type="button"
+                        key={k}
+                        onClick={() => {
+                          setSortKey(k)
+                          setSortMenuOpen(false)
+                        }}
+                        className="mac-menu-item"
+                      >
+                        <span>{sortLabelMap[k]}</span>
+                        {sortKey === k && <Check className="w-3.5 h-3.5 text-[var(--accent-light)]" />}
+                      </button>
+                    ))}
+                  </div>
+
+                  {section !== 'exports' && (
+                    <>
+                      <div className="border-t border-white/[0.07]" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSortMenuOpen(false)
+                          setCleanupModalOpen(true)
+                        }}
+                        className="mac-menu-item"
+                        title="Find and remove short (<5s) test recordings"
+                      >
+                        <span className="flex items-center gap-2">
+                          <Sparkles className="w-3.5 h-3.5 text-[#8E929B]" strokeWidth={1.7} />
+                          <span>Clean Up Short Clips</span>
+                        </span>
+                        {tinyRecordings.length > 0 && (
+                          <span className="text-[10px] font-mono tabular-nums px-1.5 rounded-[4px] bg-white/10 text-[#F4F4F5]">
+                            {tinyRecordings.length}
+                          </span>
+                        )}
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {section !== 'exports' && (
+              <button
+                type="button"
                 onClick={() => {
                   setSelectMode((v) => !v)
                   setSelectedIds(new Set())
                   setBulkMoveOpen(false)
                 }}
-                className={`h-8 px-3 rounded-lg text-[12px] font-medium border transition-colors ${
+                className={`h-[28px] px-2.5 rounded-[8px] text-[12px] font-medium border transition-colors ${
                   selectMode
-                    ? 'bg-[#1677FF]/20 border-[#1677FF]/60 text-white'
-                    : 'bg-transparent border-white/[0.07] text-[#EBEBF5]/65 hover:text-white hover:bg-white/[0.04]'
+                    ? 'keep-ink-text bg-white border-white text-[#090A0C] font-semibold'
+                    : 'btn-studio-secondary'
                 }`}
               >
-                {selectMode ? 'Cancel select' : 'Select'}
+                {selectMode ? 'Done' : 'Select'}
               </button>
-
-              <button
-                onClick={() => setCleanupModalOpen(true)}
-                className="h-8 px-3 rounded-lg text-[12px] font-medium border border-white/[0.07] text-[#EBEBF5]/65 hover:text-white hover:bg-white/[0.04] flex items-center gap-1.5 transition-colors"
-                title="Find and remove short (<5s) test recordings"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-[#EBEBF5]/55" strokeWidth={1.6} />
-                <span>Clean up</span>
-                {tinyRecordings.length > 0 && (
-                  <span className="text-[10px] font-mono px-1.5 rounded-full bg-white/10 text-[#EBEBF5]/80">
-                    {tinyRecordings.length}
-                  </span>
-                )}
-              </button>
-            </div>
-          ) : (
-            <div className="text-[12px] text-[#EBEBF5]/45 truncate min-w-0">
-              Rendered MP4s saved in <span className="font-mono text-[#EBEBF5]/65">{exportsFolderPath}</span>
-            </div>
-          )}
-
-          {/* Sort Controls */}
-          <div className="flex items-center gap-1.5 relative" data-sort-menu="true">
-            <button
-              onClick={() => setSortMenuOpen((v) => !v)}
-              className="h-8 px-3 rounded-lg bg-[#19191C] hover:bg-[#222226] border border-white/[0.07] text-[12px] font-medium text-[#EBEBF5]/80 flex items-center gap-1.5 transition-colors"
-            >
-              <span>{sortLabelMap[sortKey]}</span>
-              <ChevronDown className="w-3.5 h-3.5 text-[#EBEBF5]/50" />
-            </button>
-
-            <button
-              onClick={() => setSortAsc((v) => !v)}
-              title={sortAsc ? 'Ascending' : 'Descending'}
-              className="w-8 h-8 rounded-lg bg-[#19191C] hover:bg-[#222226] border border-white/[0.07] text-[#EBEBF5]/70 hover:text-white flex items-center justify-center transition-colors"
-            >
-              {sortAsc ? <ArrowUp className="w-3.5 h-3.5" /> : <ArrowDown className="w-3.5 h-3.5" />}
-            </button>
-
-            {sortMenuOpen && (
-              <div className="absolute right-0 top-full mt-1.5 w-40 rounded-xl bg-[#1C1C1F] border border-white/[0.1] shadow-2xl p-1 z-30">
-                {(['lastEdited', 'created', 'name', 'duration'] as SortKey[]).map((k) => (
-                  <button
-                    key={k}
-                    onClick={() => {
-                      setSortKey(k)
-                      setSortMenuOpen(false)
-                    }}
-                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[12px] transition-colors ${
-                      sortKey === k
-                        ? 'bg-[#26262A] text-white font-medium'
-                        : 'text-[#EBEBF5]/70 hover:bg-white/[0.05] hover:text-white'
-                    }`}
-                  >
-                    <span>{sortLabelMap[k]}</span>
-                    {sortKey === k && <Check className="w-3.5 h-3.5 text-[#1677FF]" />}
-                  </button>
-                ))}
-              </div>
             )}
           </div>
         </div>
 
-        {/* Section Heading */}
-        <h2 className="text-[13px] font-semibold text-[#EBEBF5]/80 mb-3.5">{sectionHeading}</h2>
+        {/* Scrollable Gallery Area */}
+        <div className="flex-1 overflow-y-auto p-5">
+          {section === 'exports' && (
+            <div className="text-[11.5px] text-[#8B8E98] truncate mb-3.5">
+              Saved in <span className="font-mono text-[#F4F4F6]/75">{exportsFolderPath}</span>
+            </div>
+          )}
 
-        {/* ── 3-Column Grid Content ──────────────────────────────────────────── */}
-        {section === 'exports' ? (
-          filteredExports.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-white/[0.08] py-16 text-center">
-              <p className="text-sm text-[#EBEBF5]/55">No exported MP4 videos yet</p>
-              <p className="text-xs text-[#EBEBF5]/35 mt-1">
-                Open any project in the Editor and click Export to render MP4s.
+          {section === 'exports' ? (
+            filteredExports.length === 0 ? (
+              <div className="rounded-[12px] border border-dashed border-white/[0.10] py-16 text-center">
+                <p className="text-[13px] font-medium text-[#F4F4F6]/75">No exported MP4 videos yet</p>
+                <p className="text-[11.5px] text-[#8B8E98] mt-1">
+                  Open any project in the Editor and click Export to render MP4s.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pb-6">
+                {filteredExports.map((ex, idx) => (
+                  <ExportGridCard
+                    key={ex.id}
+                    cardIndex={idx}
+                    ex={ex}
+                    thumb={thumbMap[ex.id] ?? ex.thumbnailUrl}
+                    onPreview={setPreviewExport}
+                    onOpenFolder={handleOpenFolder}
+                    onDelete={handleDeleteExport}
+                    onContextMenu={handleExportContextMenu}
+                  />
+                ))}
+              </div>
+            )
+          ) : loading && projects.length === 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} className="rounded-[12px] bg-[#15171B] border border-white/[0.06] p-2 space-y-2 animate-pulse">
+                  <div className="aspect-video rounded-[8px] bg-[#181A1F]" />
+                  <div className="h-3 w-36 bg-[#181A1F] rounded" />
+                  <div className="h-2.5 w-24 bg-[#181A1F] rounded" />
+                </div>
+              ))}
+            </div>
+          ) : filteredProjects.length === 0 ? (
+            <div className="rounded-[12px] border border-dashed border-white/[0.10] py-16 text-center">
+              <p className="text-[13px] text-[#F4F4F6]/80 font-medium">
+                {searchQuery ? 'No projects match your search' : 'No recordings here yet'}
+              </p>
+              <p className="text-[11.5px] text-[#8B8E98] mt-1">
+                Switch to <span className="text-white font-medium">Capture</span> or{' '}
+                <span className="text-[#F4F4F5]">Import</span> an existing video to begin.
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 pb-6">
-              {filteredExports.map((ex) => (
-                <ExportGridCard
-                  key={ex.id}
-                  ex={ex}
-                  thumb={thumbMap[ex.id] ?? ex.thumbnailUrl}
-                  onPreview={setPreviewExport}
-                  onOpenFolder={handleOpenFolder}
-                  onDelete={handleDeleteExport}
-                />
-              ))}
-            </div>
-          )
-        ) : loading && projects.length === 0 ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-            {Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className="space-y-2.5 animate-pulse">
-                <div className="aspect-video rounded-xl bg-[#19191C] border border-white/[0.05]" />
-                <div className="h-3.5 w-36 bg-[#19191C] rounded" />
-                <div className="h-3 w-24 bg-[#19191C] rounded" />
-              </div>
-            ))}
-          </div>
-        ) : filteredProjects.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-white/[0.08] py-16 text-center">
-            <p className="text-sm text-[#EBEBF5]/60 font-medium">
-              {searchQuery ? 'No projects match your search' : 'No projects here yet'}
-            </p>
-            <p className="text-xs text-[#EBEBF5]/35 mt-1">
-              Click <span className="text-[#1677FF] font-medium">Record new</span> or{' '}
-              <span className="text-[#F5F5F7]">Import</span> an existing video to begin.
-            </p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 pb-16">
-            {filteredProjects.map((item, idx) => {
-              const title = friendlyTitles[item.id] ?? item.name
-              const thumb = thumbMap[item.id] ?? item.thumbnailUrl
-              const isSelected = selectedIds.has(item.id)
-              const menuOpen = openMenuId === item.id
-              const folderObj = folders.find((f) => f.id === metaMap[item.id]?.folderId)
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pb-16">
+              {filteredProjects.map((item, idx) => {
+                const title = friendlyTitles[item.id] ?? item.name
+                const isAutoFormatted =
+                  !metaMap[item.id]?.title?.trim() &&
+                  Boolean(
+                    formatAutoRecordingTitle((item.displayTitle || item.name || '').trim()) ||
+                      formatAutoRecordingTitle(item.name)
+                  )
+                const thumb = thumbMap[item.id] ?? item.thumbnailUrl
+                const isSelected = selectedIds.has(item.id)
+                const menuOpen = openMenuId === item.id
+                const folderObj = folders.find((f) => f.id === metaMap[item.id]?.folderId)
 
-              return (
-                <ProjectGridCard
-                  key={item.id}
-                  item={item}
-                  title={title}
-                  thumb={thumb}
-                  selectMode={selectMode}
-                  isSelected={isSelected}
-                  menuOpen={menuOpen}
-                  moveMenuOpen={moveMenuCardId === item.id}
-                  isRenaming={renamingId === item.id}
-                  renameDraft={renamingId === item.id ? renameDraft : ''}
-                  folderName={folderObj?.name}
-                  folders={folders}
-                  flipMenuUp={filteredProjects.length > 3 && idx >= filteredProjects.length - 3}
-                  onCardClick={handleProjectCardClick}
-                  onOpenEditor={onOpenEditor}
-                  onToggleMenu={handleToggleCardMenu}
-                  onCloseMenu={handleCloseCardMenu}
-                  onToggleMoveMenu={handleToggleMoveMenu}
-                  onMoveToFolder={handleMoveToFolder}
-                  onStartRename={handleStartRename}
-                  onRenameDraftChange={setRenameDraft}
-                  onCommitRename={handleCommitRename}
-                  onCancelRename={handleCancelRename}
-                  onOpenFolder={handleOpenFolder}
-                  onDeleteOne={handleDeleteOne}
-                />
-              )
-            })}
-          </div>
-        )}
+                return (
+                  <ProjectGridCard
+                    key={item.id}
+                    cardIndex={idx}
+                    item={item}
+                    title={title}
+                    hideDateSubline={isAutoFormatted}
+                    thumb={thumb}
+                    selectMode={selectMode}
+                    isSelected={isSelected}
+                    menuOpen={menuOpen}
+                    moveMenuOpen={moveMenuCardId === item.id}
+                    isRenaming={renamingId === item.id}
+                    renameDraft={renamingId === item.id ? renameDraft : ''}
+                    folderName={folderObj?.name}
+                    folders={folders}
+                    flipMenuUp={filteredProjects.length > 3 && idx >= filteredProjects.length - 3}
+                    onCardClick={handleProjectCardClick}
+                    onOpenEditor={onOpenEditor}
+                    onToggleMenu={handleToggleCardMenu}
+                    onCloseMenu={handleCloseCardMenu}
+                    onToggleMoveMenu={handleToggleMoveMenu}
+                    onMoveToFolder={handleMoveToFolder}
+                    onStartRename={handleStartRename}
+                    onRenameDraftChange={setRenameDraft}
+                    onCommitRename={handleCommitRename}
+                    onCancelRename={handleCancelRename}
+                    onOpenFolder={handleOpenFolder}
+                    onDeleteOne={handleDeleteOne}
+                    onContextMenu={handleProjectContextMenu}
+                  />
+                )
+              })}
+            </div>
+          )}
+        </div>
 
         {/* ── Floating Multi-Select Bulk Action Bar ──────────────────────────── */}
         {selectMode && selectedIds.size > 0 && (
-          <div className="sticky bottom-4 mx-auto w-fit px-4 py-2 rounded-2xl bg-[#1C1C1F]/95 backdrop-blur-2xl border border-white/[0.12] shadow-2xl flex items-center gap-3 z-30">
-            <span className="text-xs font-semibold text-white tabular-nums">
+          <div className="sticky bottom-4 mx-auto w-fit px-3 py-1.5 rounded-[12px] bento-island glass-elevated flex items-center gap-2 z-30">
+            <span className="text-[12px] font-mono font-semibold text-white tabular-nums px-1">
               {selectedIds.size} selected
             </span>
 
             <div className="relative" data-bulk-move="true">
               <button
                 onClick={() => setBulkMoveOpen((v) => !v)}
-                className="px-3 py-1 rounded-lg bg-white/[0.07] hover:bg-white/[0.12] text-xs font-medium text-[#F5F5F7] flex items-center gap-1.5"
+                className="btn-studio-secondary h-[28px] px-2.5 text-[12px]"
               >
                 <Folder className="w-3.5 h-3.5" />
-                Move to Folder
+                <span>Move to Folder</span>
               </button>
               {bulkMoveOpen && (
-                <div className="absolute bottom-full mb-2 left-0 w-44 rounded-xl bg-[#1C1C1F] border border-white/[0.1] shadow-2xl p-1">
+                <div className="mac-menu absolute bottom-full mb-2 left-0 w-44">
                   <button
                     onClick={() => handleBulkMoveToFolder(null)}
-                    className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-[#EBEBF5]/75 hover:bg-white/[0.07]"
+                    className="mac-menu-item"
                   >
                     None (All)
                   </button>
@@ -1297,9 +1472,9 @@ export default function LibraryView({
                     <button
                       key={f.id}
                       onClick={() => handleBulkMoveToFolder(f.id)}
-                      className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-[#F5F5F7] hover:bg-white/[0.07] truncate"
+                      className="mac-menu-item truncate"
                     >
-                      {f.name}
+                      <span className="truncate">{f.name}</span>
                     </button>
                   ))}
                 </div>
@@ -1308,43 +1483,161 @@ export default function LibraryView({
 
             <button
               onClick={handleBulkDelete}
-              className="px-3 py-1 rounded-lg bg-[#FF453A] hover:bg-[#FF5B52] text-white text-xs font-semibold flex items-center gap-1.5"
+              className="keep-white-text h-[28px] px-2.5 rounded-[8px] bg-[#FF3B4E] hover:brightness-110 text-white text-[12px] font-medium flex items-center gap-1.5"
             >
               <Trash2 className="w-3.5 h-3.5" />
-              Delete
+              <span>Delete</span>
             </button>
           </div>
         )}
       </main>
 
-      {/* ── Clean Up Short Test Recordings Modal ─────────────────────────────── */}
+      {/* Native Right-Click Context Menu */}
+      {contextMenu && (
+        <div
+          ref={contextMenuRef}
+          style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
+          onContextMenu={(e) => e.preventDefault()}
+          className="mac-menu animate-popover-enter fixed z-50 min-w-[184px]"
+        >
+          {contextMenu.kind === 'project' ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  const it = contextMenu.item
+                  setContextMenu(null)
+                  onOpenEditor(it.videoPath, it.eventsPath)
+                }}
+                className="mac-menu-item"
+              >
+                <span className="flex items-center gap-2">
+                  <Play className="w-3.5 h-3.5 text-[#D4D4D8]" />
+                  <span>Open in Editor</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const { item, title } = contextMenu
+                  setContextMenu(null)
+                  handleStartRename(item.id, title)
+                }}
+                className="mac-menu-item"
+              >
+                <span className="flex items-center gap-2">
+                  <Pencil className="w-3.5 h-3.5 text-[#8B8E98]" />
+                  <span>Rename</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const folder = contextMenu.item.folder
+                  setContextMenu(null)
+                  handleOpenFolder(folder)
+                }}
+                className="mac-menu-item"
+              >
+                <span className="flex items-center gap-2">
+                  <FolderPlus className="w-3.5 h-3.5 text-[#8B8E98]" />
+                  <span>Show in Explorer</span>
+                </span>
+              </button>
+              <div className="my-1 border-t border-white/[0.08]" />
+              <button
+                type="button"
+                onClick={() => {
+                  const it = contextMenu.item
+                  setContextMenu(null)
+                  handleDeleteOne(it)
+                }}
+                className="mac-menu-item mac-menu-item-danger"
+              >
+                <span className="flex items-center gap-2">
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete</span>
+                </span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  const ex = contextMenu.ex
+                  setContextMenu(null)
+                  setPreviewExport(ex)
+                }}
+                className="mac-menu-item"
+              >
+                <span className="flex items-center gap-2">
+                  <Play className="w-3.5 h-3.5 text-[#D4D4D8]" />
+                  <span>Quick Look Preview</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const folder = contextMenu.ex.folder
+                  setContextMenu(null)
+                  handleOpenFolder(folder)
+                }}
+                className="mac-menu-item"
+              >
+                <span className="flex items-center gap-2">
+                  <Folder className="w-3.5 h-3.5 text-[#8B8E98]" />
+                  <span>Show in Explorer</span>
+                </span>
+              </button>
+              <div className="my-1 border-t border-white/[0.08]" />
+              <button
+                type="button"
+                onClick={() => {
+                  const ex = contextMenu.ex
+                  setContextMenu(null)
+                  handleDeleteExport(ex)
+                }}
+                className="mac-menu-item mac-menu-item-danger"
+              >
+                <span className="flex items-center gap-2">
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete Export</span>
+                </span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* ── Clean Up Short Test Recordings Sheet ─────────────────────────────── */}
       {cleanupModalOpen && (
         <div
           onClick={() => setCleanupModalOpen(false)}
-          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 animate-backdrop-enter"
         >
           <div
             role="dialog"
             aria-modal="true"
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl glass-elevated p-6 space-y-4"
+            className="w-full max-w-md rounded-[14px] bento-island glass-elevated p-5 space-y-3.5 animate-modal-enter"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-white">Clean up test recordings</h3>
+              <h3 className="text-[14px] font-semibold text-white">Clean Up Test Recordings</h3>
               <button
                 onClick={() => setCleanupModalOpen(false)}
-                className="text-[#EBEBF5]/50 hover:text-white"
+                className="mac-toolbar-btn w-6 h-6"
               >
-                <X className="w-4 h-4" />
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
 
             {tinyRecordings.length === 0 ? (
-              <p className="text-xs text-[#EBEBF5]/60">
+              <p className="text-[12.5px] text-[#8B8E98]">
                 No short (&lt;5s) or empty test recordings found in your library.
               </p>
             ) : (
-              <p className="text-xs text-[#EBEBF5]/70 leading-relaxed">
+              <p className="text-[12.5px] text-[#F4F4F6]/80 leading-relaxed">
                 Found <strong className="text-white">{tinyRecordings.length}</strong> short recording
                 {tinyRecordings.length === 1 ? '' : 's'} under 5 seconds (totalling{' '}
                 <span className="font-mono text-white">
@@ -1357,7 +1650,7 @@ export default function LibraryView({
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
                 onClick={() => setCleanupModalOpen(false)}
-                className="px-3.5 py-1.5 rounded-lg bg-[#2C2C2E] hover:bg-[#3A3A3C] text-xs font-medium text-[#F5F5F7]"
+                className="btn-studio-secondary h-[28px] px-3 text-[12.5px]"
               >
                 Cancel
               </button>
@@ -1365,9 +1658,9 @@ export default function LibraryView({
                 <button
                   onClick={handleConfirmCleanup}
                   disabled={cleaningUp}
-                  className="px-4 py-1.5 rounded-lg bg-[#FF453A] hover:bg-[#FF5B52] disabled:opacity-50 text-xs font-semibold text-white"
+                  className="keep-white-text h-[28px] px-3 rounded-[8px] bg-[#FF3B4E] hover:brightness-110 disabled:opacity-50 text-[12.5px] font-medium text-white"
                 >
-                  {cleaningUp ? 'Deleting…' : `Delete ${tinyRecordings.length} items`}
+                  {cleaningUp ? 'Deleting…' : `Delete ${tinyRecordings.length} Items`}
                 </button>
               )}
             </div>
@@ -1375,34 +1668,34 @@ export default function LibraryView({
         </div>
       )}
 
-      {/* ── MP4 Export Preview Lightbox ──────────────────────────────────────── */}
+      {/* ── MP4 Export Quick Look Lightbox ───────────────────────────────────── */}
       {previewExport && (
         <div
           onClick={closePreviewExport}
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-6"
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-6 animate-backdrop-enter"
         >
           <div
             role="dialog"
             aria-modal="true"
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-3xl rounded-2xl glass-elevated overflow-hidden"
+            className="w-full max-w-3xl rounded-[14px] bento-island glass-elevated overflow-hidden animate-modal-enter"
           >
-            <div className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between">
-              <span className="text-xs font-medium text-[#F5F5F7] truncate">
+            <div className="px-4 py-2.5 border-b border-white/[0.08] flex items-center justify-between">
+              <span className="text-[13px] font-medium text-[#F4F4F6] truncate">
                 {previewExport.name}
               </span>
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => window.electronAPI.openFolder(previewExport.folder)}
-                  className="px-2.5 py-1 rounded-lg bg-[#2C2C2E] hover:bg-[#3A3A3C] text-[11px] font-medium text-white"
+                  className="btn-studio-secondary h-[26px] px-2.5 text-[11.5px]"
                 >
-                  Open Folder
+                  Show in Explorer
                 </button>
                 <button
                   onClick={closePreviewExport}
-                  className="p-1 text-[#EBEBF5]/60 hover:text-white"
+                  className="mac-toolbar-btn w-6 h-6"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>

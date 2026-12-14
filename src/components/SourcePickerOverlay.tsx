@@ -1,16 +1,42 @@
-import { useEffect, useMemo, useState } from 'react'
-import { AppWindow, Crop, Grid, Monitor, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AppWindow, Check, Crop, Grid, Monitor, RotateCcw, X } from 'lucide-react'
 
 type PickerMode = 'window' | 'screen' | 'area' | 'grid'
+type DragHandle = 'draw' | 'move' | 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
+
+interface AreaRect {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+const MIN_AREA_PX = 48
 
 export default function SourcePickerOverlay() {
   const [data, setData] = useState<VisualPickerData | null>(null)
   const [mode, setMode] = useState<PickerMode>('window')
   const [hoveredWin, setHoveredWin] = useState<VisualWindowMatch | null>(null)
+  const [committedArea, setCommittedArea] = useState<AreaRect | null>(null)
 
-  // Custom area drag state
-  const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null)
-  const [dragCur, setDragCur] = useState<{ x: number; y: number } | null>(null)
+  // Zero-re-render DOM refs for 60fps region drag & resize
+  const liveAreaRef = useRef<AreaRect | null>(null)
+  const dragOpRef = useRef<{
+    kind: DragHandle
+    startX: number
+    startY: number
+    orig: AreaRect
+  } | null>(null)
+  const rafIdRef = useRef<number | null>(null)
+
+  const areaBoxRef = useRef<HTMLDivElement | null>(null)
+  const dimBadgeTextRef = useRef<HTMLSpanElement | null>(null)
+  const actionBarRef = useRef<HTMLDivElement | null>(null)
+  const scrimTopRef = useRef<HTMLDivElement | null>(null)
+  const scrimBottomRef = useRef<HTMLDivElement | null>(null)
+  const scrimLeftRef = useRef<HTMLDivElement | null>(null)
+  const scrimRightRef = useRef<HTMLDivElement | null>(null)
+  const hintPillRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     window.electronAPI
@@ -26,17 +52,6 @@ export default function SourcePickerOverlay() {
       })
   }, [])
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        window.electronAPI?.completeVisualPicker?.(null)
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
-
   const primaryScreenSource = useMemo(() => {
     if (!data?.allSources?.length) return null
     return (
@@ -50,16 +65,204 @@ export default function SourcePickerOverlay() {
   const screenW = data?.primaryBounds?.width ?? window.innerWidth
   const screenH = data?.primaryBounds?.height ?? window.innerHeight
 
-  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (mode === 'area' && dragStart) {
-      setDragCur({ x: e.clientX, y: e.clientY })
+  const confirmAreaRect = useCallback(
+    (rect: AreaRect | null) => {
+      if (!rect || rect.w < MIN_AREA_PX || rect.h < MIN_AREA_PX || !primaryScreenSource) return
+      window.electronAPI?.completeVisualPicker?.({
+        source: primaryScreenSource,
+        cropRect: {
+          normX: Math.max(0, rect.x / Math.max(1, screenW)),
+          normY: Math.max(0, rect.y / Math.max(1, screenH)),
+          normW: Math.min(1, rect.w / Math.max(1, screenW)),
+          normH: Math.min(1, rect.h / Math.max(1, screenH)),
+          pixelW: Math.round(rect.w),
+          pixelH: Math.round(rect.h),
+        },
+        displayLabel: `Area ${Math.round(rect.w)}×${Math.round(rect.h)}`,
+      })
+    },
+    [primaryScreenSource, screenW, screenH]
+  )
+
+  // Direct DOM painter called strictly from rAF (zero React re-renders during drag/resize)
+  const applyAreaDom = useCallback((rect: AreaRect | null) => {
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    const visible = Boolean(rect && rect.w > 2 && rect.h > 2)
+
+    if (hintPillRef.current) {
+      hintPillRef.current.style.opacity = visible ? '0' : '1'
+    }
+
+    if (!visible || !rect) {
+      if (areaBoxRef.current) areaBoxRef.current.style.display = 'none'
+      if (actionBarRef.current) actionBarRef.current.style.display = 'none'
+      if (scrimTopRef.current) {
+        scrimTopRef.current.style.transform = 'translate3d(0px, 0px, 0)'
+        scrimTopRef.current.style.width = `${vw}px`
+        scrimTopRef.current.style.height = `${vh}px`
+      }
+      if (scrimBottomRef.current) scrimBottomRef.current.style.height = '0px'
+      if (scrimLeftRef.current) scrimLeftRef.current.style.width = '0px'
+      if (scrimRightRef.current) scrimRightRef.current.style.width = '0px'
       return
     }
-    if (mode !== 'window') return
 
+    const x = Math.max(0, Math.round(rect.x))
+    const y = Math.max(0, Math.round(rect.y))
+    const w = Math.max(2, Math.min(vw - x, Math.round(rect.w)))
+    const h = Math.max(2, Math.min(vh - y, Math.round(rect.h)))
+    const rightX = x + w
+    const bottomY = y + h
+
+    if (areaBoxRef.current) {
+      areaBoxRef.current.style.display = 'block'
+      areaBoxRef.current.style.transform = `translate3d(${x}px, ${y}px, 0)`
+      areaBoxRef.current.style.width = `${w}px`
+      areaBoxRef.current.style.height = `${h}px`
+    }
+
+    if (dimBadgeTextRef.current) {
+      dimBadgeTextRef.current.textContent = `${w} × ${h}`
+    }
+
+    // 4 lightweight GPU-composited scrim panels around cutout (replaces 9999px box-shadow)
+    if (scrimTopRef.current) {
+      scrimTopRef.current.style.transform = 'translate3d(0px, 0px, 0)'
+      scrimTopRef.current.style.width = `${vw}px`
+      scrimTopRef.current.style.height = `${y}px`
+    }
+    if (scrimBottomRef.current) {
+      scrimBottomRef.current.style.transform = `translate3d(0px, ${bottomY}px, 0)`
+      scrimBottomRef.current.style.width = `${vw}px`
+      scrimBottomRef.current.style.height = `${Math.max(0, vh - bottomY)}px`
+    }
+    if (scrimLeftRef.current) {
+      scrimLeftRef.current.style.transform = `translate3d(0px, ${y}px, 0)`
+      scrimLeftRef.current.style.width = `${x}px`
+      scrimLeftRef.current.style.height = `${h}px`
+    }
+    if (scrimRightRef.current) {
+      scrimRightRef.current.style.transform = `translate3d(${rightX}px, ${y}px, 0)`
+      scrimRightRef.current.style.width = `${Math.max(0, vw - rightX)}px`
+      scrimRightRef.current.style.height = `${h}px`
+    }
+
+    if (actionBarRef.current && actionBarRef.current.style.display !== 'none') {
+      const barW = actionBarRef.current.offsetWidth || 270
+      const barH = actionBarRef.current.offsetHeight || 42
+      const barX = Math.max(12, Math.min(vw - barW - 12, Math.round(x + w / 2 - barW / 2)))
+      const barY =
+        bottomY + barH + 16 <= vh
+          ? bottomY + 12
+          : Math.max(64, y - barH - 12)
+      actionBarRef.current.style.transform = `translate3d(${barX}px, ${barY}px, 0)`
+    }
+  }, [])
+
+  const scheduleAreaPaint = useCallback(() => {
+    if (rafIdRef.current !== null) return
+    rafIdRef.current = requestAnimationFrame(() => {
+      rafIdRef.current = null
+      applyAreaDom(liveAreaRef.current)
+    })
+  }, [applyAreaDom])
+
+  useEffect(() => {
+    if (mode !== 'area') {
+      liveAreaRef.current = null
+      dragOpRef.current = null
+      setCommittedArea(null)
+      return
+    }
+    applyAreaDom(committedArea)
+  }, [mode, committedArea, applyAreaDom])
+
+  useEffect(() => {
+    return () => {
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current)
+        rafIdRef.current = null
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        window.electronAPI?.completeVisualPicker?.(null)
+      } else if (e.key === 'Enter' && mode === 'area' && committedArea) {
+        e.preventDefault()
+        confirmAreaRect(committedArea)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [mode, committedArea, confirmAreaRect])
+
+  const computeDragRect = (
+    op: NonNullable<typeof dragOpRef.current>,
+    clientX: number,
+    clientY: number
+  ): AreaRect => {
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+
+    if (op.kind === 'draw') {
+      const cx = Math.max(0, Math.min(vw, clientX))
+      const cy = Math.max(0, Math.min(vh, clientY))
+      return {
+        x: Math.min(op.startX, cx),
+        y: Math.min(op.startY, cy),
+        w: Math.abs(cx - op.startX),
+        h: Math.abs(cy - op.startY),
+      }
+    }
+
+    const dx = clientX - op.startX
+    const dy = clientY - op.startY
+
+    if (op.kind === 'move') {
+      return {
+        ...op.orig,
+        x: Math.max(0, Math.min(vw - op.orig.w, op.orig.x + dx)),
+        y: Math.max(0, Math.min(vh - op.orig.h, op.orig.y + dy)),
+      }
+    }
+
+    let { x, y, w, h } = op.orig
+    if (op.kind === 'nw' || op.kind === 'w' || op.kind === 'sw') {
+      const nextX = Math.max(0, Math.min(op.orig.x + op.orig.w - MIN_AREA_PX, op.orig.x + dx))
+      w = op.orig.x + op.orig.w - nextX
+      x = nextX
+    }
+    if (op.kind === 'ne' || op.kind === 'e' || op.kind === 'se') {
+      w = Math.max(MIN_AREA_PX, Math.min(vw - op.orig.x, op.orig.w + dx))
+    }
+    if (op.kind === 'nw' || op.kind === 'n' || op.kind === 'ne') {
+      const nextY = Math.max(0, Math.min(op.orig.y + op.orig.h - MIN_AREA_PX, op.orig.y + dy))
+      h = op.orig.y + op.orig.h - nextY
+      y = nextY
+    }
+    if (op.kind === 'sw' || op.kind === 's' || op.kind === 'se') {
+      h = Math.max(MIN_AREA_PX, Math.min(vh - op.orig.y, op.orig.y + op.orig.h + dy - op.orig.y))
+    }
+    return { x, y, w, h }
+  }
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (mode === 'area') {
+      const op = dragOpRef.current
+      if (!op) return
+      liveAreaRef.current = computeDragRect(op, e.clientX, e.clientY)
+      scheduleAreaPaint()
+      return
+    }
+
+    if (mode !== 'window') return
     const px = e.clientX
     const py = e.clientY
-    // Z-ordered hit-test: first visible window under cursor wins
     const match =
       windowItems.find(
         (w) =>
@@ -71,7 +274,7 @@ export default function SourcePickerOverlay() {
     setHoveredWin(match)
   }
 
-  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return
     if ((e.target as HTMLElement).closest('[data-picker-toolbar="true"]')) return
 
@@ -88,90 +291,125 @@ export default function SourcePickerOverlay() {
       window.electronAPI?.completeVisualPicker?.({
         source: primaryScreenSource,
         cropRect: null,
-        displayLabel: `Full Screen`,
+        displayLabel: 'Full Screen',
       })
       return
     }
 
     if (mode === 'area') {
-      setDragStart({ x: e.clientX, y: e.clientY })
-      setDragCur({ x: e.clientX, y: e.clientY })
+      if ((e.target as HTMLElement).closest('[data-area-interactive="true"]')) return
+      ;(e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId)
+      const startRect: AreaRect = { x: e.clientX, y: e.clientY, w: 0, h: 0 }
+      liveAreaRef.current = startRect
+      dragOpRef.current = {
+        kind: 'draw',
+        startX: e.clientX,
+        startY: e.clientY,
+        orig: startRect,
+      }
+      if (actionBarRef.current) actionBarRef.current.style.display = 'none'
+      scheduleAreaPaint()
     }
   }
 
-  const handleMouseUp = () => {
-    if (mode !== 'area' || !dragStart || !dragCur) return
-    const x1 = Math.min(dragStart.x, dragCur.x)
-    const y1 = Math.min(dragStart.y, dragCur.y)
-    const w = Math.abs(dragCur.x - dragStart.x)
-    const h = Math.abs(dragCur.y - dragStart.y)
-    setDragStart(null)
-    setDragCur(null)
-
-    if (w >= 48 && h >= 48 && primaryScreenSource) {
-      window.electronAPI?.completeVisualPicker?.({
-        source: primaryScreenSource,
-        cropRect: {
-          normX: Math.max(0, x1 / Math.max(1, screenW)),
-          normY: Math.max(0, y1 / Math.max(1, screenH)),
-          normW: Math.min(1, w / Math.max(1, screenW)),
-          normH: Math.min(1, h / Math.max(1, screenH)),
-          pixelW: Math.round(w),
-          pixelH: Math.round(h),
-        },
-        displayLabel: `Area ${Math.round(w)}×${Math.round(h)}`,
-      })
+  const finishAreaPointer = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (mode !== 'area' || !dragOpRef.current) return
+    const op = dragOpRef.current
+    dragOpRef.current = null
+    try {
+      ;(e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId)
+    } catch {
+      // ignore
+    }
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current)
+      rafIdRef.current = null
+    }
+    const finalRect = liveAreaRef.current ?? computeDragRect(op, e.clientX, e.clientY)
+    if (finalRect.w >= MIN_AREA_PX && finalRect.h >= MIN_AREA_PX) {
+      const snapped: AreaRect = {
+        x: Math.round(finalRect.x),
+        y: Math.round(finalRect.y),
+        w: Math.round(finalRect.w),
+        h: Math.round(finalRect.h),
+      }
+      liveAreaRef.current = snapped
+      setCommittedArea(snapped)
+      applyAreaDom(snapped)
+    } else {
+      liveAreaRef.current = null
+      setCommittedArea(null)
+      applyAreaDom(null)
     }
   }
 
-  const areaRect =
-    dragStart && dragCur
-      ? {
-          x: Math.min(dragStart.x, dragCur.x),
-          y: Math.min(dragStart.y, dragCur.y),
-          w: Math.abs(dragCur.x - dragStart.x),
-          h: Math.abs(dragCur.y - dragStart.y),
-        }
-      : null
+  const startHandleDrag = (kind: DragHandle, e: React.PointerEvent) => {
+    e.stopPropagation()
+    const base = liveAreaRef.current ?? committedArea
+    if (!base) return
+    ;(e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId)
+    dragOpRef.current = {
+      kind,
+      startX: e.clientX,
+      startY: e.clientY,
+      orig: { ...base },
+    }
+  }
+
+  const actionBarInitialPos = useMemo(() => {
+    if (!committedArea) return { x: 0, y: 0 }
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    const barW = 292
+    const barH = 44
+    const x = Math.max(12, Math.min(vw - barW - 12, Math.round(committedArea.x + committedArea.w / 2 - barW / 2)))
+    const bottomY = committedArea.y + committedArea.h
+    const y = bottomY + barH + 16 <= vh ? bottomY + 12 : Math.max(64, committedArea.y - barH - 12)
+    return { x, y }
+  }, [committedArea])
 
   return (
     <div
-      onMouseMove={handleMouseMove}
-      onMouseDown={handleMouseDown}
-      onMouseUp={handleMouseUp}
+      onPointerMove={handlePointerMove}
+      onPointerDown={handlePointerDown}
+      onPointerUp={finishAreaPointer}
+      onPointerCancel={finishAreaPointer}
       className={`fixed inset-0 select-none overflow-hidden ${
         mode === 'area'
-          ? 'cursor-crosshair bg-black/30'
+          ? 'cursor-crosshair'
           : mode === 'grid'
-          ? 'bg-black/65 backdrop-blur-md'
-          : 'bg-black/20 cursor-pointer'
+          ? 'bg-black/70 backdrop-blur-md'
+          : 'bg-black/25 cursor-pointer'
       }`}
     >
       {/* Top Floating Mode Switcher Bar */}
       <div
         data-picker-toolbar="true"
-        className="fixed top-4 left-1/2 -translate-x-1/2 z-50 px-2 py-1.5 rounded-full apple-dock-capsule flex items-center gap-1 text-xs"
+        className="fixed top-4 left-1/2 -translate-x-1/2 z-50 px-2 py-1.5 rounded-[14px] hud-studio-capsule flex items-center gap-1 text-[12.5px]"
       >
         {(
           [
-            { id: 'window', label: 'Window', icon: <AppWindow className="w-3.5 h-3.5" strokeWidth={1.5} /> },
-            { id: 'screen', label: 'Full Screen', icon: <Monitor className="w-3.5 h-3.5" strokeWidth={1.5} /> },
-            { id: 'area', label: 'Custom Area', icon: <Crop className="w-3.5 h-3.5" strokeWidth={1.5} /> },
-            { id: 'grid', label: 'All Thumbnails', icon: <Grid className="w-3.5 h-3.5" strokeWidth={1.5} /> },
+            { id: 'window', label: 'Window', icon: <AppWindow className="w-3.5 h-3.5" strokeWidth={1.65} /> },
+            { id: 'screen', label: 'Full Screen', icon: <Monitor className="w-3.5 h-3.5" strokeWidth={1.65} /> },
+            { id: 'area', label: 'Selection', icon: <Crop className="w-3.5 h-3.5" strokeWidth={1.65} /> },
+            { id: 'grid', label: 'All Thumbnails', icon: <Grid className="w-3.5 h-3.5" strokeWidth={1.65} /> },
           ] as Array<{ id: PickerMode; label: string; icon: JSX.Element }>
         ).map((item) => {
           const active = mode === item.id
           return (
             <button
               key={item.id}
-              onClick={() => {
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                e.currentTarget.blur()
                 setMode(item.id)
                 setHoveredWin(null)
               }}
-              className={`px-3 py-1.5 rounded-full flex items-center gap-1.5 font-medium active:scale-[0.98] transition-all ${
+              className={`h-[28px] px-2.5 rounded-[8px] flex items-center gap-1.5 font-medium transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
                 active
-                  ? 'bg-[#0A84FF] text-white shadow-sm'
-                  : 'text-[#EBEBF5]/75 hover:text-white hover:bg-white/[0.08]'
+                  ? 'keep-white-text bg-[#0066FF] text-white font-semibold shadow-[0_1px_8px_rgba(0,102,255,0.40)]'
+                  : 'text-[#9BA1AE] hover:text-white hover:bg-white/[0.06]'
               }`}
             >
               {item.icon}
@@ -180,14 +418,16 @@ export default function SourcePickerOverlay() {
           )
         })}
 
-        <div className="h-4 w-px bg-white/10 mx-1" />
+        <div className="h-4 w-px bg-white/12 mx-0.5" />
 
         <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => window.electronAPI?.completeVisualPicker?.(null)}
-          className="px-2.5 py-1.5 rounded-full text-[#EBEBF5]/70 hover:text-white hover:bg-white/[0.08] flex items-center gap-1 transition-colors"
+          className="h-[28px] px-2 rounded-[8px] text-[#9BA1AE] hover:text-white hover:bg-white/[0.06] flex items-center gap-1 transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
           title="Cancel (Esc)"
         >
-          <X className="w-3.5 h-3.5" strokeWidth={1.5} />
+          <X className="w-3.5 h-3.5" strokeWidth={1.65} />
           <span className="text-[11px] font-mono">Esc</span>
         </button>
       </div>
@@ -195,7 +435,7 @@ export default function SourcePickerOverlay() {
       {/* Mode 1: Hover-to-Highlight Exact Window Rectangle */}
       {mode === 'window' && hoveredWin && (
         <div
-          className="pointer-events-none fixed rounded-[10px] border-2 border-[#2580FF] bg-[#2580FF]/10 shadow-xl transition-all duration-75"
+          className="pointer-events-none fixed rounded-[10px] border-2 border-[#0066FF] bg-[#0066FF]/[0.08] shadow-[0_0_0_1px_rgba(255,255,255,0.12),0_0_24px_rgba(0,102,255,0.28)] transition-all duration-75"
           style={{
             left: hoveredWin.rect.x,
             top: hoveredWin.rect.y,
@@ -203,10 +443,11 @@ export default function SourcePickerOverlay() {
             height: hoveredWin.rect.height,
           }}
         >
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-br-[8px] rounded-tl-[8px] bg-[#2580FF] text-white text-xs font-semibold shadow-lg max-w-[440px]">
+          <div className="keep-white-text inline-flex items-center gap-2 px-2.5 py-1 rounded-br-[8px] rounded-tl-[8px] bg-[#111319] border-r border-b border-[#0066FF]/45 text-white text-[12px] font-semibold shadow-lg max-w-[440px]">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#0066FF] shrink-0" />
             <span className="truncate">{hoveredWin.title}</span>
-            <span className="font-mono tabular-nums text-[11px] text-white/85 shrink-0">
-              · {hoveredWin.pixelWidth} × {hoveredWin.pixelHeight}
+            <span className="font-mono tabular-nums text-[11px] text-[#93C5FD] shrink-0">
+              {hoveredWin.pixelWidth} × {hoveredWin.pixelHeight}
             </span>
           </div>
         </div>
@@ -214,37 +455,139 @@ export default function SourcePickerOverlay() {
 
       {/* Mode 2: Full Screen Highlight */}
       {mode === 'screen' && (
-        <div className="pointer-events-none fixed inset-2 rounded-xl border-2 border-[#2580FF] bg-[#2580FF]/10 shadow-xl">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-br-[8px] rounded-tl-lg bg-[#2580FF] text-white text-xs font-semibold shadow-lg">
+        <div className="pointer-events-none fixed inset-2 rounded-[10px] border-2 border-[#0066FF] bg-[#0066FF]/[0.06] shadow-[0_0_0_1px_rgba(255,255,255,0.12),0_0_24px_rgba(0,102,255,0.25)]">
+          <div className="keep-white-text inline-flex items-center gap-2 px-2.5 py-1 rounded-br-[8px] rounded-tl-[8px] bg-[#111319] border-r border-b border-[#0066FF]/45 text-white text-[12px] font-semibold shadow-lg">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#0066FF]" />
             <span>Full Screen</span>
-            <span className="font-mono tabular-nums text-[11px] text-white/85">
-              · {Math.round(screenW)} × {Math.round(screenH)}
+            <span className="font-mono tabular-nums text-[11px] text-[#93C5FD]">
+              {Math.round(screenW)} × {Math.round(screenH)}
             </span>
           </div>
         </div>
       )}
 
-      {/* Mode 3: Custom Area Drag Marquee */}
+      {/* Mode 3: 60fps Zero-Lag GPU Scrim + Electric Blue Area Selection */}
       {mode === 'area' && (
         <>
-          {!areaRect && (
-            <div className="pointer-events-none fixed bottom-12 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full apple-dock-capsule text-xs text-[#F5F5F7]">
-              Click and drag anywhere to select a custom recording region
+          {/* 4 GPU-composited scrim panels (avoiding expensive 9999px box-shadows) */}
+          <div
+            ref={scrimTopRef}
+            className="pointer-events-none fixed top-0 left-0 bg-[#080A0F]/55 will-change-transform"
+          />
+          <div
+            ref={scrimBottomRef}
+            className="pointer-events-none fixed top-0 left-0 bg-[#080A0F]/55 will-change-transform"
+          />
+          <div
+            ref={scrimLeftRef}
+            className="pointer-events-none fixed top-0 left-0 bg-[#080A0F]/55 will-change-transform"
+          />
+          <div
+            ref={scrimRightRef}
+            className="pointer-events-none fixed top-0 left-0 bg-[#080A0F]/55 will-change-transform"
+          />
+
+          {/* Instruction Pill (visible before drawing) */}
+          {!committedArea && (
+            <div
+              ref={hintPillRef}
+              className="pointer-events-none fixed bottom-12 left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded-[10px] hud-studio-capsule text-[12.5px] flex items-center gap-2 transition-opacity duration-100"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-[#0066FF]" />
+              <span>Click and drag anywhere to select a custom recording region</span>
             </div>
           )}
-          {areaRect && areaRect.w > 4 && areaRect.h > 4 && (
+
+          {/* Selection Frame (positioned directly via rAF translate3d) */}
+          <div
+            ref={areaBoxRef}
+            data-area-interactive="true"
+            onPointerDown={(e) => {
+              if (!committedArea) return
+              startHandleDrag('move', e)
+            }}
+            onDoubleClick={() => confirmAreaRect(liveAreaRef.current ?? committedArea)}
+            style={{ display: 'none' }}
+            className="fixed top-0 left-0 z-30 border-2 border-[#0066FF] bg-[#0066FF]/[0.04] shadow-[0_0_0_1px_rgba(255,255,255,0.12),0_0_20px_rgba(0,102,255,0.28)] cursor-move will-change-transform"
+          >
+            {/* Live Dimension Pill */}
+            <div className="pointer-events-none keep-white-text absolute -top-7 left-0 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[6px] bg-[#111319] border border-[#0066FF]/45 shadow-md whitespace-nowrap">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#0066FF]" />
+              <span
+                ref={dimBadgeTextRef}
+                className="font-mono tabular-nums text-[11px] font-semibold text-white"
+              >
+                0 × 0
+              </span>
+            </div>
+
+            {/* 8 Corner & Edge Resize Handles (shown once drawn) */}
+            {committedArea &&
+              (
+                [
+                  { id: 'nw', cls: '-top-[6px] -left-[6px] cursor-nwse-resize' },
+                  { id: 'n', cls: '-top-[6px] left-1/2 -translate-x-1/2 cursor-ns-resize' },
+                  { id: 'ne', cls: '-top-[6px] -right-[6px] cursor-nesw-resize' },
+                  { id: 'e', cls: 'top-1/2 -translate-y-1/2 -right-[6px] cursor-ew-resize' },
+                  { id: 'se', cls: '-bottom-[6px] -right-[6px] cursor-nwse-resize' },
+                  { id: 's', cls: '-bottom-[6px] left-1/2 -translate-x-1/2 cursor-ns-resize' },
+                  { id: 'sw', cls: '-bottom-[6px] -left-[6px] cursor-nesw-resize' },
+                  { id: 'w', cls: 'top-1/2 -translate-y-1/2 -left-[6px] cursor-ew-resize' },
+                ] as const
+              ).map((h) => (
+                <div
+                  key={h.id}
+                  data-area-interactive="true"
+                  onPointerDown={(e) => startHandleDrag(h.id, e)}
+                  className={`absolute w-[10px] h-[10px] rounded-full bg-white border-2 border-[#0066FF] shadow-sm transition-transform duration-100 hover:scale-125 ${h.cls}`}
+                />
+              ))}
+          </div>
+
+          {/* Floating Confirm / Redraw / Cancel Capsule */}
+          {committedArea && (
             <div
-              className="pointer-events-none fixed border-2 border-[#2580FF] bg-[#2580FF]/12 shadow-xl"
+              ref={actionBarRef}
+              data-picker-toolbar="true"
               style={{
-                left: areaRect.x,
-                top: areaRect.y,
-                width: areaRect.w,
-                height: areaRect.h,
+                transform: `translate3d(${actionBarInitialPos.x}px, ${actionBarInitialPos.y}px, 0)`,
               }}
+              className="fixed top-0 left-0 z-40 h-[42px] px-2 rounded-[12px] hud-studio-capsule flex items-center gap-1.5 will-change-transform"
             >
-              <div className="inline-block px-2.5 py-0.5 rounded-br bg-[#2580FF] text-white font-mono tabular-nums text-[11px] font-semibold">
-                {Math.round(areaRect.w)} × {Math.round(areaRect.h)}
-              </div>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => confirmAreaRect(liveAreaRef.current ?? committedArea)}
+                className="keep-white-text h-[30px] px-3 rounded-[8px] bg-[#0066FF] hover:bg-[#1A78FF] text-white text-[12px] font-semibold flex items-center gap-1.5 active:scale-[0.97] transition-colors shadow-[0_2px_10px_rgba(0,102,255,0.35)] focus:outline-none focus-visible:ring-1 focus-visible:ring-white/40"
+              >
+                <Check className="w-3.5 h-3.5" strokeWidth={2.2} />
+                <span>Confirm Area</span>
+              </button>
+
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  liveAreaRef.current = null
+                  setCommittedArea(null)
+                  applyAreaDom(null)
+                }}
+                title="Draw a different area"
+                className="hud-control-btn h-[30px] px-2.5 text-[12px] font-medium flex items-center gap-1.5 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+              >
+                <RotateCcw className="w-3 h-3" strokeWidth={1.8} />
+                <span>Redraw</span>
+              </button>
+
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => window.electronAPI?.completeVisualPicker?.(null)}
+                className="hud-control-btn h-[30px] px-2.5 text-[12px] font-medium flex items-center gap-1 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+              >
+                <span>Cancel</span>
+                <span className="text-[10.5px] font-mono opacity-65">(Esc)</span>
+              </button>
             </div>
           )}
         </>
@@ -257,11 +600,11 @@ export default function SourcePickerOverlay() {
           className="fixed inset-x-0 top-20 bottom-6 px-10 overflow-y-auto flex justify-center"
         >
           {allSources.length === 0 ? (
-            <div className="m-auto text-center px-6 py-8 rounded-2xl glass border border-white/10">
-              <p className="text-sm font-medium text-[#F5F5F7]">
+            <div className="m-auto text-center px-6 py-8 rounded-[14px] hud-studio-capsule">
+              <p className="text-[13px] font-medium text-[#F4F4F6]">
                 {data ? 'No screens or capturable windows found' : 'Loading screens & windows…'}
               </p>
-              <p className="text-xs text-[#EBEBF5]/55 mt-1">
+              <p className="text-[12px] text-[#8B8E98] mt-1">
                 {data ? 'Press Esc to cancel or switch picker mode above.' : 'Please wait a moment.'}
               </p>
             </div>
@@ -278,15 +621,15 @@ export default function SourcePickerOverlay() {
                       displayLabel: src.name,
                     })
                   }
-                  className="group rounded-[12px] glass overflow-hidden text-left transition-all hover:border-[#2580FF] hover:scale-[1.015] active:scale-[0.98]"
+                  className="group rounded-[12px] bg-[#14161B] border border-white/[0.09] overflow-hidden text-left transition-all hover:border-[#0066FF] hover:ring-1 hover:ring-[#0066FF]/40"
                 >
-                  <div className="aspect-video bg-[#0D0D0F] overflow-hidden relative">
+                  <div className="aspect-video bg-[#08090B] overflow-hidden relative">
                     <img
                       src={src.thumbnail}
                       alt={src.name}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                      className="w-full h-full object-cover"
                     />
-                    <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/75 border border-white/10 text-[10px] font-mono text-[#F5F5F7]">
+                    <span className="thumb-badge keep-white-text absolute top-2 left-2 px-1.5 py-0.5 rounded-[5px] bg-[#111319]/90 border border-[#0066FF]/40 text-[10px] font-mono text-white">
                       {src.id.startsWith('screen:') ? 'Screen' : 'Window'}
                     </span>
                   </div>
@@ -294,7 +637,7 @@ export default function SourcePickerOverlay() {
                     {src.appIcon && (
                       <img src={src.appIcon} alt="" className="w-4 h-4 rounded shrink-0" />
                     )}
-                    <span className="text-xs font-medium text-[#F5F5F7] truncate">{src.name}</span>
+                    <span className="text-[12.5px] font-medium text-[#F4F4F6] truncate">{src.name}</span>
                   </div>
                 </button>
               ))}

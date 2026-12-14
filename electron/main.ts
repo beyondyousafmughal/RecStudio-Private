@@ -704,6 +704,16 @@ function updateTrayState() {
         : 'Start Recording (Ctrl+Shift+R)',
       click: () => triggerToggleRecording(),
     },
+    ...(isRecordingActive
+      ? [
+          {
+            label: isHudHiddenDuringRecording
+              ? 'Show Recording Bar (Alt+H)'
+              : 'Hide Recording Bar (Alt+H)',
+            click: () => setHudHiddenDuringRecording(!isHudHiddenDuringRecording),
+          },
+        ]
+      : []),
     { type: 'separator' },
     {
       label: 'Show Floating Dock',
@@ -744,6 +754,10 @@ function createTray() {
   if (tray) return
   tray = new Tray(getTrayIcon(false))
   tray.on('click', () => {
+    if (isRecordingActive && isHudHiddenDuringRecording) {
+      setHudHiddenDuringRecording(false)
+      return
+    }
     if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
       showAndFocusWindow()
     } else {
@@ -1340,6 +1354,19 @@ function stopMouseTracker() {
   }
 }
 
+type HudWebcamPodSize = 'sm' | 'md' | 'lg'
+let hudWebcamPodSize: HudWebcamPodSize = 'sm'
+
+function normalizeHudWebcamSize(raw: unknown): HudWebcamPodSize {
+  return raw === 'md' || raw === 'lg' ? raw : 'sm'
+}
+
+function getHudWindowSize(size: HudWebcamPodSize): { width: number; height: number } {
+  if (size === 'lg') return { width: 800, height: 182 }
+  if (size === 'md') return { width: 800, height: 144 }
+  return { width: 800, height: 112 }
+}
+
 function createHudWindow() {
   if (hudWindow && !hudWindow.isDestroyed()) {
     hudWindow.showInactive()
@@ -1347,10 +1374,9 @@ function createHudWindow() {
   }
 
   const workArea = screen.getPrimaryDisplay().workArea
-  const hudW = 640
-  const hudH = 74
+  const { width: hudW, height: hudH } = getHudWindowSize(hudWebcamPodSize)
   const x = Math.round(workArea.x + (workArea.width - hudW) / 2)
-  const y = Math.round(workArea.y + workArea.height - hudH - 18)
+  const y = Math.round(workArea.y + workArea.height - hudH - 12)
 
   hudWindow = new BrowserWindow({
     title: APP_NAME,
@@ -1851,6 +1877,113 @@ function unregisterRecordingFullCamShortcut() {
   }
 }
 
+let isHudHiddenDuringRecording = false
+
+function broadcastHudHiddenState() {
+  const payload = { hidden: isHudHiddenDuringRecording }
+  safeSend(dockWindow, 'hud:hiddenState', payload)
+  safeSend(hudWindow, 'hud:hiddenState', payload)
+  safeSend(mainWindow, 'hud:hiddenState', payload)
+}
+
+function setHudHiddenDuringRecording(nextHidden: boolean): boolean {
+  const target = Boolean(nextHidden) && isRecordingActive
+  isHudHiddenDuringRecording = target
+
+  if (hudWindow && !hudWindow.isDestroyed()) {
+    try {
+      const workArea = screen.getPrimaryDisplay().workArea
+      hudWindow.setResizable(true)
+      if (target) {
+        const peekSize = 52
+        hudWindow.setBounds({
+          width: peekSize,
+          height: peekSize,
+          x: Math.round(workArea.x + workArea.width - peekSize - 14),
+          y: Math.round(workArea.y + workArea.height - peekSize - 14),
+        })
+      } else {
+        const { width: hudW, height: hudH } = getHudWindowSize(hudWebcamPodSize)
+        hudWindow.setBounds({
+          width: hudW,
+          height: hudH,
+          x: Math.round(workArea.x + (workArea.width - hudW) / 2),
+          y: Math.round(workArea.y + workArea.height - hudH - 12),
+        })
+      }
+      hudWindow.setResizable(false)
+      if (!target && isRecordingActive) {
+        hudWindow.showInactive()
+      }
+    } catch {
+      // ignore window bound update error
+    }
+  }
+
+  broadcastHudHiddenState()
+  try {
+    updateTrayState()
+  } catch {
+    // ignore
+  }
+  return isHudHiddenDuringRecording
+}
+
+function registerRecordingHudHideShortcut() {
+  try {
+    globalShortcut.unregister('Alt+H')
+    const ok = globalShortcut.register('Alt+H', () => {
+      if (isRecordingActive) {
+        setHudHiddenDuringRecording(!isHudHiddenDuringRecording)
+      }
+    })
+    if (!ok) {
+      console.warn('[Shortcut] Failed to register Alt+H global shortcut')
+    }
+  } catch {
+    // ignore shortcut conflict
+  }
+}
+
+function unregisterRecordingHudHideShortcut() {
+  try {
+    globalShortcut.unregister('Alt+H')
+  } catch {
+    // ignore
+  }
+}
+
+function setHudWebcamSizeInMain(size: HudWebcamPodSize): HudWebcamPodSize {
+  const nextSize = normalizeHudWebcamSize(size)
+  hudWebcamPodSize = nextSize
+
+  if (hudWindow && !hudWindow.isDestroyed() && !isHudHiddenDuringRecording) {
+    try {
+      const cur = hudWindow.getBounds()
+      const workArea = screen.getPrimaryDisplay().workArea
+      const next = getHudWindowSize(nextSize)
+      const centerX = cur.x + cur.width / 2
+      const centerY = cur.y + cur.height / 2
+      const minX = workArea.x + 4
+      const maxX = Math.max(minX, workArea.x + workArea.width - next.width - 4)
+      const minY = workArea.y + 4
+      const maxY = Math.max(minY, workArea.y + workArea.height - next.height - 4)
+      const nextX = Math.round(Math.max(minX, Math.min(maxX, centerX - next.width / 2)))
+      const nextY = Math.round(Math.max(minY, Math.min(maxY, centerY - next.height / 2)))
+      hudWindow.setResizable(true)
+      hudWindow.setBounds({ x: nextX, y: nextY, width: next.width, height: next.height })
+      hudWindow.setResizable(false)
+    } catch {
+      // ignore window resize error
+    }
+  }
+
+  const payload = { size: hudWebcamPodSize }
+  safeSend(dockWindow, 'hud:webcamSize', payload)
+  safeSend(hudWindow, 'hud:webcamSize', payload)
+  return hudWebcamPodSize
+}
+
 // ── Floating Dock-First Launcher & Embedded Recording HUD ────────────────────
 function createDockWindow() {
   if (dockWindow && !dockWindow.isDestroyed()) {
@@ -1862,7 +1995,7 @@ function createDockWindow() {
 
   const workArea = screen.getPrimaryDisplay().workArea
   // Fixed generous transparent overlay window — never resized at runtime to prevent DWM jitter or shadow clipping
-  const dockW = 760
+  const dockW = 880
   const dockH = 540
   const x = Math.round(workArea.x + (workArea.width - dockW) / 2)
   const y = Math.round(workArea.y + workArea.height - dockH)
@@ -2300,6 +2433,8 @@ function cleanupBeforeExit(): void {
   try { stopMouseTracker() } catch { /* ignore */ }
   try { unregisterRecordingAnnotateShortcut() } catch { /* ignore */ }
   try { unregisterRecordingFullCamShortcut() } catch { /* ignore */ }
+  try { unregisterRecordingHudHideShortcut() } catch { /* ignore */ }
+  isHudHiddenDuringRecording = false
   try { globalShortcut.unregisterAll() } catch { /* ignore */ }
   try { closeAllExportDecoders() } catch { /* ignore */ }
   if (activeExport) {
@@ -3355,6 +3490,8 @@ ipcMain.handle(
       return { ok: false, mode: 'fallback' as const, nativeCursorHidden: false }
     }
     registerRecordingAnnotateShortcut()
+    registerRecordingHudHideShortcut()
+    setHudHiddenDuringRecording(false)
     if (metaObj?.webcamEnabled) {
       registerRecordingFullCamShortcut()
     }
@@ -3585,6 +3722,26 @@ ipcMain.handle('hud:syncState', (_e, payload: unknown) => {
   safeSend(hudWindow, 'hud:state', payload)
 })
 
+ipcMain.handle('hud:setHidden', (_e, hidden: boolean) => {
+  return setHudHiddenDuringRecording(hidden)
+})
+
+ipcMain.handle('hud:toggleHidden', () => {
+  return setHudHiddenDuringRecording(!isHudHiddenDuringRecording)
+})
+
+ipcMain.handle('hud:getHidden', () => {
+  return { hidden: isHudHiddenDuringRecording }
+})
+
+ipcMain.handle('hud:setWebcamSize', (_e, size: 'sm' | 'md' | 'lg') => {
+  return setHudWebcamSizeInMain(size)
+})
+
+ipcMain.handle('hud:getWebcamSize', () => {
+  return { size: hudWebcamPodSize }
+})
+
 ipcMain.handle('recording:started', () => {
   if (!isRecordingActive || recordingStartTimeMs <= 0) {
     recordingStartTimeMs = Date.now()
@@ -3663,6 +3820,8 @@ ipcMain.handle(
         try { stopMouseTracker() } catch (e) { console.warn('[Stop] stopMouseTracker error:', e) }
         try { unregisterRecordingAnnotateShortcut() } catch (e) { console.warn('[Stop] unregisterShortcut error:', e) }
         try { unregisterRecordingFullCamShortcut() } catch (e) { console.warn('[Stop] unregisterFullCamShortcut error:', e) }
+        try { unregisterRecordingHudHideShortcut() } catch (e) { console.warn('[Stop] unregisterHudHideShortcut error:', e) }
+        setHudHiddenDuringRecording(false)
         broadcastAnnotateMode(false, true)
         if (annotateWindow && !annotateWindow.isDestroyed()) {
           try {
@@ -3860,8 +4019,10 @@ ipcMain.handle('recorder:abort', async (_e, fromDock = false) => {
   recordingStartTime = 0
   try { unregisterRecordingAnnotateShortcut() } catch { /* ignore */ }
   try { unregisterRecordingFullCamShortcut() } catch { /* ignore */ }
+  try { unregisterRecordingHudHideShortcut() } catch { /* ignore */ }
   broadcastAnnotateMode(false, true)
   isRecordingActive = false
+  setHudHiddenDuringRecording(false)
   isRecordingPaused = false
   recordingStartTimeMs = 0
   totalPausedMs = 0

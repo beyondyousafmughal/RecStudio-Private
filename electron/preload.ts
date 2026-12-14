@@ -253,6 +253,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     markerCount: number
     webcamEnabled?: boolean
     fullCamActive?: boolean
+    webcamFrame?: string | null
   }): Promise<void> => ipcRenderer.invoke('hud:syncState', state),
 
   sendHudCommand: (
@@ -268,11 +269,37 @@ contextBridge.exposeInMainWorld('electronAPI', {
       markerCount: number
       webcamEnabled?: boolean
       fullCamActive?: boolean
+      webcamFrame?: string | null
     }) => void
   ): (() => void) => {
     const handler = (_e: unknown, data: any) => callback(data)
     ipcRenderer.on('hud:state', handler)
     return () => ipcRenderer.removeListener('hud:state', handler)
+  },
+
+  setHudHidden: (hidden: boolean): Promise<boolean> =>
+    ipcRenderer.invoke('hud:setHidden', hidden),
+
+  toggleHudHidden: (): Promise<boolean> => ipcRenderer.invoke('hud:toggleHidden'),
+
+  getHudHidden: (): Promise<{ hidden: boolean }> => ipcRenderer.invoke('hud:getHidden'),
+
+  onHudHiddenState: (callback: (payload: { hidden: boolean }) => void): (() => void) => {
+    const handler = (_e: unknown, payload: any) => callback(payload)
+    ipcRenderer.on('hud:hiddenState', handler)
+    return () => ipcRenderer.removeListener('hud:hiddenState', handler)
+  },
+
+  setHudWebcamSize: (size: 'sm' | 'md' | 'lg'): Promise<'sm' | 'md' | 'lg'> =>
+    ipcRenderer.invoke('hud:setWebcamSize', size),
+
+  getHudWebcamSize: (): Promise<{ size: 'sm' | 'md' | 'lg' }> =>
+    ipcRenderer.invoke('hud:getWebcamSize'),
+
+  onHudWebcamSize: (callback: (payload: { size: 'sm' | 'md' | 'lg' }) => void): (() => void) => {
+    const handler = (_e: unknown, payload: any) => callback(payload)
+    ipcRenderer.on('hud:webcamSize', handler)
+    return () => ipcRenderer.removeListener('hud:webcamSize', handler)
   },
 
   onHudCommand: (

@@ -257,7 +257,7 @@ export default function VideoCropOverlay({
           onLostPointerCapture={endDrag}
           className="relative shadow-2xl"
         >
-          <div className="absolute inset-0 rounded-xl overflow-hidden border border-white/[0.12] bg-black">
+          <div className="absolute inset-0 rounded-[6px] overflow-hidden border border-white/[0.14] bg-black">
             <canvas
               ref={previewCanvasRef}
               width={previewCanvasW}
@@ -308,7 +308,7 @@ export default function VideoCropOverlay({
               top: `${safeCrop.top * 100}%`,
               width: `${keptW * 100}%`,
               height: `${keptH * 100}%`,
-              boxShadow: 'inset 0 0 0 2px #2580FF',
+              boxShadow: 'inset 0 0 0 1.5px #FFFFFF',
             }}
             className="absolute cursor-move"
           >
@@ -330,28 +330,28 @@ export default function VideoCropOverlay({
               title="Drag to crop Top edge"
               className="absolute -top-2.5 left-1/2 -translate-x-1/2 w-14 h-5 flex items-center justify-center cursor-ns-resize z-10"
             >
-              <div className="w-9 h-1.5 rounded-full bg-white border border-[#2580FF] shadow-md" />
+              <div className="w-9 h-1.5 rounded-full bg-white border border-[#090A0C]/60 shadow-md" />
             </div>
             <div
               onPointerDown={(e) => startDrag(e, 'b')}
               title="Drag to crop Bottom edge"
               className="absolute -bottom-2.5 left-1/2 -translate-x-1/2 w-14 h-5 flex items-center justify-center cursor-ns-resize z-10"
             >
-              <div className="w-9 h-1.5 rounded-full bg-white border border-[#2580FF] shadow-md" />
+              <div className="w-9 h-1.5 rounded-full bg-white border border-[#090A0C]/60 shadow-md" />
             </div>
             <div
               onPointerDown={(e) => startDrag(e, 'l')}
               title="Drag to crop Left edge"
               className="absolute -left-2.5 top-1/2 -translate-y-1/2 w-5 h-14 flex items-center justify-center cursor-ew-resize z-10"
             >
-              <div className="h-9 w-1.5 rounded-full bg-white border border-[#2580FF] shadow-md" />
+              <div className="h-9 w-1.5 rounded-full bg-white border border-[#090A0C]/60 shadow-md" />
             </div>
             <div
               onPointerDown={(e) => startDrag(e, 'r')}
               title="Drag to crop Right edge"
               className="absolute -right-2.5 top-1/2 -translate-y-1/2 w-5 h-14 flex items-center justify-center cursor-ew-resize z-10"
             >
-              <div className="h-9 w-1.5 rounded-full bg-white border border-[#2580FF] shadow-md" />
+              <div className="h-9 w-1.5 rounded-full bg-white border border-[#090A0C]/60 shadow-md" />
             </div>
 
             {/* 4 Corner Handles (Hold Shift to Lock Aspect Ratio) */}
@@ -360,43 +360,43 @@ export default function VideoCropOverlay({
               title="Drag corner to crop (hold Shift to lock aspect ratio)"
               className="absolute -top-3 -left-3 w-6 h-6 flex items-center justify-center cursor-nwse-resize z-20"
             >
-              <div className="w-3.5 h-3.5 rounded-full bg-white border-2 border-[#2580FF] shadow-md" />
+              <div className="w-3.5 h-3.5 rounded-full bg-white border-2 border-[#090A0C]/80 shadow-md" />
             </div>
             <div
               onPointerDown={(e) => startDrag(e, 'ne')}
               title="Drag corner to crop (hold Shift to lock aspect ratio)"
               className="absolute -top-3 -right-3 w-6 h-6 flex items-center justify-center cursor-nesw-resize z-20"
             >
-              <div className="w-3.5 h-3.5 rounded-full bg-white border-2 border-[#2580FF] shadow-md" />
+              <div className="w-3.5 h-3.5 rounded-full bg-white border-2 border-[#090A0C]/80 shadow-md" />
             </div>
             <div
               onPointerDown={(e) => startDrag(e, 'sw')}
               title="Drag corner to crop (hold Shift to lock aspect ratio)"
               className="absolute -bottom-3 -left-3 w-6 h-6 flex items-center justify-center cursor-nesw-resize z-20"
             >
-              <div className="w-3.5 h-3.5 rounded-full bg-white border-2 border-[#2580FF] shadow-md" />
+              <div className="w-3.5 h-3.5 rounded-full bg-white border-2 border-[#090A0C]/80 shadow-md" />
             </div>
             <div
               onPointerDown={(e) => startDrag(e, 'se')}
               title="Drag corner to crop (hold Shift to lock aspect ratio)"
               className="absolute -bottom-3 -right-3 w-6 h-6 flex items-center justify-center cursor-nwse-resize z-20"
             >
-              <div className="w-3.5 h-3.5 rounded-full bg-white border-2 border-[#2580FF] shadow-md" />
+              <div className="w-3.5 h-3.5 rounded-full bg-white border-2 border-[#090A0C]/80 shadow-md" />
             </div>
           </div>
         </div>
       </div>
 
-      {/* Floating Crop Action Bar (Dark & Light Mode themed cleanly) */}
-      <div className="shrink-0 w-fit max-w-full rounded-2xl bg-[#161618] border border-white/[0.09] shadow-2xl px-3 py-2 flex flex-wrap items-center justify-center gap-2.5">
+      {/* Floating Crop Action Bar (5A Bento HUD) */}
+      <div className="theme-stage-capsule shrink-0 w-fit max-w-full rounded-[10px] px-2.5 py-1.5 flex flex-wrap items-center justify-center gap-2">
         {/* Live Cropped Output Pixels */}
-        <span className="px-2 py-1 rounded-lg bg-[#0D0D0F] border border-white/[0.07] text-[11px] font-mono tabular-nums text-[#F5F5F7]">
+        <span className="px-2 py-0.5 rounded-[6px] bg-[#0C0D10] border border-white/[0.08] text-[11.5px] font-mono tabular-nums text-[#F4F4F5]">
           {outPxW} × {outPxH}
         </span>
 
-        <div className="w-px h-4 bg-white/[0.08]" />
+        <div className="w-px h-4 bg-white/[0.10]" />
 
-        {/* 1-Click Quick Trim Pills */}
+        {/* 1-Click Quick Trim Buttons */}
         <button
           type="button"
           onClick={() =>
@@ -407,10 +407,10 @@ export default function VideoCropOverlay({
               })
             )
           }
-          className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+          className={`h-[24px] px-2.5 rounded-[7px] text-[11.5px] font-medium border transition-colors ${
             taskbarTrimmed
-              ? 'bg-[#163159] border-[#3B82F6] text-white'
-              : 'bg-[#1F1F24] hover:bg-[#27272E] border-white/[0.08] text-[#EBEBF5]/85'
+              ? 'keep-ink-text bg-white border-white text-[#090A0C] font-semibold'
+              : 'bg-[#181A1F] hover:bg-[#1F2229] border-white/[0.08] text-[#F4F4F5]/85'
           }`}
         >
           Hide Taskbar
@@ -426,19 +426,19 @@ export default function VideoCropOverlay({
               })
             )
           }
-          className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+          className={`h-[24px] px-2.5 rounded-[7px] text-[11.5px] font-medium border transition-colors ${
             topBarTrimmed
-              ? 'bg-[#163159] border-[#3B82F6] text-white'
-              : 'bg-[#1F1F24] hover:bg-[#27272E] border-white/[0.08] text-[#EBEBF5]/85'
+              ? 'keep-ink-text bg-white border-white text-[#090A0C] font-semibold'
+              : 'bg-[#181A1F] hover:bg-[#1F2229] border-white/[0.08] text-[#F4F4F5]/85'
           }`}
         >
           Hide Top Bar
         </button>
 
-        <div className="w-px h-4 bg-white/[0.08]" />
+        <div className="w-px h-4 bg-white/[0.10]" />
 
         {/* Fine-Tune Pixel Inputs (Top, Bottom, Left, Right) */}
-        <div className="flex items-center gap-1.5 text-[10.5px]">
+        <div className="flex items-center gap-1 text-[11px]">
           {(
             [
               { key: 'top', label: 'T', denom: srcH },
@@ -449,10 +449,10 @@ export default function VideoCropOverlay({
           ).map((item) => (
             <label
               key={item.key}
-              className="flex items-center gap-1 bg-[#1F1F24] border border-white/[0.07] rounded-lg px-1.5 py-0.5 focus-within:border-[#2580FF]"
+              className="mac-input !h-[24px] flex items-center gap-1 !rounded-[6px] px-1.5"
               title={`${item.key.toUpperCase()} trim in source pixels`}
             >
-              <span className="font-semibold text-[#EBEBF5]/45">{item.label}</span>
+              <span className="font-mono font-medium text-[#8B8E98]">{item.label}</span>
               <input
                 type="number"
                 min={0}
@@ -485,20 +485,20 @@ export default function VideoCropOverlay({
                     e.currentTarget.blur()
                   }
                 }}
-                className="w-11 bg-transparent text-[11px] font-mono tabular-nums text-white text-right focus:outline-none"
+                className="w-10 bg-transparent text-[11px] font-mono tabular-nums text-[#F4F4F6] text-right focus:outline-none"
               />
             </label>
           ))}
         </div>
 
-        <div className="w-px h-4 bg-white/[0.08]" />
+        <div className="w-px h-4 bg-white/[0.10]" />
 
         {/* Reset / Cancel / Done */}
         <button
           type="button"
           onClick={onReset}
           title="Reset crop to full frame"
-          className="px-2.5 py-1 rounded-lg bg-[#1F1F24] hover:bg-[#27272E] border border-white/[0.08] text-[11px] font-medium text-[#EBEBF5]/80 flex items-center gap-1 transition-colors"
+          className="btn-studio-secondary h-[24px] px-2 text-[11.5px]"
         >
           <RotateCcw className="w-3 h-3" />
           <span>Reset</span>
@@ -508,7 +508,7 @@ export default function VideoCropOverlay({
           type="button"
           onClick={onCancel}
           title="Cancel Crop (Esc)"
-          className="px-2.5 py-1 rounded-lg bg-[#2C2C2E] hover:bg-[#3A3A3C] text-[11px] font-medium text-[#EBEBF5]/85 flex items-center gap-1 transition-colors"
+          className="btn-studio-secondary h-[24px] px-2.5 text-[11.5px]"
         >
           <X className="w-3 h-3" />
           <span>Cancel</span>
@@ -518,7 +518,7 @@ export default function VideoCropOverlay({
           type="button"
           onClick={onDone}
           title="Apply Crop (Enter)"
-          className="keep-white-text px-3 py-1 rounded-lg bg-[#2580FF] hover:bg-[#3A8EFF] text-white text-[11px] font-semibold flex items-center gap-1 shadow-sm transition-colors"
+          className="btn-studio-primary h-[24px] px-3 text-[11.5px]"
         >
           <Check className="w-3 h-3" />
           <span>Done</span>

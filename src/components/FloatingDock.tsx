@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   Check,
+  ChevronUp,
+  EyeOff,
   FileText,
   Flag,
   GripVertical,
@@ -25,6 +27,16 @@ import { APP_NAME } from '../constants/brand'
 
 type PopoverKind = 'audio' | 'webcam' | null
 type CountdownOption = 0 | 3 | 5
+type WebcamPodSize = 'sm' | 'md' | 'lg'
+
+const HUD_POD_SIZE_KEY = 'recstudio_hud_webcam_size_v1'
+const POD_SIZE_PX: Record<WebcamPodSize, number> = { sm: 58, md: 88, lg: 124 }
+const POD_SIZE_ORDER: WebcamPodSize[] = ['sm', 'md', 'lg']
+const POD_SIZE_LABELS: Array<{ id: WebcamPodSize; label: string }> = [
+  { id: 'sm', label: 'S' },
+  { id: 'md', label: 'M' },
+  { id: 'lg', label: 'L' },
+]
 
 interface MicMeterEntry {
   deviceId: string
@@ -53,6 +65,7 @@ export default function FloatingDock() {
     markerCount,
     isFullCam,
     webcamActive,
+    webcamStream,
     micActive,
     micLevels,
     warning,
@@ -113,12 +126,14 @@ export default function FloatingDock() {
   const meterCtxRef = useRef<AudioContext | null>(null)
   const meterRafRef = useRef<number | null>(null)
 
-  // Webcam popover live preview state
+  // Webcam pod & popover live preview state (single shared stream to prevent camera conflicts)
   const [cams, setCams] = useState<CamEntry[]>([])
   const [camPreviewReady, setCamPreviewReady] = useState(false)
   const [camPreviewError, setCamPreviewError] = useState<string | null>(null)
+  const podVideoRef = useRef<HTMLVideoElement | null>(null)
   const camPreviewVideoRef = useRef<HTMLVideoElement | null>(null)
   const camPreviewStreamRef = useRef<MediaStream | null>(null)
+  const camPreviewDeviceRef = useRef<string | null>(null)
 
   const countdownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const markerFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -138,6 +153,49 @@ export default function FloatingDock() {
   }, [])
   const [teleprompterOpen, setTeleprompterOpen] = useState(false)
   const [annotateActive, setAnnotateActive] = useState(false)
+  const [hudHidden, setHudHidden] = useState(false)
+  const [podSize, setPodSize] = useState<WebcamPodSize>(() => {
+    try {
+      const saved = localStorage.getItem(HUD_POD_SIZE_KEY)
+      if (saved === 'md' || saved === 'lg' || saved === 'sm') return saved
+    } catch {
+      // ignore
+    }
+    return 'sm'
+  })
+  const lastPodWheelAtRef = useRef(0)
+  const podPx = POD_SIZE_PX[podSize]
+
+  const applyPodSize = useCallback((next: WebcamPodSize) => {
+    setPodSize(next)
+    try {
+      localStorage.setItem(HUD_POD_SIZE_KEY, next)
+    } catch {
+      // ignore
+    }
+    window.electronAPI?.setHudWebcamSize?.(next)?.catch?.(() => {})
+  }, [])
+
+  const handlePodWheel = useCallback(
+    (e: React.WheelEvent) => {
+      const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX
+      if (Math.abs(delta) < 4) return
+      const now = performance.now()
+      if (now - lastPodWheelAtRef.current < 120) return
+      lastPodWheelAtRef.current = now
+      const idx = POD_SIZE_ORDER.indexOf(podSize)
+      const nextIdx = delta < 0
+        ? Math.min(POD_SIZE_ORDER.length - 1, idx + 1)
+        : Math.max(0, idx - 1)
+      if (nextIdx !== idx) {
+        applyPodSize(POD_SIZE_ORDER[nextIdx])
+      }
+    },
+    [podSize, applyPodSize]
+  )
+
+  const [recordingPodReady, setRecordingPodReady] = useState(false)
+  const recordingPodVideoRef = useRef<HTMLVideoElement | null>(null)
   const [performanceMode, setPerformanceMode] = useState<'normal' | 'advanced'>(() => {
     try {
       const c = localStorage.getItem('recstudio_perf_mode_cache')
@@ -186,6 +244,58 @@ export default function FloatingDock() {
     }
   }, [isNormalMode])
 
+  // Sync Stealth HUD hidden state (Alt+H / Tray / EyeOff) & bind live recording webcam stream
+  useEffect(() => {
+    window.electronAPI?.getHudHidden?.().then((s) => setHudHidden(Boolean(s?.hidden))).catch(() => {})
+    window.electronAPI?.setHudWebcamSize?.(podSize)?.catch?.(() => {})
+    const offHidden = window.electronAPI?.onHudHiddenState?.((p) => {
+      setHudHidden(Boolean(p.hidden))
+    })
+    const offSize = window.electronAPI?.onHudWebcamSize?.((p) => {
+      if (p?.size === 'sm' || p?.size === 'md' || p?.size === 'lg') {
+        setPodSize(p.size)
+      }
+    })
+    return () => {
+      offHidden?.()
+      offSize?.()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    if (state === 'idle') {
+      setHudHidden(false)
+      setRecordingPodReady(false)
+      if (recordingPodVideoRef.current) {
+        recordingPodVideoRef.current.srcObject = null
+      }
+    }
+  }, [state])
+
+  useEffect(() => {
+    if (hudHidden && state === 'recording') {
+      isPointerDownRef.current = false
+      lastIgnoreMouseRef.current = true
+      window.electronAPI?.setDockIgnoreMouse?.(true)
+    }
+  }, [hudHidden, state])
+
+  useEffect(() => {
+    const el = recordingPodVideoRef.current
+    if (!el) return
+    if (state !== 'idle' && webcamActive && webcamStream && !hudHidden) {
+      if (el.srcObject !== webcamStream) {
+        setRecordingPodReady(false)
+        el.srcObject = webcamStream
+      }
+      el.play().catch(() => {})
+    } else if (el.srcObject) {
+      el.srcObject = null
+      setRecordingPodReady(false)
+    }
+  }, [webcamStream, webcamActive, state, hudHidden])
+
   const lastIgnoreMouseRef = useRef<boolean | null>(null)
   const isPointerDownRef = useRef(false)
 
@@ -211,8 +321,10 @@ export default function FloatingDock() {
     setMicMeterMap({})
   }, [])
 
-  const stopCamPreview = useCallback(() => {
+  const stopCamPreview = useCallback((): boolean => {
+    const hadStream = Boolean(camPreviewStreamRef.current)
     setCamPreviewReady(false)
+    camPreviewDeviceRef.current = null
     if (camPreviewStreamRef.current) {
       camPreviewStreamRef.current.getTracks().forEach((t) => {
         try {
@@ -223,9 +335,13 @@ export default function FloatingDock() {
       })
       camPreviewStreamRef.current = null
     }
+    if (podVideoRef.current) {
+      podVideoRef.current.srcObject = null
+    }
     if (camPreviewVideoRef.current) {
       camPreviewVideoRef.current.srcObject = null
     }
+    return hadStream
   }, [])
 
   // Smart click-through for empty transparent overlay area (only sends IPC when state changes)
@@ -424,9 +540,22 @@ export default function FloatingDock() {
     }
   }, [activePopover, state, countdownRemaining, stopAllMeterResources])
 
-  // Webcam popover enumeration & deferred live preview (ONLY streams when a camera is active)
+  // Sync shared webcam preview stream into the popover video element whenever popover opens
   useEffect(() => {
-    if (activePopover !== 'webcam' || state !== 'idle' || countdownRemaining !== null) {
+    if (activePopover !== 'webcam' || !webcamEnabled) return
+    const stream = camPreviewStreamRef.current
+    const el = camPreviewVideoRef.current
+    if (stream && el && el.srcObject !== stream) {
+      el.srcObject = stream
+      el.play().catch(() => {})
+    }
+  }, [activePopover, webcamEnabled, camPreviewReady])
+
+  // Webcam Pod & Popover live preview lifecycle (only streams when camera is toggled ON & idle)
+  useEffect(() => {
+    const needsCamPreview = webcamEnabled && state === 'idle' && countdownRemaining === null
+    const needsEnumOnly = activePopover === 'webcam' && state === 'idle' && countdownRemaining === null
+    if (!needsCamPreview && !needsEnumOnly) {
       stopCamPreview()
       return
     }
@@ -434,29 +563,31 @@ export default function FloatingDock() {
     let cancelled = false
     let deferTimer: ReturnType<typeof setTimeout> | null = null
 
-    async function initWebcamPopover() {
+    async function syncWebcamPodAndPopover() {
       try {
-        let list = await navigator.mediaDevices.enumerateDevices()
-        let videoInputs = list.filter((d) => d.kind === 'videoinput')
-        if (videoInputs.some((d) => !d.label)) {
-          try {
-            const temp = await navigator.mediaDevices.getUserMedia({ video: true, audio: false })
-            temp.getTracks().forEach((t) => t.stop())
-            list = await navigator.mediaDevices.enumerateDevices()
-            videoInputs = list.filter((d) => d.kind === 'videoinput')
-          } catch {
-            // ignore
+        let entries = cams
+        if (entries.length === 0 || activePopover === 'webcam') {
+          let list = await navigator.mediaDevices.enumerateDevices()
+          let videoInputs = list.filter((d) => d.kind === 'videoinput')
+          if (videoInputs.some((d) => !d.label)) {
+            try {
+              const temp = await navigator.mediaDevices.getUserMedia({ video: true, audio: false })
+              temp.getTracks().forEach((t) => t.stop())
+              list = await navigator.mediaDevices.enumerateDevices()
+              videoInputs = list.filter((d) => d.kind === 'videoinput')
+            } catch {
+              // ignore
+            }
           }
+          if (cancelled) return
+
+          entries = videoInputs.map((d, i) => ({
+            deviceId: d.deviceId,
+            label: d.label || `Camera ${i + 1}`,
+          }))
+          setCams(entries)
         }
-        if (cancelled) return
 
-        const entries: CamEntry[] = videoInputs.map((d, i) => ({
-          deviceId: d.deviceId,
-          label: d.label || `Camera ${i + 1}`,
-        }))
-        setCams(entries)
-
-        // Only open a live preview stream when webcam is actually enabled/selected
         if (!webcamEnabled) {
           setCamPreviewError(null)
           stopCamPreview()
@@ -466,13 +597,29 @@ export default function FloatingDock() {
         const targetId = webcamDeviceId || entries[0]?.deviceId || ''
         if (!targetId) {
           setCamPreviewError('No camera detected')
+          stopCamPreview()
+          return
+        }
+
+        // Reuse existing live stream if same device is already active (zero flicker on popover toggle)
+        const existingStream = camPreviewStreamRef.current
+        const hasLiveTrack = Boolean(existingStream?.getVideoTracks().some((t) => t.readyState === 'live'))
+        if (existingStream && hasLiveTrack && camPreviewDeviceRef.current === targetId) {
+          if (podVideoRef.current && podVideoRef.current.srcObject !== existingStream) {
+            podVideoRef.current.srcObject = existingStream
+            podVideoRef.current.play().catch(() => {})
+          }
+          if (camPreviewVideoRef.current && camPreviewVideoRef.current.srcObject !== existingStream) {
+            camPreviewVideoRef.current.srcObject = existingStream
+            camPreviewVideoRef.current.play().catch(() => {})
+          }
           return
         }
 
         setCamPreviewError(null)
         stopCamPreview()
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { deviceId: { exact: targetId }, width: { ideal: 640 }, height: { ideal: 360 } },
+          video: { deviceId: { exact: targetId }, width: { ideal: 480 }, height: { ideal: 360 } },
           audio: false,
         })
         if (cancelled) {
@@ -480,6 +627,11 @@ export default function FloatingDock() {
           return
         }
         camPreviewStreamRef.current = stream
+        camPreviewDeviceRef.current = targetId
+        if (podVideoRef.current) {
+          podVideoRef.current.srcObject = stream
+          podVideoRef.current.play().catch(() => {})
+        }
         if (camPreviewVideoRef.current) {
           camPreviewVideoRef.current.srcObject = stream
           camPreviewVideoRef.current.play().catch(() => {})
@@ -494,21 +646,31 @@ export default function FloatingDock() {
     }
 
     deferTimer = setTimeout(() => {
-      if (!cancelled) initWebcamPopover()
-    }, 120)
+      if (!cancelled) syncWebcamPodAndPopover()
+    }, 60)
 
     return () => {
       cancelled = true
       if (deferTimer) clearTimeout(deferTimer)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activePopover, webcamEnabled, webcamDeviceId, state, countdownRemaining, stopCamPreview])
+
+  // Ensure preview camera tracks are released on unmount
+  useEffect(() => {
+    return () => {
       stopCamPreview()
     }
-  }, [activePopover, webcamEnabled, webcamDeviceId, state, countdownRemaining, stopCamPreview])
+  }, [stopCamPreview])
 
   const beginCaptureNow = useCallback(
     async (src: DesktopSource, crop: PickerCropRect | null) => {
       stopAllMeterResources()
-      stopCamPreview()
+      const hadCamStream = stopCamPreview()
       setActivePopover(null)
+      if (hadCamStream) {
+        await new Promise((resolve) => setTimeout(resolve, 90))
+      }
       await window.electronAPI?.setDockProtection?.(true)
       await startRecording(
         src,
@@ -657,201 +819,383 @@ export default function FloatingDock() {
 
   const levels = micLevels?.length === 8 ? micLevels : [0.15, 0.15, 0.15, 0.15, 0.15, 0.15, 0.15, 0.15]
 
-  // ── Recording / Saving HUD State (Invisible in screen capture) ────────────────
+  // ── Recording / Saving HUD State (Dual-Island Split + Webcam Studio Pod) ──
   if (state === 'recording' || state === 'saving') {
+    if (state === 'recording' && hudHidden) {
+      return (
+        <div className="studio-light-root h-screen w-screen flex items-end justify-end pb-3 pr-3 bg-transparent">
+          <button
+            type="button"
+            data-dock-interactive="true"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => {
+              e.currentTarget.blur()
+              window.electronAPI?.setHudHidden?.(false)
+            }}
+            title="Show controls (Alt+H)"
+            aria-label="Show controls (Alt+H)"
+            className="no-drag hud-peek-dot w-[28px] h-[28px] rounded-full flex items-center justify-center active:scale-95 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                isPaused ? 'bg-[#F59E0B]' : 'bg-[#EF4444] animate-pulse-rec'
+              }`}
+            />
+          </button>
+        </div>
+      )
+    }
+
     return (
-      <div className="studio-light-root h-screen w-screen flex flex-col justify-end items-center pt-6 pb-6 px-6 bg-transparent">
+      <div
+        className="studio-light-root h-screen w-screen flex flex-col justify-end items-center pt-10 px-6 bg-transparent"
+        style={{ paddingBottom: podSize === 'lg' ? 44 : podSize === 'md' ? 30 : 24 }}
+      >
         {warning && (
           <div
             data-dock-interactive="true"
-            className="no-drag mb-2 px-3 py-1 rounded-full bg-[#FF9F0A]/15 border border-[#FF9F0A]/40 text-[11px] text-[#FFD60A] flex items-center gap-2 max-w-[540px]"
+            className="no-drag mb-2.5 px-3 py-1 rounded-[9px] hud-studio-capsule !border-[#F59E0B]/45 text-[11px] text-[#FCD34D] flex items-center gap-2 max-w-[560px]"
           >
             <span className="truncate">{warning}</span>
             <button
               type="button"
-              onClick={clearWarning}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                e.currentTarget.blur()
+                clearWarning()
+              }}
               aria-label="Dismiss warning"
-              className="text-[#FFD60A] hover:text-white shrink-0"
+              className="text-[#FCD34D] hover:text-white shrink-0 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
             >
               <X className="w-3 h-3" />
             </button>
           </div>
         )}
-        <motion.div
-          data-dock-interactive="true"
-          initial={{ scale: 0.95, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          transition={{ type: 'spring', stiffness: 460, damping: 32, mass: 0.7 }}
-          style={{ transformOrigin: 'bottom center' }}
-          className="h-[50px] px-2.5 rounded-full apple-dock-capsule backdrop-blur-xl border border-white/10 flex items-center gap-2 text-[#F5F5F7]"
-        >
-          <div
-            className="drag-region w-5 h-8 flex items-center justify-center text-white/35 hover:text-white/70 cursor-grab active:cursor-grabbing transition-colors shrink-0"
-            title="Drag HUD"
+
+        <div className="flex items-center gap-[12px]">
+          {/* Left Main Module: Fused Webcam Pod + Recording Control Wing */}
+          <motion.div
+            data-dock-interactive="true"
+            initial={{ scale: 0.96, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            transition={{ type: 'spring', stiffness: 460, damping: 32, mass: 0.7 }}
+            style={{ transformOrigin: 'bottom center' }}
+            className="relative flex items-center"
           >
-            <GripVertical className="w-3.5 h-3.5" strokeWidth={1.75} />
-          </div>
-
-          <div className="flex items-center gap-2 no-drag pr-0.5">
-            <span
-              className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                state === 'saving'
-                  ? 'bg-[#0A84FF] animate-pulse'
-                  : isPaused
-                  ? 'bg-[#FF9F0A]'
-                  : 'bg-[#EF4444] animate-pulse-rec'
-              }`}
-            />
-            <span className="font-mono text-[13px] font-semibold tabular-nums tracking-tight text-white min-w-[46px]">
-              {state === 'saving' ? 'Saving…' : formatTimer(elapsed)}
-            </span>
-          </div>
-
-          <div className="h-5 w-px bg-white/10 shrink-0" />
-
-          {/* Live Mic Wave */}
-          <div
-            className="flex items-center gap-1.5 no-drag"
-            title={micActive ? 'Mic live' : micEnabled ? 'Mic unavailable' : 'Mic muted'}
-          >
-            {micActive ? (
-              <Mic className="w-3.5 h-3.5 text-[#30D158] shrink-0" strokeWidth={1.75} />
-            ) : (
-              <MicOff className="w-3.5 h-3.5 text-[#E5E5EA]/55 shrink-0" strokeWidth={1.75} />
-            )}
-            <div className="flex items-center gap-[3px] h-5 w-10 justify-center">
-              {levels.map((lvl, idx) => {
-                const hPct =
-                  micActive && !isPaused && state === 'recording'
-                    ? Math.max(18, Math.min(100, Math.round(lvl * 100)))
-                    : 18
-                return (
-                  <div
-                    key={idx}
-                    className={`w-[2.5px] rounded-full transition-all duration-75 ${
-                      micActive && !isPaused
-                        ? lvl > 0.65
-                          ? 'bg-[#FF9F0A]'
-                          : 'bg-[#30D158]'
-                        : 'bg-white/20'
-                    }`}
-                    style={{ height: `${hPct}%` }}
-                  />
-                )
-              })}
-            </div>
-          </div>
-
-          <div className="h-5 w-px bg-white/10 shrink-0" />
-
-          <div className="flex items-center gap-1.5 no-drag">
-            <button
-              type="button"
-              onClick={togglePause}
-              disabled={state === 'saving'}
-              title={isPaused ? 'Resume recording' : 'Pause recording'}
-              className="h-8 px-2.5 rounded-full bg-white/[0.07] hover:bg-white/[0.13] active:scale-[0.97] border border-white/10 text-[#F5F5F7] flex items-center gap-1.5 text-[12.5px] font-medium transition-all disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
-            >
-              {isPaused ? (
-                <>
-                  <Play className="w-3.5 h-3.5 text-[#30D158] fill-[#30D158]" strokeWidth={1.75} />
-                  <span>Resume</span>
-                </>
-              ) : (
-                <>
-                  <Pause className="w-3.5 h-3.5 text-[#FF9F0A]" strokeWidth={1.75} />
-                  <span>Pause</span>
-                </>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                dropMarker()
-                setMarkerFlash(true)
-                if (markerFlashTimerRef.current) clearTimeout(markerFlashTimerRef.current)
-                markerFlashTimerRef.current = setTimeout(() => {
-                  markerFlashTimerRef.current = null
-                  setMarkerFlash(false)
-                }, 380)
-              }}
-              disabled={state === 'saving'}
-              title="Drop Highlight Marker (M or Ctrl+Shift+M)"
-              className={`h-8 px-2.5 rounded-full border text-[12.5px] font-medium flex items-center gap-1.5 active:scale-[0.97] transition-all disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
-                markerFlash
-                  ? 'bg-[#0A84FF]/25 border-[#3B82F6]/60 text-white'
-                  : 'bg-white/[0.07] hover:bg-white/[0.13] border-white/10 text-[#F5F5F7]'
+            {/* Circular Webcam Studio Pod (keeps live video preview during recording + S/M/L resize) */}
+            <div
+              data-dock-interactive="true"
+              onWheel={handlePodWheel}
+              style={{ width: podPx, height: podPx }}
+              className={`group/pod relative z-20 -mr-[16px] rounded-full p-[2.5px] shrink-0 transition-[width,height] duration-200 ease-out hud-webcam-pod ${
+                webcamActive ? 'is-active' : ''
               }`}
             >
-              <Flag className="w-3.5 h-3.5 text-[#60A5FA]" strokeWidth={1.75} />
-              <span>M</span>
-              {markerCount > 0 && (
-                <span className="font-mono tabular-nums text-[10px] px-1.5 rounded-full bg-[#0A84FF]/25 text-white">
-                  {markerCount}
-                </span>
-              )}
-            </button>
+              {/* Hover S | M | L Size Pill */}
+              <div
+                data-dock-interactive="true"
+                className="no-drag absolute -top-[28px] left-1/2 -translate-x-1/2 z-40 pb-1.5 opacity-0 pointer-events-none group-hover/pod:opacity-100 group-hover/pod:pointer-events-auto transition-opacity duration-150"
+              >
+                <div className="hud-pod-size-pill rounded-full p-0.5 flex items-center gap-0.5">
+                  {POD_SIZE_LABELS.map((sz) => {
+                    const active = podSize === sz.id
+                    return (
+                      <button
+                        key={sz.id}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          e.currentTarget.blur()
+                          applyPodSize(sz.id)
+                        }}
+                        title={`Webcam Pod ${sz.label} (${POD_SIZE_PX[sz.id]}px) · Or scroll wheel`}
+                        className={`no-drag w-[18px] h-[16px] rounded-full text-[9.5px] font-mono font-semibold flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+                          active
+                            ? 'keep-white-text bg-[#0066FF] text-white'
+                            : 'hover:bg-white/10 hover:text-white'
+                        }`}
+                      >
+                        {sz.label}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
 
-            {!isNormalMode && (
               <button
                 type="button"
-                onClick={() => window.electronAPI?.toggleAnnotation?.()}
-                disabled={state === 'saving'}
-                title="Live Screen Laser Pen (Ctrl+D)"
-                className={`h-8 w-8 rounded-full border flex items-center justify-center active:scale-[0.97] transition-all disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
-                  annotateActive
-                    ? 'bg-[#22D3EE]/20 border-[#22D3EE]/60 text-[#22D3EE]'
-                    : 'bg-white/[0.06] hover:bg-white/[0.13] border-white/10 text-[#E5E5EA]/85 hover:text-white'
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.currentTarget.blur()
+                  if (webcamActive && !isNormalMode && state === 'recording') {
+                    toggleFullCam()
+                  }
+                }}
+                disabled={!webcamActive || isNormalMode || state === 'saving'}
+                title={
+                  webcamActive
+                    ? isNormalMode
+                      ? 'Camera recording active (Scroll to resize S/M/L)'
+                      : 'Toggle Full-Screen Camera (Alt+C · Scroll to resize S/M/L)'
+                    : 'Camera Off (Scroll to resize S/M/L)'
+                }
+                className={`no-drag w-full h-full rounded-full overflow-hidden hud-webcam-pod-ring hud-webcam-pod-lens flex items-center justify-center relative disabled:cursor-default focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+                  webcamActive && state === 'recording'
+                    ? isFullCam
+                      ? '!border-[#EF4444]'
+                      : '!border-[#0066FF]'
+                    : ''
                 }`}
               >
-                <PenTool className="w-3.5 h-3.5" strokeWidth={1.75} />
+                {webcamActive && webcamStream ? (
+                  <>
+                    <video
+                      ref={recordingPodVideoRef}
+                      autoPlay
+                      muted
+                      playsInline
+                      onLoadedData={() => setRecordingPodReady(true)}
+                      className={`w-full h-full object-cover -scale-x-100 transition-opacity duration-150 ${
+                        recordingPodReady ? 'opacity-100' : 'opacity-0'
+                      }`}
+                    />
+                    {!recordingPodReady && (
+                      <Video
+                        className="absolute w-[18px] h-[18px] text-[#3B8BFF]"
+                        strokeWidth={1.8}
+                      />
+                    )}
+                  </>
+                ) : webcamActive ? (
+                  <Video
+                    className={`w-[18px] h-[18px] ${
+                      isFullCam ? 'text-[#0066FF]' : 'text-[#3B8BFF]'
+                    }`}
+                    strokeWidth={1.8}
+                  />
+                ) : (
+                  <VideoOff className="w-[18px] h-[18px]" strokeWidth={1.65} />
+                )}
               </button>
-            )}
+              <span
+                className={`pointer-events-none absolute bottom-0.5 right-0.5 w-2.5 h-2.5 rounded-full hud-webcam-pod-dot ${
+                  webcamActive
+                    ? state === 'recording' && !isPaused
+                      ? 'bg-[#EF4444] animate-pulse-rec'
+                      : 'bg-[#0066FF]'
+                    : 'bg-[#52525B]'
+                }`}
+              />
+            </div>
 
+            {/* Active Recording Control Wing */}
+            <div className="relative z-10 h-[46px] pl-[24px] pr-2.5 rounded-r-[14px] rounded-l-[10px] hud-studio-capsule drag-region flex items-center gap-2">
+              <div
+                className="drag-region w-3.5 h-7 flex items-center justify-center opacity-45 hover:opacity-85 cursor-grab active:cursor-grabbing transition-opacity shrink-0"
+                title="Drag HUD"
+              >
+                <GripVertical className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </div>
+
+              <div className="flex items-center gap-2 no-drag pr-0.5">
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    state === 'saving'
+                      ? 'bg-[#0066FF] animate-pulse'
+                      : isPaused
+                      ? 'bg-[#F59E0B]'
+                      : 'bg-[#EF4444] animate-pulse-rec'
+                  }`}
+                />
+                <span className="font-mono text-[13px] font-semibold tabular-nums tracking-tight min-w-[46px]">
+                  {state === 'saving' ? 'Saving…' : formatTimer(elapsed)}
+                </span>
+              </div>
+
+              <div className="hud-divider h-5 w-px bg-white/[0.08] shrink-0" />
+
+              {/* Live Segmented VU Meter */}
+              <div
+                className="flex items-center gap-1.5 no-drag"
+                title={micActive ? 'Mic live' : micEnabled ? 'Mic unavailable' : 'Mic muted'}
+              >
+                {micActive ? (
+                  <Mic className="w-3.5 h-3.5 text-[#3B8BFF] shrink-0" strokeWidth={1.75} />
+                ) : (
+                  <MicOff className="w-3.5 h-3.5 text-[#8E929B] shrink-0" strokeWidth={1.75} />
+                )}
+                <div className="flex items-end gap-[2px] h-3.5 w-9 justify-center">
+                  {levels.map((lvl, idx) => {
+                    const isLit = micActive && !isPaused && state === 'recording' && lvl > (idx + 1) * 0.1
+                    const barColor = !isLit
+                      ? 'bg-white/[0.14]'
+                      : idx >= 7
+                      ? 'bg-[#EF4444]'
+                      : idx >= 5
+                      ? 'bg-[#F59E0B]'
+                      : 'bg-[#34D399]'
+                    return (
+                      <div
+                        key={idx}
+                        className={`w-[2.5px] rounded-[1px] transition-colors duration-75 ${barColor}`}
+                        style={{ height: `${42 + idx * 8}%` }}
+                      />
+                    )
+                  })}
+                </div>
+              </div>
+
+              <div className="hud-divider h-5 w-px bg-white/[0.08] shrink-0" />
+
+              <div className="flex items-center gap-1.5 no-drag">
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={(e) => {
+                    e.currentTarget.blur()
+                    togglePause()
+                  }}
+                  disabled={state === 'saving'}
+                  title={isPaused ? 'Resume recording' : 'Pause recording'}
+                  className="hud-control-btn h-[32px] px-2.5 text-[12px] font-medium flex items-center gap-1.5 active:scale-[0.96] disabled:opacity-40 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+                >
+                  {isPaused ? (
+                    <>
+                      <Play className="w-3 h-3 text-[#34D399] fill-[#34D399]" strokeWidth={1.75} />
+                      <span>Resume</span>
+                    </>
+                  ) : (
+                    <>
+                      <Pause className="w-3 h-3 text-[#F59E0B]" strokeWidth={1.75} />
+                      <span>Pause</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={(e) => {
+                    e.currentTarget.blur()
+                    dropMarker()
+                    setMarkerFlash(true)
+                    if (markerFlashTimerRef.current) clearTimeout(markerFlashTimerRef.current)
+                    markerFlashTimerRef.current = setTimeout(() => {
+                      markerFlashTimerRef.current = null
+                      setMarkerFlash(false)
+                    }, 380)
+                  }}
+                  disabled={state === 'saving'}
+                  title="Drop Highlight Marker (M or Ctrl+Shift+M)"
+                  className={`h-[32px] px-2 text-[12px] font-medium flex items-center gap-1 active:scale-[0.96] disabled:opacity-40 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+                    markerFlash ? 'hud-control-btn-active' : 'hud-control-btn'
+                  }`}
+                >
+                  <Flag className="w-3 h-3" strokeWidth={1.75} />
+                  <span>M</span>
+                  {markerCount > 0 && (
+                    <span className="font-mono tabular-nums text-[10px] px-1 rounded-[4px] bg-white/10">
+                      {markerCount}
+                    </span>
+                  )}
+                </button>
+
+                {!isNormalMode && (
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={(e) => {
+                      e.currentTarget.blur()
+                      window.electronAPI?.toggleAnnotation?.()
+                    }}
+                    disabled={state === 'saving'}
+                    title="Live Screen Laser Pen (Ctrl+D)"
+                    className={`h-[32px] w-[32px] flex items-center justify-center active:scale-[0.96] disabled:opacity-40 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+                      annotateActive ? 'hud-control-btn-active' : 'hud-control-btn'
+                    }`}
+                  >
+                    <PenTool className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </button>
+                )}
+
+                {webcamActive && !isNormalMode && (
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={(e) => {
+                      e.currentTarget.blur()
+                      toggleFullCam()
+                    }}
+                    disabled={state === 'saving'}
+                    title="Toggle Full-Screen Camera (Alt+C)"
+                    className={`h-[32px] px-2 text-[12px] font-medium flex items-center gap-1 active:scale-[0.96] disabled:opacity-40 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+                      isFullCam ? 'hud-control-btn-active' : 'hud-control-btn'
+                    }`}
+                  >
+                    <Video className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    <span>Full Cam</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={(e) => {
+                    e.currentTarget.blur()
+                    handleStopAndOpenEditor()
+                  }}
+                  disabled={state === 'saving'}
+                  title="Stop Recording & Open in Editor"
+                  className="keep-white-text h-[32px] px-3 rounded-[9px] bg-[#EF4444] hover:bg-[#F05252] disabled:opacity-50 text-white text-[12px] font-semibold flex items-center gap-1.5 shadow-[0_2px_10px_rgba(239,68,68,0.30)] active:scale-95 transition-all duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+                >
+                  <Square className="w-3 h-3 fill-white" strokeWidth={1.75} />
+                  <span>Stop</span>
+                </button>
+              </div>
+            </div>
+          </motion.div>
+
+          {/* Right Detached Utility Island */}
+          <motion.div
+            data-dock-interactive="true"
+            initial={{ scale: 0.96, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            transition={{ type: 'spring', stiffness: 460, damping: 32, mass: 0.7 }}
+            style={{ transformOrigin: 'bottom center' }}
+            className="h-[46px] px-2 rounded-[14px] hud-studio-capsule drag-region flex items-center gap-1.5"
+          >
             <button
               type="button"
-              onClick={() => window.electronAPI?.toggleTeleprompter?.()}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                e.currentTarget.blur()
+                window.electronAPI?.toggleTeleprompter?.()
+              }}
               disabled={state === 'saving'}
               title="Toggle Invisible Teleprompter"
-              className={`h-8 w-8 rounded-full border flex items-center justify-center active:scale-[0.97] transition-all disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
-                teleprompterOpen
-                  ? 'bg-[#0A84FF]/20 border-[#3B82F6]/55 text-[#60A5FA]'
-                  : 'bg-white/[0.06] hover:bg-white/[0.13] border-white/10 text-[#E5E5EA]/85 hover:text-white'
+              className={`no-drag hud-utility-btn w-[32px] h-[32px] flex items-center justify-center active:scale-[0.96] disabled:opacity-40 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+                teleprompterOpen ? 'is-active' : ''
               }`}
             >
               <FileText className="w-3.5 h-3.5" strokeWidth={1.75} />
             </button>
 
-            {webcamActive && !isNormalMode && (
-              <button
-                type="button"
-                onClick={toggleFullCam}
-                disabled={state === 'saving'}
-                title="Toggle Full-Screen Camera (Alt+C)"
-                className={`h-8 px-2.5 rounded-full border text-[12.5px] font-medium flex items-center gap-1.5 active:scale-[0.97] transition-all disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
-                  isFullCam
-                    ? 'bg-[#2580FF] border-[#60A5FA]/70 text-white'
-                    : 'bg-white/[0.07] hover:bg-white/[0.13] border-white/10 text-[#E5E5EA]/85 hover:text-white'
-                }`}
-              >
-                <Video className="w-3.5 h-3.5" strokeWidth={1.75} />
-                <span>Full Cam</span>
-              </button>
-            )}
-
             <button
               type="button"
-              onClick={handleStopAndOpenEditor}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                e.currentTarget.blur()
+                window.electronAPI?.setHudHidden?.(true)
+              }}
               disabled={state === 'saving'}
-              title="Stop Recording & Open in Editor"
-              className="h-8 px-3 rounded-full bg-[#EF4444] hover:bg-[#F85149] active:scale-[0.97] disabled:opacity-50 text-white text-[12.5px] font-semibold flex items-center gap-1.5 ring-1 ring-inset ring-white/15 transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-red-400/70"
+              title="Hide bar (Alt+H)"
+              className="no-drag hud-utility-btn w-[32px] h-[32px] flex items-center justify-center active:scale-[0.96] disabled:opacity-40 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
             >
-              <Square className="w-3 h-3 fill-white" strokeWidth={1.75} />
-              <span>Stop</span>
+              <EyeOff className="w-3.5 h-3.5" strokeWidth={1.75} />
             </button>
-          </div>
-        </motion.div>
+          </motion.div>
+        </div>
       </div>
     )
   }
@@ -859,25 +1203,32 @@ export default function FloatingDock() {
   // ── Countdown Pill ───────────────────────────────────────────────────────────
   if (countdownRemaining !== null) {
     return (
-      <div className="studio-light-root h-screen w-screen flex flex-col justify-end items-center pt-6 pb-6 px-6 bg-transparent">
+      <div
+        className="studio-light-root h-screen w-screen flex flex-col justify-end items-center pt-10 px-6 bg-transparent"
+        style={{ paddingBottom: podSize === 'lg' ? 44 : podSize === 'md' ? 30 : 24 }}
+      >
         <motion.div
           data-dock-interactive="true"
-          initial={{ scale: 0.94, opacity: 0 }}
+          initial={{ scale: 0.96, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}
           transition={{ type: 'spring', stiffness: 460, damping: 32, mass: 0.7 }}
           style={{ transformOrigin: 'bottom center' }}
-          className="h-[50px] px-3.5 rounded-full apple-dock-capsule backdrop-blur-xl border border-white/10 flex items-center gap-3 text-[#F5F5F7]"
+          className="h-[46px] px-3 rounded-[14px] hud-studio-capsule flex items-center gap-3"
         >
-          <span className="w-7 h-7 rounded-full bg-[#EF4444]/20 border border-[#EF4444]/55 text-[#F87171] font-mono tabular-nums text-[13px] font-bold flex items-center justify-center animate-pulse">
+          <span className="w-6 h-6 rounded-full bg-[#EF4444]/20 border border-[#EF4444]/55 text-[#EF4444] font-mono tabular-nums text-[12.5px] font-bold flex items-center justify-center animate-pulse">
             {countdownRemaining}
           </span>
-          <span className="text-[13px] font-medium text-[#F5F5F7]/90">
+          <span className="text-[13px] font-medium opacity-90">
             Recording starts in {countdownRemaining}s…
           </span>
           <button
             type="button"
-            onClick={handleCancelCountdown}
-            className="no-drag h-8 px-3 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/10 active:scale-[0.97] text-[12px] font-medium text-[#F5F5F7] transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => {
+              e.currentTarget.blur()
+              handleCancelCountdown()
+            }}
+            className="no-drag hud-control-btn h-[28px] px-2.5 text-[12px] font-medium active:scale-[0.96] focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
           >
             Cancel
           </button>
@@ -886,65 +1237,62 @@ export default function FloatingDock() {
     )
   }
 
-  // ── Launcher Dock Pill + Upward Popovers ─────────────────────────────────────
+  // ── Launcher Dock Capsule + Upward Bento Popovers ────────────────────────────
   return (
-    <div className="studio-light-root h-screen w-screen flex flex-col justify-end items-center pt-6 pb-6 px-6 bg-transparent">
-      {/* Upward Popovers (GPU-composited spring animation anchored from bottom center) */}
+    <div
+      className="studio-light-root h-screen w-screen flex flex-col justify-end items-center pt-10 px-6 bg-transparent"
+      style={{ paddingBottom: podSize === 'lg' ? 44 : podSize === 'md' ? 30 : 24 }}
+    >
       <AnimatePresence mode="wait">
         {activePopover === 'audio' && (
           <motion.div
             key="audio-popover"
             data-dock-interactive="true"
-            initial={{ opacity: 0, y: 12, scale: 0.96 }}
+            initial={{ opacity: 0, y: 10, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 8, scale: 0.96 }}
+            exit={{ opacity: 0, y: 6, scale: 0.97 }}
             transition={{ type: 'spring', stiffness: 460, damping: 32, mass: 0.7 }}
             style={{ transformOrigin: 'bottom center' }}
-            className="no-drag mb-3 w-[356px] rounded-[14px] glass-elevated p-2.5 text-[#F5F5F7]"
+            className="no-drag mb-2.5 w-[336px] mac-menu p-2 text-[#F4F4F6]"
           >
-            {/* Computer Audio Toggle Row */}
-            <div className="flex items-center justify-between px-2.5 py-2 rounded-[10px] bg-white/[0.04] border border-white/[0.06] mb-2.5">
-              <div className="flex items-center gap-2.5">
+            <div className="flex items-center justify-between px-2 py-1.5 rounded-[7px] bg-[#181A1F] border border-white/[0.06] mb-1.5">
+              <div className="flex items-center gap-2">
                 <Volume2
-                  className={`w-4 h-4 ${sysAudioEnabled ? 'text-[#0A84FF]' : 'text-[#EBEBF5]/60'}`}
-                  strokeWidth={1.5}
+                  className={`w-3.5 h-3.5 ${sysAudioEnabled ? 'text-white' : 'text-[#8E929B]'}`}
+                  strokeWidth={1.65}
                 />
-                <span className="text-[13px] font-medium text-[#F5F5F7]">Computer audio</span>
+                <span className="text-[13px] font-medium text-[#F4F4F6]">Computer Audio</span>
               </div>
               <button
+                type="button"
                 role="switch"
                 aria-checked={sysAudioEnabled}
                 onClick={() => setSysAudioEnabled((v) => !v)}
-                className={`toggle ${sysAudioEnabled ? 'bg-[#0A84FF]' : 'bg-[#3A3A3C]'}`}
+                className="toggle"
               >
                 <span className={`toggle-thumb ${sysAudioEnabled ? 'translate-x-4' : 'translate-x-0'}`} />
               </button>
             </div>
 
-            <div className="text-[10px] font-semibold uppercase tracking-wider text-[#EBEBF5]/35 px-2 mb-1.5">
-              MICROPHONE
+            <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#98989D] px-2 py-1">
+              Microphone
             </div>
 
-            {/* Turn Off Microphone */}
             <button
+              type="button"
               onClick={() => setMicEnabled(false)}
-              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-[8px] text-[12px] transition-colors mb-1 ${
-                !micEnabled
-                  ? 'bg-white/[0.09] text-white font-medium'
-                  : 'text-[#EBEBF5]/75 hover:bg-white/[0.06]'
-              }`}
+              className={`mac-menu-item mb-0.5 ${!micEnabled ? 'is-focused' : ''}`}
             >
               <span className="flex items-center gap-2">
-                <MicOff className="w-3.5 h-3.5 text-[#EBEBF5]/50" strokeWidth={1.5} />
-                Turn Off Microphone
+                <MicOff className="w-3.5 h-3.5 opacity-80" strokeWidth={1.6} />
+                <span>None (Turn Off Microphone)</span>
               </span>
-              {!micEnabled && <Check className="w-3.5 h-3.5 text-[#0A84FF]" strokeWidth={2} />}
+              {!micEnabled && <Check className="w-3.5 h-3.5" strokeWidth={2} />}
             </button>
 
-            {/* All Available Microphones + Live Real-Time Blue Level Meters */}
             <div className="space-y-0.5 max-h-[180px] overflow-y-auto pr-0.5">
               {mics.length === 0 ? (
-                <div className="px-2.5 py-2 text-[12px] text-[#EBEBF5]/40">
+                <div className="px-2 py-1.5 text-[12px] text-[#98989D]">
                   No microphone inputs detected
                 </div>
               ) : (
@@ -954,36 +1302,43 @@ export default function FloatingDock() {
                   const level = micMeterMap[dev.deviceId] ?? 0
                   return (
                     <button
+                      type="button"
                       key={dev.deviceId}
                       onClick={() => {
                         setMicDeviceId(dev.deviceId)
                         setMicEnabled(true)
                       }}
-                      className={`w-full flex items-center justify-between gap-2.5 px-2.5 py-1.5 rounded-[8px] text-left transition-colors ${
-                        isSelected
-                          ? 'bg-[#0A84FF]/15 border border-[#0A84FF]/35 text-white'
-                          : 'border border-transparent text-[#EBEBF5]/80 hover:bg-white/[0.06]'
-                      }`}
+                      className={`mac-menu-item ${isSelected ? 'is-focused' : ''}`}
                     >
                       <div className="flex items-center gap-2 min-w-0 flex-1">
-                        <Mic
-                          className={`w-3.5 h-3.5 shrink-0 ${
-                            isSelected ? 'text-[#0A84FF]' : 'text-[#EBEBF5]/50'
-                          }`}
-                          strokeWidth={1.5}
-                        />
-                        <span className="text-[12px] truncate">{dev.label}</span>
+                        <Mic className="w-3.5 h-3.5 shrink-0 opacity-85" strokeWidth={1.6} />
+                        <span className="text-[12.5px] truncate">{dev.label}</span>
                       </div>
 
-                      {/* Thin Apple Blue live audio meter */}
-                      <div className="w-16 h-[3px] rounded-full bg-white/10 overflow-hidden shrink-0">
-                        <div
-                          className="h-full rounded-full bg-[#0A84FF] transition-[width] duration-75"
-                          style={{ width: `${Math.round(level * 100)}%` }}
-                        />
+                      <div className="flex items-end gap-[2px] h-3 shrink-0">
+                        {Array.from({ length: 6 }).map((_, idx) => {
+                          const lit = level > (idx + 1) * 0.14
+                          return (
+                            <span
+                              key={idx}
+                                className={`w-[2px] rounded-[1px] ${
+                                !lit
+                                  ? 'bg-white/20'
+                                  : idx >= 5
+                                  ? 'bg-[#FF3B4E]'
+                                  : idx >= 4
+                                  ? 'bg-[#F59E0B]'
+                                  : isSelected
+                                  ? 'bg-white'
+                                  : 'bg-[#34D399]'
+                              }`}
+                              style={{ height: `${45 + idx * 10}%` }}
+                            />
+                          )
+                        })}
                       </div>
 
-                      {isSelected && <Check className="w-3.5 h-3.5 text-[#0A84FF] shrink-0" strokeWidth={2} />}
+                      {isSelected && <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />}
                     </button>
                   )
                 })
@@ -996,27 +1351,26 @@ export default function FloatingDock() {
           <motion.div
             key="webcam-popover"
             data-dock-interactive="true"
-            initial={{ opacity: 0, y: 12, scale: 0.96 }}
+            initial={{ opacity: 0, y: 10, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 8, scale: 0.96 }}
+            exit={{ opacity: 0, y: 6, scale: 0.97 }}
             transition={{ type: 'spring', stiffness: 460, damping: 32, mass: 0.7 }}
             style={{ transformOrigin: 'bottom center' }}
-            className="no-drag mb-3 w-[332px] rounded-[14px] glass-elevated p-2.5 text-[#F5F5F7] space-y-2.5"
+            className="no-drag mb-2.5 w-[316px] mac-menu p-2 text-[#F5F5F7] space-y-1.5"
           >
-            {/* Live Camera Preview ONLY when Webcam is enabled; sleek muted state when Off */}
             {webcamEnabled ? (
-              <div className="w-full h-[136px] rounded-xl bg-[#0D0D0F] border border-white/[0.08] overflow-hidden relative flex items-center justify-center">
+              <div className="w-full h-[132px] rounded-[6px] bg-[#141414] border border-white/[0.08] overflow-hidden relative flex items-center justify-center">
                 <video
                   ref={camPreviewVideoRef}
                   muted
                   playsInline
                   onLoadedData={() => setCamPreviewReady(true)}
-                  className={`w-full h-full object-cover transition-opacity duration-200 ${
+                  className={`w-full h-full object-cover -scale-x-100 transition-opacity duration-200 ${
                     camPreviewReady ? 'opacity-100' : 'opacity-0'
                   }`}
                 />
                 {!camPreviewReady && (
-                  <span className="absolute px-3 text-center text-[11px] text-[#EBEBF5]/45">
+                  <span className="absolute px-3 text-center text-[11px] text-[#98989D]">
                     {camPreviewError
                       ? `Camera unavailable (${camPreviewError})`
                       : cams.length === 0
@@ -1026,59 +1380,48 @@ export default function FloatingDock() {
                 )}
               </div>
             ) : (
-              <div className="w-full h-10 rounded-xl bg-white/[0.03] border border-white/[0.06] flex items-center justify-center gap-2 text-[12px] text-[#EBEBF5]/45">
-                <VideoOff className="w-3.5 h-3.5" strokeWidth={1.5} />
+              <div className="w-full h-9 rounded-[6px] bg-white/[0.04] border border-white/[0.06] flex items-center justify-center gap-2 text-[12px] text-[#98989D]">
+                <VideoOff className="w-3.5 h-3.5" strokeWidth={1.6} />
                 <span>Camera Off</span>
               </div>
             )}
 
-            <div className="text-[10px] font-semibold uppercase tracking-wider text-[#EBEBF5]/35 px-1.5">
-              CAMERA
+            <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#98989D] px-2 pt-0.5">
+              Camera
             </div>
 
             <button
+              type="button"
               onClick={() => setWebcamEnabled(false)}
-              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-[8px] text-[12px] transition-colors ${
-                !webcamEnabled
-                  ? 'bg-white/[0.09] text-white font-medium'
-                  : 'text-[#EBEBF5]/75 hover:bg-white/[0.06]'
-              }`}
+              className={`mac-menu-item ${!webcamEnabled ? 'is-focused' : ''}`}
             >
               <span className="flex items-center gap-2">
-                <VideoOff className="w-3.5 h-3.5 text-[#EBEBF5]/50" strokeWidth={1.5} />
-                Turn Off Webcam
+                <VideoOff className="w-3.5 h-3.5 opacity-80" strokeWidth={1.6} />
+                <span>None (Turn Off Webcam)</span>
               </span>
-              {!webcamEnabled && <Check className="w-3.5 h-3.5 text-[#0A84FF]" strokeWidth={2} />}
+              {!webcamEnabled && <Check className="w-3.5 h-3.5" strokeWidth={2} />}
             </button>
 
-            <div className="space-y-0.5 max-h-[180px] overflow-y-auto pr-0.5">
+            <div className="space-y-0.5 max-h-[160px] overflow-y-auto pr-0.5">
               {cams.map((cam) => {
                 const isSelected =
                   webcamEnabled &&
                   (webcamDeviceId === cam.deviceId || (!webcamDeviceId && cam === cams[0]))
                 return (
                   <button
+                    type="button"
                     key={cam.deviceId}
                     onClick={() => {
                       setWebcamDeviceId(cam.deviceId)
                       setWebcamEnabled(true)
                     }}
-                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[8px] text-[12px] text-left transition-colors ${
-                      isSelected
-                        ? 'bg-[#0A84FF]/15 border border-[#0A84FF]/35 text-white'
-                        : 'border border-transparent text-[#EBEBF5]/80 hover:bg-white/[0.06]'
-                    }`}
+                    className={`mac-menu-item ${isSelected ? 'is-focused' : ''}`}
                   >
-                    <span className="flex items-center gap-2 min-w-0 truncate">
-                      <Video
-                        className={`w-3.5 h-3.5 shrink-0 ${
-                          isSelected ? 'text-[#0A84FF]' : 'text-[#EBEBF5]/50'
-                        }`}
-                        strokeWidth={1.5}
-                      />
+                    <span className="flex items-center gap-2 min-w-0 flex-1 truncate">
+                      <Video className="w-3.5 h-3.5 shrink-0 opacity-85" strokeWidth={1.6} />
                       <span className="truncate">{cam.label}</span>
                     </span>
-                    {isSelected && <Check className="w-3.5 h-3.5 text-[#0A84FF] shrink-0" strokeWidth={2} />}
+                    {isSelected && <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />}
                   </button>
                 )
               })}
@@ -1090,163 +1433,291 @@ export default function FloatingDock() {
       {warning && (
         <div
           data-dock-interactive="true"
-          className="no-drag mb-2 px-3 py-1 rounded-full bg-[#FF9F0A]/15 border border-[#FF9F0A]/40 text-[11px] text-[#FFD60A] flex items-center gap-2 max-w-[540px]"
+          className="no-drag mb-2.5 px-3 py-1 rounded-[9px] hud-studio-capsule !border-[#F59E0B]/45 text-[11px] text-[#FFD60A] flex items-center gap-2 max-w-[560px]"
         >
           <span className="truncate">{warning}</span>
-          <button onClick={clearWarning} className="text-[#FFD60A] hover:text-white">
-            ✕
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => {
+              e.currentTarget.blur()
+              clearWarning()
+            }}
+            aria-label="Dismiss warning"
+            className="text-[#FFD60A] hover:text-white shrink-0 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+          >
+            <X className="w-3 h-3" />
           </button>
         </div>
       )}
 
-      {/* Main Studio Control Capsule */}
-      <motion.div
-        data-dock-interactive="true"
-        initial={{ y: 10, opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }}
-        transition={{ type: 'spring', stiffness: 460, damping: 32, mass: 0.7 }}
-        style={{ transformOrigin: 'bottom center' }}
-        className="h-[50px] px-2.5 rounded-full apple-dock-capsule backdrop-blur-xl border border-white/10 flex items-center gap-2 text-[#F5F5F7]"
-      >
-        {/* Primary Group: Drag Handle, Record Trigger & Source Picker */}
-        <div className="flex items-center gap-1.5">
+      {/* Dual-Island Split Floating Dock + Webcam Studio Pod */}
+      <div className="flex items-center gap-[12px]">
+        {/* Left Main Module: Fused Circular Webcam Pod + Recording Control Wing */}
+        <motion.div
+          data-dock-interactive="true"
+          initial={{ y: 8, opacity: 0 }}
+          animate={{ y: 0, opacity: 1 }}
+          transition={{ type: 'spring', stiffness: 460, damping: 32, mass: 0.7 }}
+          style={{ transformOrigin: 'bottom center' }}
+          className="relative flex items-center"
+        >
+          {/* Circular Webcam Studio Pod (Far Left, fused smoothly into the Wing + S/M/L resize) */}
           <div
             data-dock-interactive="true"
-            className="drag-region w-5 h-8 flex items-center justify-center text-white/35 hover:text-white/70 cursor-grab active:cursor-grabbing transition-colors shrink-0"
-            title="Drag Floating Dock"
+            onWheel={handlePodWheel}
+            style={{ width: podPx, height: podPx }}
+            className={`group/pod relative z-20 -mr-[16px] rounded-full p-[2.5px] shrink-0 transition-[width,height] duration-200 ease-out hud-webcam-pod ${
+              webcamEnabled ? 'is-active' : ''
+            }`}
           >
-            <GripVertical className="w-3.5 h-3.5" strokeWidth={1.75} />
+            {/* Hover S | M | L Size Pill */}
+            <div
+              data-dock-interactive="true"
+              className="no-drag absolute -top-[28px] left-1/2 -translate-x-1/2 z-40 pb-1.5 opacity-0 pointer-events-none group-hover/pod:opacity-100 group-hover/pod:pointer-events-auto transition-opacity duration-150"
+            >
+              <div className="hud-pod-size-pill rounded-full p-0.5 flex items-center gap-0.5">
+                {POD_SIZE_LABELS.map((sz) => {
+                  const active = podSize === sz.id
+                  return (
+                    <button
+                      key={sz.id}
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        e.currentTarget.blur()
+                        applyPodSize(sz.id)
+                      }}
+                      title={`Webcam Pod ${sz.label} (${POD_SIZE_PX[sz.id]}px) · Or scroll wheel`}
+                      className={`no-drag w-[18px] h-[16px] rounded-full text-[9.5px] font-mono font-semibold flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+                        active
+                          ? 'keep-white-text bg-[#0066FF] text-white'
+                          : 'hover:bg-white/10 hover:text-white'
+                      }`}
+                    >
+                      {sz.label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                e.currentTarget.blur()
+                setWebcamEnabled((v) => !v)
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault()
+                setActivePopover((prev) => (prev === 'webcam' ? null : 'webcam'))
+              }}
+              title={
+                webcamEnabled
+                  ? 'Camera On (Click to turn off · Scroll to resize S/M/L)'
+                  : 'Camera Off (Click to enable live webcam pod · Scroll to resize S/M/L)'
+              }
+              className="no-drag w-full h-full rounded-full overflow-hidden hud-webcam-pod-ring hud-webcam-pod-lens relative flex items-center justify-center active:scale-[0.96] transition-transform focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+            >
+              {webcamEnabled ? (
+                <>
+                  <video
+                    ref={podVideoRef}
+                    autoPlay
+                    muted
+                    playsInline
+                    onLoadedData={() => setCamPreviewReady(true)}
+                    className={`w-full h-full object-cover -scale-x-100 transition-opacity duration-200 ${
+                      camPreviewReady ? 'opacity-100' : 'opacity-0'
+                    }`}
+                  />
+                  {!camPreviewReady && (
+                    <Video
+                      className="absolute w-[19px] h-[19px] text-[#3B8BFF]"
+                      strokeWidth={1.75}
+                    />
+                  )}
+                </>
+              ) : (
+                <VideoOff className="w-[19px] h-[19px]" strokeWidth={1.65} />
+              )}
+            </button>
+
+            {/* Camera Active Status Dot */}
+            <span
+              className={`pointer-events-none absolute bottom-0.5 right-0.5 w-2.5 h-2.5 rounded-full hud-webcam-pod-dot ${
+                webcamEnabled ? 'bg-[#0066FF]' : 'bg-[#52525B]'
+              }`}
+            />
+
+            {/* Mini Camera Device Selector Trigger */}
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                e.stopPropagation()
+                e.currentTarget.blur()
+                setActivePopover((prev) => (prev === 'webcam' ? null : 'webcam'))
+              }}
+              title="Choose Camera Device"
+              aria-label="Choose Camera Device"
+              className={`no-drag absolute top-0 -right-1 z-30 w-[18px] h-[18px] rounded-full flex items-center justify-center border transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+                activePopover === 'webcam'
+                  ? 'bg-[#0066FF] border-white/40 text-white'
+                  : 'bg-[#1B1E26] border-white/20 text-[#D4D7DF] hover:bg-[#262A36] hover:text-white'
+              }`}
+            >
+              <ChevronUp className="w-2.5 h-2.5" strokeWidth={2.2} />
+            </button>
           </div>
 
+          {/* Main Recording Control Wing */}
+          <div className="relative z-10 h-[46px] pl-[24px] pr-2.5 rounded-r-[14px] rounded-l-[10px] hud-studio-capsule drag-region flex items-center gap-1.5">
+            <div
+              data-dock-interactive="true"
+              className="drag-region w-3.5 h-7 flex items-center justify-center opacity-40 hover:opacity-80 cursor-grab active:cursor-grabbing transition-opacity shrink-0"
+              title="Drag Floating Bar"
+            >
+              <GripVertical className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </div>
+
+            {/* Crisp Crimson REC Trigger */}
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                e.currentTarget.blur()
+                handleRecordClick()
+              }}
+              title={selectedSource ? 'Start Recording (Ctrl+Shift+R)' : 'Pick a source & Start Recording'}
+              className="no-drag keep-white-text h-[32px] px-3 rounded-[9px] bg-[#EF4444] hover:bg-[#F05252] text-white text-[12px] font-semibold tracking-[0.03em] flex items-center gap-1.5 active:scale-95 transition-all duration-150 shrink-0 shadow-[0_2px_10px_rgba(239,68,68,0.32)] focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+            >
+              <span className="w-2 h-2 rounded-full bg-white" />
+              <span>REC</span>
+            </button>
+
+            {/* Pick Source Pill */}
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                e.currentTarget.blur()
+                setActivePopover(null)
+                window.electronAPI?.openVisualSourcePicker?.()
+              }}
+              title={selectedSource ? `Selected: ${sourceLabel}` : 'Choose Window, Screen, or Custom Area'}
+              className={`no-drag h-[32px] px-2.5 rounded-[9px] flex items-center gap-1.5 text-[12.5px] font-medium max-w-[172px] active:scale-[0.97] shrink-0 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+                selectedSource ? 'hud-control-btn-active' : 'hud-control-btn'
+              }`}
+            >
+              <Monitor className="w-3.5 h-3.5 shrink-0" strokeWidth={1.7} />
+              <span className="truncate">{sourceLabel}</span>
+              {selectedSource && (
+                <span className="w-1.5 h-1.5 rounded-full bg-[#30D158] shrink-0" />
+              )}
+            </button>
+
+            <div className="hud-divider h-5 w-px bg-white/[0.08] mx-0.5 shrink-0" />
+
+            {/* Mic / Audio Toggle Pill */}
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                e.currentTarget.blur()
+                setActivePopover((prev) => (prev === 'audio' ? null : 'audio'))
+              }}
+              title="Audio & Live Microphones"
+              className={`no-drag relative w-[32px] h-[32px] rounded-[9px] flex items-center justify-center active:scale-[0.96] shrink-0 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+                micEnabled || sysAudioEnabled || activePopover === 'audio'
+                  ? 'hud-control-btn-active'
+                  : 'hud-control-btn'
+              }`}
+            >
+              {micEnabled || sysAudioEnabled ? (
+                <Mic className="w-3.5 h-3.5" strokeWidth={1.75} />
+              ) : (
+                <MicOff className="w-3.5 h-3.5" strokeWidth={1.7} />
+              )}
+              {(micEnabled || sysAudioEnabled) && (
+                <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#30D158]" />
+              )}
+            </button>
+
+            {/* Countdown Timer Pill (0s Default) */}
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                e.currentTarget.blur()
+                cycleCountdown()
+              }}
+              title={`Countdown Timer: ${countdownOption}s (click to cycle 0s -> 3s -> 5s)`}
+              className={`no-drag h-[32px] px-2.5 rounded-[9px] flex items-center gap-1.5 text-[12px] font-mono tabular-nums font-medium active:scale-[0.96] shrink-0 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+                countdownOption > 0 ? 'hud-control-btn-active' : 'hud-control-btn'
+              }`}
+            >
+              <Timer className="w-3.5 h-3.5" strokeWidth={1.7} />
+              <span>{countdownOption}s</span>
+            </button>
+          </div>
+        </motion.div>
+
+        {/* Right Detached Utility Island (12px transparent gap between islands) */}
+        <motion.div
+          data-dock-interactive="true"
+          initial={{ y: 8, opacity: 0 }}
+          animate={{ y: 0, opacity: 1 }}
+          transition={{ type: 'spring', stiffness: 460, damping: 32, mass: 0.7 }}
+          style={{ transformOrigin: 'bottom center' }}
+          className="h-[46px] px-2 rounded-[14px] hud-studio-capsule drag-region flex items-center gap-1.5"
+        >
           <button
             type="button"
-            onClick={handleRecordClick}
-            title={selectedSource ? 'Start Recording (Ctrl+Shift+R)' : 'Pick a source & Start Recording'}
-            className="no-drag group relative w-9 h-9 rounded-full bg-[#EF4444] hover:bg-[#F85149] active:scale-[0.94] flex items-center justify-center ring-1 ring-inset ring-white/20 shadow-[0_1px_2px_rgba(0,0,0,0.35)] transition-all shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-400/80"
-          >
-            <span className="w-3 h-3 rounded-full bg-white shadow-[0_1px_1px_rgba(0,0,0,0.2)] group-hover:scale-105 transition-transform" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setActivePopover(null)
-              window.electronAPI?.openVisualSourcePicker?.()
-            }}
-            title={selectedSource ? `Selected: ${sourceLabel}` : 'Choose Window, Screen, or Custom Area'}
-            className={`no-drag h-9 px-3 rounded-full border flex items-center gap-2 text-[13px] font-medium tracking-[-0.01em] max-w-[184px] active:scale-[0.98] transition-all shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
-              selectedSource
-                ? 'bg-[#0A84FF]/18 border-[#3B82F6]/45 text-white hover:bg-[#0A84FF]/24'
-                : 'bg-white/[0.07] hover:bg-white/[0.12] border-white/10 text-[#F5F5F7]'
-            }`}
-          >
-            <Monitor
-              className={`w-4 h-4 shrink-0 ${selectedSource ? 'text-[#60A5FA]' : 'text-[#E5E5EA]/85'}`}
-              strokeWidth={1.75}
-            />
-            <span className="truncate">{sourceLabel}</span>
-          </button>
-        </div>
-
-        <div className="h-5 w-px bg-white/10 shrink-0" />
-
-        {/* Input Toggles Group: Mic, Camera & Countdown Timer */}
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setActivePopover((prev) => (prev === 'audio' ? null : 'audio'))}
-            title="Audio & Live Microphones"
-            className={`no-drag w-9 h-9 rounded-full border flex items-center justify-center active:scale-[0.96] transition-all shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
-              micEnabled || sysAudioEnabled
-                ? 'bg-[#0A84FF]/20 border-[#3B82F6]/50 text-[#60A5FA] hover:bg-[#0A84FF]/26'
-                : activePopover === 'audio'
-                ? 'bg-white/[0.16] border-white/20 text-white'
-                : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.09] text-[#E5E5EA]/80 hover:text-white'
-            }`}
-          >
-            {micEnabled || sysAudioEnabled ? (
-              <Mic className="w-4 h-4" strokeWidth={1.75} />
-            ) : (
-              <MicOff className="w-4 h-4" strokeWidth={1.75} />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActivePopover((prev) => (prev === 'webcam' ? null : 'webcam'))}
-            title="Webcam Overlay"
-            className={`no-drag w-9 h-9 rounded-full border flex items-center justify-center active:scale-[0.96] transition-all shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
-              webcamEnabled
-                ? 'bg-[#0A84FF]/20 border-[#3B82F6]/50 text-[#60A5FA] hover:bg-[#0A84FF]/26'
-                : activePopover === 'webcam'
-                ? 'bg-white/[0.16] border-white/20 text-white'
-                : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.09] text-[#E5E5EA]/80 hover:text-white'
-            }`}
-          >
-            {webcamEnabled ? (
-              <Video className="w-4 h-4" strokeWidth={1.75} />
-            ) : (
-              <VideoOff className="w-4 h-4" strokeWidth={1.75} />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={cycleCountdown}
-            title={`Countdown Timer: ${countdownOption}s (click to cycle 0 -> 3 -> 5)`}
-            className={`no-drag h-9 px-2.5 rounded-full border flex items-center gap-1.5 text-[12.5px] font-mono tabular-nums font-medium active:scale-[0.96] transition-all shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
-              countdownOption > 0
-                ? 'bg-[#0A84FF]/20 border-[#3B82F6]/50 text-[#60A5FA] hover:bg-[#0A84FF]/26'
-                : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.09] text-[#E5E5EA]/80 hover:text-white'
-            }`}
-          >
-            <Timer className="w-3.5 h-3.5" strokeWidth={1.75} />
-            <span>{countdownOption}</span>
-          </button>
-        </div>
-
-        <div className="h-5 w-px bg-white/10 shrink-0" />
-
-        {/* Secondary / Utility Actions Group: Teleprompter, Home & Close */}
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => {
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => {
+              e.currentTarget.blur()
               setActivePopover(null)
               window.electronAPI?.toggleTeleprompter?.()
             }}
-            title="Invisible Teleprompter (Hidden in Screen Capture)"
-            className={`no-drag w-8 h-8 rounded-full border flex items-center justify-center active:scale-[0.96] transition-all shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
-              teleprompterOpen
-                ? 'bg-[#0A84FF]/20 border-[#3B82F6]/50 text-[#60A5FA]'
-                : 'bg-transparent hover:bg-white/[0.10] border-transparent hover:border-white/10 text-[#E5E5EA]/75 hover:text-white'
+            title="Notes / Teleprompter (Hidden in Screen Capture)"
+            className={`no-drag hud-utility-btn w-[32px] h-[32px] flex items-center justify-center active:scale-[0.96] focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+              teleprompterOpen ? 'is-active' : ''
             }`}
           >
-            <FileText className="w-4 h-4" strokeWidth={1.75} />
+            <FileText className="w-3.5 h-3.5" strokeWidth={1.7} />
           </button>
 
           <button
             type="button"
-            onClick={() => {
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => {
+              e.currentTarget.blur()
               setActivePopover(null)
               window.electronAPI?.openStudioLibrary?.()
             }}
-            title={`Open ${APP_NAME} Studio & Recent Recordings Library`}
-            className="no-drag w-8 h-8 rounded-full bg-transparent hover:bg-white/[0.10] active:scale-[0.96] border border-transparent hover:border-white/10 text-[#E5E5EA]/75 hover:text-white flex items-center justify-center transition-all shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
+            title={`Open ${APP_NAME} Library`}
+            className="no-drag hud-utility-btn w-[32px] h-[32px] flex items-center justify-center active:scale-[0.96] focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
           >
-            <Home className="w-4 h-4" strokeWidth={1.75} />
+            <Home className="w-3.5 h-3.5" strokeWidth={1.7} />
           </button>
 
           <button
             type="button"
-            onClick={() => window.electronAPI?.closeDock?.()}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => {
+              e.currentTarget.blur()
+              window.electronAPI?.closeDock?.()
+            }}
             title={`Close ${APP_NAME}`}
-            className="no-drag w-8 h-8 rounded-full bg-transparent hover:bg-[#EF4444]/18 active:scale-[0.96] border border-transparent hover:border-[#EF4444]/40 text-[#E5E5EA]/70 hover:text-[#F87171] flex items-center justify-center transition-all shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-400/70"
+            className="no-drag hud-utility-btn w-[32px] h-[32px] flex items-center justify-center active:scale-[0.96] hover:!bg-[#EF4444]/18 hover:!text-[#FF5A5F] hover:!border-[#EF4444]/35 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
           >
-            <X className="w-4 h-4" strokeWidth={1.75} />
+            <X className="w-3.5 h-3.5" strokeWidth={1.7} />
           </button>
-        </div>
-      </motion.div>
+        </motion.div>
+      </div>
     </div>
   )
 }
