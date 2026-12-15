@@ -695,6 +695,7 @@ export default function FloatingDock() {
   )
 
   const stopInFlightRef = useRef(false)
+  const startInFlightRef = useRef(false)
   const handleStopAndOpenEditor = useCallback(async () => {
     if (stopInFlightRef.current) return
     stopInFlightRef.current = true
@@ -713,41 +714,50 @@ export default function FloatingDock() {
 
   const handleRecordClick = useCallback(async () => {
     if (state === 'recording' || state === 'saving') return
-    if (countdownRemaining !== null) return
+    if (countdownRemaining !== null || startInFlightRef.current) return
+    startInFlightRef.current = true
 
-    let targetSource = selectedSource
-    let targetCrop = selectedCrop
+    try {
+      const targetSource = selectedSource
+      const targetCrop = selectedCrop
 
-    if (!targetSource) {
-      await window.electronAPI?.openVisualSourcePicker?.()
-      return
-    }
-
-    stopAllMeterResources()
-    stopCamPreview()
-    setActivePopover(null)
-
-    if (countdownOption === 0) {
-      await beginCaptureNow(targetSource, targetCrop)
-      return
-    }
-
-    await window.electronAPI?.setDockProtection?.(true)
-    setCountdownRemaining(countdownOption)
-    let left: number = countdownOption
-    countdownTimerRef.current = setInterval(() => {
-      left -= 1
-      if (left <= 0) {
-        if (countdownTimerRef.current) {
-          clearInterval(countdownTimerRef.current)
-          countdownTimerRef.current = null
-        }
-        setCountdownRemaining(null)
-        beginCaptureNow(targetSource!, targetCrop)
-      } else {
-        setCountdownRemaining(left)
+      if (!targetSource) {
+        await window.electronAPI?.openVisualSourcePicker?.()
+        return
       }
-    }, 1000)
+
+      stopAllMeterResources()
+      stopCamPreview()
+      setActivePopover(null)
+
+      if (countdownOption === 0) {
+        await beginCaptureNow(targetSource, targetCrop)
+        return
+      }
+
+      await window.electronAPI?.setDockProtection?.(true)
+      if (countdownTimerRef.current) {
+        clearInterval(countdownTimerRef.current)
+        countdownTimerRef.current = null
+      }
+      setCountdownRemaining(countdownOption)
+      let left: number = countdownOption
+      countdownTimerRef.current = setInterval(() => {
+        left -= 1
+        if (left <= 0) {
+          if (countdownTimerRef.current) {
+            clearInterval(countdownTimerRef.current)
+            countdownTimerRef.current = null
+          }
+          setCountdownRemaining(null)
+          beginCaptureNow(targetSource, targetCrop)
+        } else {
+          setCountdownRemaining(left)
+        }
+      }, 1000)
+    } finally {
+      startInFlightRef.current = false
+    }
   }, [
     state,
     countdownRemaining,
@@ -760,6 +770,7 @@ export default function FloatingDock() {
   ])
 
   const handleCancelCountdown = useCallback(() => {
+    startInFlightRef.current = false
     if (countdownTimerRef.current) {
       clearInterval(countdownTimerRef.current)
       countdownTimerRef.current = null
@@ -834,7 +845,7 @@ export default function FloatingDock() {
             }}
             title="Show controls (Alt+H)"
             aria-label="Show controls (Alt+H)"
-            className="no-drag hud-peek-dot w-[28px] h-[28px] rounded-full flex items-center justify-center active:scale-95 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+            className="no-drag hud-peek-dot w-[28px] h-[28px] rounded-full flex items-center justify-center active:scale-95 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
           >
             <span
               className={`w-2 h-2 rounded-full ${
@@ -865,7 +876,7 @@ export default function FloatingDock() {
                 clearWarning()
               }}
               aria-label="Dismiss warning"
-              className="text-[#FCD34D] hover:text-white shrink-0 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+              className="text-[#FCD34D] hover:text-white shrink-0 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
             >
               <X className="w-3 h-3" />
             </button>
@@ -910,9 +921,9 @@ export default function FloatingDock() {
                           applyPodSize(sz.id)
                         }}
                         title={`Webcam Pod ${sz.label} (${POD_SIZE_PX[sz.id]}px) · Or scroll wheel`}
-                        className={`no-drag w-[18px] h-[16px] rounded-full text-[9.5px] font-mono font-semibold flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+                        className={`no-drag w-[18px] h-[16px] rounded-full text-[9.5px] font-mono font-semibold flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                           active
-                            ? 'keep-white-text bg-[#0066FF] text-white'
+                            ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
                             : 'hover:bg-white/10 hover:text-white'
                         }`}
                       >
@@ -940,11 +951,11 @@ export default function FloatingDock() {
                       : 'Toggle Full-Screen Camera (Alt+C · Scroll to resize S/M/L)'
                     : 'Camera Off (Scroll to resize S/M/L)'
                 }
-                className={`no-drag w-full h-full rounded-full overflow-hidden hud-webcam-pod-ring hud-webcam-pod-lens flex items-center justify-center relative disabled:cursor-default focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+                className={`no-drag w-full h-full rounded-full overflow-hidden hud-webcam-pod-ring hud-webcam-pod-lens flex items-center justify-center relative disabled:cursor-default focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                   webcamActive && state === 'recording'
                     ? isFullCam
                       ? '!border-[#EF4444]'
-                      : '!border-[#0066FF]'
+                      : '!border-[var(--accent)]'
                     : ''
                 }`}
               >
@@ -962,7 +973,7 @@ export default function FloatingDock() {
                     />
                     {!recordingPodReady && (
                       <Video
-                        className="absolute w-[18px] h-[18px] text-[#3B8BFF]"
+                        className="absolute w-[18px] h-[18px] text-[var(--accent-text)]"
                         strokeWidth={1.8}
                       />
                     )}
@@ -970,7 +981,7 @@ export default function FloatingDock() {
                 ) : webcamActive ? (
                   <Video
                     className={`w-[18px] h-[18px] ${
-                      isFullCam ? 'text-[#0066FF]' : 'text-[#3B8BFF]'
+                      isFullCam ? 'text-[var(--accent)]' : 'text-[var(--accent-text)]'
                     }`}
                     strokeWidth={1.8}
                   />
@@ -983,7 +994,7 @@ export default function FloatingDock() {
                   webcamActive
                     ? state === 'recording' && !isPaused
                       ? 'bg-[#EF4444] animate-pulse-rec'
-                      : 'bg-[#0066FF]'
+                      : 'bg-[var(--accent)]'
                     : 'bg-[#52525B]'
                 }`}
               />
@@ -1002,7 +1013,7 @@ export default function FloatingDock() {
                 <span
                   className={`w-2 h-2 rounded-full shrink-0 ${
                     state === 'saving'
-                      ? 'bg-[#0066FF] animate-pulse'
+                      ? 'bg-[var(--accent)] animate-pulse'
                       : isPaused
                       ? 'bg-[#F59E0B]'
                       : 'bg-[#EF4444] animate-pulse-rec'
@@ -1021,7 +1032,7 @@ export default function FloatingDock() {
                 title={micActive ? 'Mic live' : micEnabled ? 'Mic unavailable' : 'Mic muted'}
               >
                 {micActive ? (
-                  <Mic className="w-3.5 h-3.5 text-[#3B8BFF] shrink-0" strokeWidth={1.75} />
+                  <Mic className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" strokeWidth={1.75} />
                 ) : (
                   <MicOff className="w-3.5 h-3.5 text-[#8E929B] shrink-0" strokeWidth={1.75} />
                 )}
@@ -1058,7 +1069,7 @@ export default function FloatingDock() {
                   }}
                   disabled={state === 'saving'}
                   title={isPaused ? 'Resume recording' : 'Pause recording'}
-                  className="hud-control-btn h-[32px] px-2.5 text-[12px] font-medium flex items-center gap-1.5 active:scale-[0.96] disabled:opacity-40 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+                  className="hud-control-btn h-[32px] px-2.5 text-[12px] font-medium flex items-center gap-1.5 active:scale-[0.96] disabled:opacity-40 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
                 >
                   {isPaused ? (
                     <>
@@ -1088,7 +1099,7 @@ export default function FloatingDock() {
                   }}
                   disabled={state === 'saving'}
                   title="Drop Highlight Marker (M or Ctrl+Shift+M)"
-                  className={`h-[32px] px-2 text-[12px] font-medium flex items-center gap-1 active:scale-[0.96] disabled:opacity-40 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+                  className={`h-[32px] px-2 text-[12px] font-medium flex items-center gap-1 active:scale-[0.96] disabled:opacity-40 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                     markerFlash ? 'hud-control-btn-active' : 'hud-control-btn'
                   }`}
                 >
@@ -1111,7 +1122,7 @@ export default function FloatingDock() {
                     }}
                     disabled={state === 'saving'}
                     title="Live Screen Laser Pen (Ctrl+D)"
-                    className={`h-[32px] w-[32px] flex items-center justify-center active:scale-[0.96] disabled:opacity-40 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+                    className={`h-[32px] w-[32px] flex items-center justify-center active:scale-[0.96] disabled:opacity-40 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                       annotateActive ? 'hud-control-btn-active' : 'hud-control-btn'
                     }`}
                   >
@@ -1129,7 +1140,7 @@ export default function FloatingDock() {
                     }}
                     disabled={state === 'saving'}
                     title="Toggle Full-Screen Camera (Alt+C)"
-                    className={`h-[32px] px-2 text-[12px] font-medium flex items-center gap-1 active:scale-[0.96] disabled:opacity-40 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+                    className={`h-[32px] px-2 text-[12px] font-medium flex items-center gap-1 active:scale-[0.96] disabled:opacity-40 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                       isFullCam ? 'hud-control-btn-active' : 'hud-control-btn'
                     }`}
                   >
@@ -1147,7 +1158,7 @@ export default function FloatingDock() {
                   }}
                   disabled={state === 'saving'}
                   title="Stop Recording & Open in Editor"
-                  className="keep-white-text h-[32px] px-3 rounded-[9px] bg-[#EF4444] hover:bg-[#F05252] disabled:opacity-50 text-white text-[12px] font-semibold flex items-center gap-1.5 shadow-[0_2px_10px_rgba(239,68,68,0.30)] active:scale-95 transition-all duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+                  className="keep-white-text h-[32px] px-3 rounded-[9px] bg-[#EF4444] hover:bg-[#F05252] disabled:opacity-50 text-white text-[12px] font-semibold flex items-center gap-1.5 shadow-[0_2px_10px_rgba(239,68,68,0.30)] active:scale-95 transition-all duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
                 >
                   <Square className="w-3 h-3 fill-white" strokeWidth={1.75} />
                   <span>Stop</span>
@@ -1174,7 +1185,7 @@ export default function FloatingDock() {
               }}
               disabled={state === 'saving'}
               title="Toggle Invisible Teleprompter"
-              className={`no-drag hud-utility-btn w-[32px] h-[32px] flex items-center justify-center active:scale-[0.96] disabled:opacity-40 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+              className={`no-drag hud-utility-btn w-[32px] h-[32px] flex items-center justify-center active:scale-[0.96] disabled:opacity-40 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                 teleprompterOpen ? 'is-active' : ''
               }`}
             >
@@ -1190,7 +1201,7 @@ export default function FloatingDock() {
               }}
               disabled={state === 'saving'}
               title="Hide bar (Alt+H)"
-              className="no-drag hud-utility-btn w-[32px] h-[32px] flex items-center justify-center active:scale-[0.96] disabled:opacity-40 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+              className="no-drag hud-utility-btn w-[32px] h-[32px] flex items-center justify-center active:scale-[0.96] disabled:opacity-40 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
             >
               <EyeOff className="w-3.5 h-3.5" strokeWidth={1.75} />
             </button>
@@ -1228,7 +1239,7 @@ export default function FloatingDock() {
               e.currentTarget.blur()
               handleCancelCountdown()
             }}
-            className="no-drag hud-control-btn h-[28px] px-2.5 text-[12px] font-medium active:scale-[0.96] focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+            className="no-drag hud-control-btn h-[28px] px-2.5 text-[12px] font-medium active:scale-[0.96] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
           >
             Cancel
           </button>
@@ -1444,7 +1455,7 @@ export default function FloatingDock() {
               clearWarning()
             }}
             aria-label="Dismiss warning"
-            className="text-[#FFD60A] hover:text-white shrink-0 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+            className="text-[#FFD60A] hover:text-white shrink-0 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
           >
             <X className="w-3 h-3" />
           </button>
@@ -1490,9 +1501,9 @@ export default function FloatingDock() {
                         applyPodSize(sz.id)
                       }}
                       title={`Webcam Pod ${sz.label} (${POD_SIZE_PX[sz.id]}px) · Or scroll wheel`}
-                      className={`no-drag w-[18px] h-[16px] rounded-full text-[9.5px] font-mono font-semibold flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+                      className={`no-drag w-[18px] h-[16px] rounded-full text-[9.5px] font-mono font-semibold flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                         active
-                          ? 'keep-white-text bg-[#0066FF] text-white'
+                          ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
                           : 'hover:bg-white/10 hover:text-white'
                       }`}
                     >
@@ -1519,7 +1530,7 @@ export default function FloatingDock() {
                   ? 'Camera On (Click to turn off · Scroll to resize S/M/L)'
                   : 'Camera Off (Click to enable live webcam pod · Scroll to resize S/M/L)'
               }
-              className="no-drag w-full h-full rounded-full overflow-hidden hud-webcam-pod-ring hud-webcam-pod-lens relative flex items-center justify-center active:scale-[0.96] transition-transform focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+              className="no-drag w-full h-full rounded-full overflow-hidden hud-webcam-pod-ring hud-webcam-pod-lens relative flex items-center justify-center active:scale-[0.96] transition-transform focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
             >
               {webcamEnabled ? (
                 <>
@@ -1535,7 +1546,7 @@ export default function FloatingDock() {
                   />
                   {!camPreviewReady && (
                     <Video
-                      className="absolute w-[19px] h-[19px] text-[#3B8BFF]"
+                      className="absolute w-[19px] h-[19px] text-[var(--accent-text)]"
                       strokeWidth={1.75}
                     />
                   )}
@@ -1548,7 +1559,7 @@ export default function FloatingDock() {
             {/* Camera Active Status Dot */}
             <span
               className={`pointer-events-none absolute bottom-0.5 right-0.5 w-2.5 h-2.5 rounded-full hud-webcam-pod-dot ${
-                webcamEnabled ? 'bg-[#0066FF]' : 'bg-[#52525B]'
+                webcamEnabled ? 'bg-[var(--accent)]' : 'bg-[#52525B]'
               }`}
             />
 
@@ -1563,9 +1574,9 @@ export default function FloatingDock() {
               }}
               title="Choose Camera Device"
               aria-label="Choose Camera Device"
-              className={`no-drag absolute top-0 -right-1 z-30 w-[18px] h-[18px] rounded-full flex items-center justify-center border transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+              className={`no-drag absolute top-0 -right-1 z-30 w-[18px] h-[18px] rounded-full flex items-center justify-center border transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                 activePopover === 'webcam'
-                  ? 'bg-[#0066FF] border-white/40 text-white'
+                  ? 'bg-[var(--accent)] border-white/40 text-[var(--accent-fg)]'
                   : 'bg-[#1B1E26] border-white/20 text-[#D4D7DF] hover:bg-[#262A36] hover:text-white'
               }`}
             >
@@ -1592,7 +1603,7 @@ export default function FloatingDock() {
                 handleRecordClick()
               }}
               title={selectedSource ? 'Start Recording (Ctrl+Shift+R)' : 'Pick a source & Start Recording'}
-              className="no-drag keep-white-text h-[32px] px-3 rounded-[9px] bg-[#EF4444] hover:bg-[#F05252] text-white text-[12px] font-semibold tracking-[0.03em] flex items-center gap-1.5 active:scale-95 transition-all duration-150 shrink-0 shadow-[0_2px_10px_rgba(239,68,68,0.32)] focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+              className="no-drag keep-white-text h-[32px] px-3 rounded-[9px] bg-[#EF4444] hover:bg-[#F05252] text-white text-[12px] font-semibold tracking-[0.03em] flex items-center gap-1.5 active:scale-95 transition-all duration-150 shrink-0 shadow-[0_2px_10px_rgba(239,68,68,0.32)] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
             >
               <span className="w-2 h-2 rounded-full bg-white" />
               <span>REC</span>
@@ -1608,7 +1619,7 @@ export default function FloatingDock() {
                 window.electronAPI?.openVisualSourcePicker?.()
               }}
               title={selectedSource ? `Selected: ${sourceLabel}` : 'Choose Window, Screen, or Custom Area'}
-              className={`no-drag h-[32px] px-2.5 rounded-[9px] flex items-center gap-1.5 text-[12.5px] font-medium max-w-[172px] active:scale-[0.97] shrink-0 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+              className={`no-drag h-[32px] px-2.5 rounded-[9px] flex items-center gap-1.5 text-[12.5px] font-medium max-w-[172px] active:scale-[0.97] shrink-0 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                 selectedSource ? 'hud-control-btn-active' : 'hud-control-btn'
               }`}
             >
@@ -1630,7 +1641,7 @@ export default function FloatingDock() {
                 setActivePopover((prev) => (prev === 'audio' ? null : 'audio'))
               }}
               title="Audio & Live Microphones"
-              className={`no-drag relative w-[32px] h-[32px] rounded-[9px] flex items-center justify-center active:scale-[0.96] shrink-0 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+              className={`no-drag relative w-[32px] h-[32px] rounded-[9px] flex items-center justify-center active:scale-[0.96] shrink-0 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                 micEnabled || sysAudioEnabled || activePopover === 'audio'
                   ? 'hud-control-btn-active'
                   : 'hud-control-btn'
@@ -1655,7 +1666,7 @@ export default function FloatingDock() {
                 cycleCountdown()
               }}
               title={`Countdown Timer: ${countdownOption}s (click to cycle 0s -> 3s -> 5s)`}
-              className={`no-drag h-[32px] px-2.5 rounded-[9px] flex items-center gap-1.5 text-[12px] font-mono tabular-nums font-medium active:scale-[0.96] shrink-0 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+              className={`no-drag h-[32px] px-2.5 rounded-[9px] flex items-center gap-1.5 text-[12px] font-mono tabular-nums font-medium active:scale-[0.96] shrink-0 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                 countdownOption > 0 ? 'hud-control-btn-active' : 'hud-control-btn'
               }`}
             >
@@ -1683,7 +1694,7 @@ export default function FloatingDock() {
               window.electronAPI?.toggleTeleprompter?.()
             }}
             title="Notes / Teleprompter (Hidden in Screen Capture)"
-            className={`no-drag hud-utility-btn w-[32px] h-[32px] flex items-center justify-center active:scale-[0.96] focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+            className={`no-drag hud-utility-btn w-[32px] h-[32px] flex items-center justify-center active:scale-[0.96] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
               teleprompterOpen ? 'is-active' : ''
             }`}
           >
@@ -1699,7 +1710,7 @@ export default function FloatingDock() {
               window.electronAPI?.openStudioLibrary?.()
             }}
             title={`Open ${APP_NAME} Library`}
-            className="no-drag hud-utility-btn w-[32px] h-[32px] flex items-center justify-center active:scale-[0.96] focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+            className="no-drag hud-utility-btn w-[32px] h-[32px] flex items-center justify-center active:scale-[0.96] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
           >
             <Home className="w-3.5 h-3.5" strokeWidth={1.7} />
           </button>
@@ -1712,7 +1723,7 @@ export default function FloatingDock() {
               window.electronAPI?.closeDock?.()
             }}
             title={`Close ${APP_NAME}`}
-            className="no-drag hud-utility-btn w-[32px] h-[32px] flex items-center justify-center active:scale-[0.96] hover:!bg-[#EF4444]/18 hover:!text-[#FF5A5F] hover:!border-[#EF4444]/35 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+            className="no-drag hud-utility-btn w-[32px] h-[32px] flex items-center justify-center active:scale-[0.96] hover:!bg-[#EF4444]/18 hover:!text-[#FF5A5F] hover:!border-[#EF4444]/35 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
           >
             <X className="w-3.5 h-3.5" strokeWidth={1.7} />
           </button>

@@ -31,8 +31,10 @@ import {
   Download,
   ChevronRight,
   ChevronDown,
+  Plus,
 } from 'lucide-react'
 import { useEffect } from 'react'
+import StudioSlider from './StudioSlider'
 import {
   CLICK_SOUND_PRESETS,
   playClickSoundPreview,
@@ -50,6 +52,7 @@ import {
   ClickEffectStyle,
   CursorClickAnimStyle,
   CursorStyle,
+  CustomGradientPreset,
   DeviceFrameFinish,
   DeviceFrameKind,
   EditorSettings,
@@ -61,15 +64,20 @@ import {
   WEBCAM_GLOW_COLOR_PRESETS,
   WebcamCorner,
   WebcamPositionPreset,
+  buildCustomGradientId,
+  formatCustomGradientCss,
   getWebcamPresetNorm,
   hasSavedBrandPreset,
   isMobileAspectRatio,
   isWebcamCornerPreset,
   loadBrandPresetFromStorage,
+  loadCustomGradients,
   normalizeAdvancedEnabled,
+  normalizeGradientHex,
   resolveCanvasDimensions,
   resolveEffectiveWebcamAnchor,
   saveBrandPresetToStorage,
+  saveCustomGradients,
 } from '../utils/autoZoom'
 import {
   CaptionSegment,
@@ -161,111 +169,113 @@ interface EditorSidebarProps {
   performanceMode?: 'normal' | 'advanced'
 }
 
-// Offline SVG mesh wallpapers encoded cleanly as data URIs (10 curated swatches for 5-column grid)
+// Offline high-craft 1600x900 SVG studio wallpapers encoded cleanly as data URIs (10 swatches for 5-column grid)
 const BUILTIN_WALLPAPERS: Array<{ id: string; name: string; dataUrl: string }> = [
   {
-    id: 'wp-studio-mesh',
-    name: 'Studio Mesh',
+    id: 'wp-cobalt-silk',
+    name: 'Cobalt Silk Waves',
     dataUrl:
       'data:image/svg+xml;utf8,' +
       encodeURIComponent(
-        `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900"><defs><radialGradient id="a" cx="20%" cy="20%" r="70%"><stop offset="0%" stop-color="#3B82F6" stop-opacity="0.72"/><stop offset="100%" stop-color="#090B14" stop-opacity="0"/></radialGradient><radialGradient id="b" cx="85%" cy="75%" r="65%"><stop offset="0%" stop-color="#7C3AED" stop-opacity="0.68"/><stop offset="100%" stop-color="#090B14" stop-opacity="0"/></radialGradient><radialGradient id="c" cx="55%" cy="15%" r="50%"><stop offset="0%" stop-color="#06B6D4" stop-opacity="0.45"/><stop offset="100%" stop-color="#090B14" stop-opacity="0"/></radialGradient></defs><rect width="1600" height="900" fill="#090B14"/><rect width="1600" height="900" fill="url(#a)"/><rect width="1600" height="900" fill="url(#b)"/><rect width="1600" height="900" fill="url(#c)"/></svg>`
+        `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900"><defs><linearGradient id="csbg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#040B1C"/><stop offset="48%" stop-color="#0B245B"/><stop offset="100%" stop-color="#063B59"/></linearGradient><linearGradient id="csw1" x1="0" y1="0" x2="1" y2="0.4"><stop offset="0%" stop-color="#0066FF" stop-opacity="0.65"/><stop offset="55%" stop-color="#0EA5E9" stop-opacity="0.45"/><stop offset="100%" stop-color="#22D3EE" stop-opacity="0.72"/></linearGradient><radialGradient id="csg" cx="76%" cy="24%" r="58%"><stop offset="0%" stop-color="#38BDF8" stop-opacity="0.58"/><stop offset="100%" stop-color="#040B1C" stop-opacity="0"/></radialGradient></defs><rect width="1600" height="900" fill="url(#csbg)"/><rect width="1600" height="900" fill="url(#csg)"/><path d="M-40 520 C360 340, 740 650, 1180 430 C1380 330, 1520 380, 1640 310 L1640 940 L-40 940 Z" fill="url(#csw1)"/><path d="M-40 690 C420 530, 860 760, 1640 520 L1640 940 L-40 940 Z" fill="#03122E" opacity="0.68"/></svg>`
       ),
   },
   {
-    id: 'wp-sequoia-dusk',
-    name: 'Cobalt Dusk',
+    id: 'wp-amber-dunes',
+    name: 'Amber Terracotta Dunes',
     dataUrl:
       'data:image/svg+xml;utf8,' +
       encodeURIComponent(
-        `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#0B1221"/><stop offset="50%" stop-color="#1D3557"/><stop offset="100%" stop-color="#0F172A"/></linearGradient><radialGradient id="glow" cx="72%" cy="28%" r="55%"><stop offset="0%" stop-color="#38BDF8" stop-opacity="0.55"/><stop offset="100%" stop-color="#0F172A" stop-opacity="0"/></radialGradient></defs><rect width="1600" height="900" fill="url(#g)"/><rect width="1600" height="900" fill="url(#glow)"/><path d="M0 640 Q420 510 860 620 T1600 540 L1600 900 L0 900 Z" fill="#070B14" opacity="0.55"/></svg>`
+        `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900"><defs><linearGradient id="adbg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#271008"/><stop offset="52%" stop-color="#7C2D12"/><stop offset="100%" stop-color="#B45309"/></linearGradient><radialGradient id="adglow" cx="74%" cy="22%" r="55%"><stop offset="0%" stop-color="#FDE047" stop-opacity="0.52"/><stop offset="55%" stop-color="#F59E0B" stop-opacity="0.28"/><stop offset="100%" stop-color="#7C2D12" stop-opacity="0"/></radialGradient><linearGradient id="add1" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#9A3412"/><stop offset="100%" stop-color="#EA580C"/></linearGradient></defs><rect width="1600" height="900" fill="url(#adbg)"/><rect width="1600" height="900" fill="url(#adglow)"/><path d="M-40 480 Q440 330 920 510 T1640 420 L1640 940 L-40 940 Z" fill="url(#add1)" opacity="0.82"/><path d="M-40 660 Q560 520 1120 670 T1640 610 L1640 940 L-40 940 Z" fill="#431407" opacity="0.88"/></svg>`
       ),
   },
   {
-    id: 'wp-crimson-horizon',
-    name: 'Warm Silk',
+    id: 'wp-emerald-aurora',
+    name: 'Emerald Glass Aurora',
     dataUrl:
       'data:image/svg+xml;utf8,' +
       encodeURIComponent(
-        `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900"><defs><radialGradient id="r1" cx="25%" cy="80%" r="65%"><stop offset="0%" stop-color="#F97316" stop-opacity="0.65"/><stop offset="100%" stop-color="#140C18" stop-opacity="0"/></radialGradient><radialGradient id="r2" cx="80%" cy="20%" r="65%"><stop offset="0%" stop-color="#EC4899" stop-opacity="0.6"/><stop offset="100%" stop-color="#140C18" stop-opacity="0"/></radialGradient></defs><rect width="1600" height="900" fill="#140C18"/><rect width="1600" height="900" fill="url(#r1)"/><rect width="1600" height="900" fill="url(#r2)"/></svg>`
+        `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900"><defs><linearGradient id="eabg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#03120E"/><stop offset="55%" stop-color="#062925"/><stop offset="100%" stop-color="#041E2B"/></linearGradient><radialGradient id="ea1" cx="28%" cy="32%" r="62%"><stop offset="0%" stop-color="#10B981" stop-opacity="0.62"/><stop offset="100%" stop-color="#03120E" stop-opacity="0"/></radialGradient><radialGradient id="ea2" cx="78%" cy="66%" r="58%"><stop offset="0%" stop-color="#06B6D4" stop-opacity="0.52"/><stop offset="100%" stop-color="#03120E" stop-opacity="0"/></radialGradient><linearGradient id="earib" x1="0" y1="0" x2="1" y2="0.2"><stop offset="0%" stop-color="#34D399" stop-opacity="0.34"/><stop offset="100%" stop-color="#22D3EE" stop-opacity="0.22"/></linearGradient></defs><rect width="1600" height="900" fill="url(#eabg)"/><rect width="1600" height="900" fill="url(#ea1)"/><rect width="1600" height="900" fill="url(#ea2)"/><path d="M-40 420 C380 250, 820 560, 1640 280 L1640 520 C900 720, 420 440, -40 620 Z" fill="url(#earib)"/></svg>`
       ),
   },
   {
-    id: 'wp-emerald-noir',
-    name: 'Aurora Pine',
+    id: 'wp-indigo-mesh',
+    name: 'Deep Indigo Mesh',
     dataUrl:
       'data:image/svg+xml;utf8,' +
       encodeURIComponent(
-        `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900"><defs><radialGradient id="e1" cx="30%" cy="30%" r="70%"><stop offset="0%" stop-color="#10B981" stop-opacity="0.55"/><stop offset="100%" stop-color="#061210" stop-opacity="0"/></radialGradient><radialGradient id="e2" cx="85%" cy="70%" r="60%"><stop offset="0%" stop-color="#0EA5E9" stop-opacity="0.45"/><stop offset="100%" stop-color="#061210" stop-opacity="0"/></radialGradient></defs><rect width="1600" height="900" fill="#061210"/><rect width="1600" height="900" fill="url(#e1)"/><rect width="1600" height="900" fill="url(#e2)"/></svg>`
+        `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900"><defs><radialGradient id="im1" cx="18%" cy="22%" r="68%"><stop offset="0%" stop-color="#4F46E5" stop-opacity="0.82"/><stop offset="100%" stop-color="#090916" stop-opacity="0"/></radialGradient><radialGradient id="im2" cx="84%" cy="76%" r="65%"><stop offset="0%" stop-color="#9333EA" stop-opacity="0.72"/><stop offset="100%" stop-color="#090916" stop-opacity="0"/></radialGradient><radialGradient id="im3" cx="62%" cy="18%" r="50%"><stop offset="0%" stop-color="#3B82F6" stop-opacity="0.52"/><stop offset="100%" stop-color="#090916" stop-opacity="0"/></radialGradient></defs><rect width="1600" height="900" fill="#090916"/><rect width="1600" height="900" fill="url(#im1)"/><rect width="1600" height="900" fill="url(#im2)"/><rect width="1600" height="900" fill="url(#im3)"/></svg>`
       ),
   },
   {
-    id: 'wp-velvet-violet',
-    name: 'Velvet Violet',
+    id: 'wp-alabaster-mist',
+    name: 'Daylight Alabaster Mist',
     dataUrl:
       'data:image/svg+xml;utf8,' +
       encodeURIComponent(
-        `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900"><defs><radialGradient id="v1" cx="15%" cy="30%" r="65%"><stop offset="0%" stop-color="#A855F7" stop-opacity="0.65"/><stop offset="100%" stop-color="#0C0714" stop-opacity="0"/></radialGradient><radialGradient id="v2" cx="80%" cy="80%" r="65%"><stop offset="0%" stop-color="#3B82F6" stop-opacity="0.55"/><stop offset="100%" stop-color="#0C0714" stop-opacity="0"/></radialGradient></defs><rect width="1600" height="900" fill="#0C0714"/><rect width="1600" height="900" fill="url(#v1)"/><rect width="1600" height="900" fill="url(#v2)"/></svg>`
+        `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900"><defs><linearGradient id="ambg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#F7F5F0"/><stop offset="55%" stop-color="#E7E5DF"/><stop offset="100%" stop-color="#D6DCE5"/></linearGradient><radialGradient id="amg" cx="25%" cy="22%" r="58%"><stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.92"/><stop offset="100%" stop-color="#E7E5DF" stop-opacity="0"/></radialGradient></defs><rect width="1600" height="900" fill="url(#ambg)"/><rect width="1600" height="900" fill="url(#amg)"/><path d="M-40 570 C400 450, 920 670, 1640 480 L1640 940 L-40 940 Z" fill="#CFD6E0" opacity="0.52"/><path d="M-40 720 C520 600, 1080 790, 1640 650 L1640 940 L-40 940 Z" fill="#FFFFFF" opacity="0.55"/></svg>`
       ),
   },
   {
-    id: 'wp-mac-sonoma',
-    name: 'Sonoma Hills',
+    id: 'wp-obsidian-wave',
+    name: 'Obsidian Carbon Wave',
     dataUrl:
       'data:image/svg+xml;utf8,' +
       encodeURIComponent(
-        `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900"><defs><linearGradient id="s0" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#1A2E35"/><stop offset="50%" stop-color="#2D5A5E"/><stop offset="100%" stop-color="#1E3A5F"/></linearGradient></defs><rect width="1600" height="900" fill="url(#s0)"/><path d="M0 580 Q380 430 820 550 T1600 470 L1600 900 L0 900 Z" fill="#132A33" opacity="0.72"/><path d="M0 710 Q520 590 1040 690 T1600 620 L1600 900 L0 900 Z" fill="#0B1820" opacity="0.82"/></svg>`
+        `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900"><defs><linearGradient id="owbg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#07080A"/><stop offset="50%" stop-color="#13161D"/><stop offset="100%" stop-color="#0A0B0F"/></linearGradient><radialGradient id="owg" cx="50%" cy="10%" r="72%"><stop offset="0%" stop-color="#52525B" stop-opacity="0.42"/><stop offset="100%" stop-color="#07080A" stop-opacity="0"/></radialGradient></defs><rect width="1600" height="900" fill="url(#owbg)"/><rect width="1600" height="900" fill="url(#owg)"/><path d="M-40 500 C360 360, 880 620, 1640 420 L1640 940 L-40 940 Z" fill="#181B24" opacity="0.72"/><path d="M-40 660 C460 560, 980 740, 1640 590 L1640 940 L-40 940 Z" fill="#0B0D12" opacity="0.88"/></svg>`
       ),
   },
   {
-    id: 'wp-nordic-frost',
-    name: 'Nordic Ice',
+    id: 'wp-coral-horizon',
+    name: 'Coral Sunset Horizon',
     dataUrl:
       'data:image/svg+xml;utf8,' +
       encodeURIComponent(
-        `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900"><defs><linearGradient id="n0" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#E2E8F0"/><stop offset="55%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#94A3B8"/></linearGradient><radialGradient id="n1" cx="75%" cy="25%" r="55%"><stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.75"/><stop offset="100%" stop-color="#CBD5E1" stop-opacity="0"/></radialGradient></defs><rect width="1600" height="900" fill="url(#n0)"/><rect width="1600" height="900" fill="url(#n1)"/></svg>`
+        `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900"><defs><linearGradient id="chbg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#1B0B1E"/><stop offset="50%" stop-color="#6B1D4A"/><stop offset="100%" stop-color="#C2410C"/></linearGradient><radialGradient id="chg" cx="68%" cy="35%" r="58%"><stop offset="0%" stop-color="#FB7185" stop-opacity="0.72"/><stop offset="55%" stop-color="#F97316" stop-opacity="0.38"/><stop offset="100%" stop-color="#1B0B1E" stop-opacity="0"/></radialGradient></defs><rect width="1600" height="900" fill="url(#chbg)"/><rect width="1600" height="900" fill="url(#chg)"/><path d="M-40 610 C420 500, 920 690, 1640 530 L1640 940 L-40 940 Z" fill="#17091B" opacity="0.76"/></svg>`
       ),
   },
   {
-    id: 'wp-amber-clay',
-    name: 'Copper Canyon',
+    id: 'wp-arctic-glacier',
+    name: 'Arctic Glacier Blue',
     dataUrl:
       'data:image/svg+xml;utf8,' +
       encodeURIComponent(
-        `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900"><defs><radialGradient id="c1" cx="70%" cy="25%" r="70%"><stop offset="0%" stop-color="#F59E0B" stop-opacity="0.58"/><stop offset="100%" stop-color="#1F1209" stop-opacity="0"/></radialGradient><radialGradient id="c2" cx="20%" cy="75%" r="60%"><stop offset="0%" stop-color="#DC2626" stop-opacity="0.45"/><stop offset="100%" stop-color="#1F1209" stop-opacity="0"/></radialGradient></defs><rect width="1600" height="900" fill="#1F1209"/><rect width="1600" height="900" fill="url(#c1)"/><rect width="1600" height="900" fill="url(#c2)"/></svg>`
+        `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900"><defs><linearGradient id="agbg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#082F49"/><stop offset="52%" stop-color="#0284C7"/><stop offset="100%" stop-color="#BAE6FD"/></linearGradient><radialGradient id="agg" cx="75%" cy="22%" r="60%"><stop offset="0%" stop-color="#E0F2FE" stop-opacity="0.76"/><stop offset="100%" stop-color="#0284C7" stop-opacity="0"/></radialGradient></defs><rect width="1600" height="900" fill="url(#agbg)"/><rect width="1600" height="900" fill="url(#agg)"/><polygon points="0,900 540,510 1120,700 1600,410 1600,900" fill="#0C4A6E" opacity="0.45"/><polygon points="280,900 960,560 1600,680 1600,900" fill="#082F49" opacity="0.58"/></svg>`
       ),
   },
   {
-    id: 'wp-midnight-carbon',
-    name: 'Carbon Silk',
+    id: 'wp-forest-moss',
+    name: 'Forest Moss Mesh',
     dataUrl:
       'data:image/svg+xml;utf8,' +
       encodeURIComponent(
-        `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900"><defs><radialGradient id="k1" cx="50%" cy="0%" r="80%"><stop offset="0%" stop-color="#3F3F46" stop-opacity="0.55"/><stop offset="100%" stop-color="#09090B" stop-opacity="0"/></radialGradient></defs><rect width="1600" height="900" fill="#09090B"/><rect width="1600" height="900" fill="url(#k1)"/></svg>`
+        `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900"><defs><radialGradient id="fm1" cx="22%" cy="28%" r="68%"><stop offset="0%" stop-color="#22C55E" stop-opacity="0.46"/><stop offset="100%" stop-color="#07150E" stop-opacity="0"/></radialGradient><radialGradient id="fm2" cx="80%" cy="74%" r="64%"><stop offset="0%" stop-color="#84CC16" stop-opacity="0.34"/><stop offset="100%" stop-color="#07150E" stop-opacity="0"/></radialGradient><linearGradient id="fmb" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#05130B"/><stop offset="55%" stop-color="#0E2B1C"/><stop offset="100%" stop-color="#14331A"/></linearGradient></defs><rect width="1600" height="900" fill="url(#fmb)"/><rect width="1600" height="900" fill="url(#fm1)"/><rect width="1600" height="900" fill="url(#fm2)"/></svg>`
       ),
   },
   {
-    id: 'wp-pastel-bloom',
-    name: 'Iris Bloom',
+    id: 'wp-twilight-prism',
+    name: 'Twilight Prism',
     dataUrl:
       'data:image/svg+xml;utf8,' +
       encodeURIComponent(
-        `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900"><defs><linearGradient id="p0" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#312E81"/><stop offset="50%" stop-color="#6366F1"/><stop offset="100%" stop-color="#EC4899"/></linearGradient><radialGradient id="p1" cx="30%" cy="25%" r="55%"><stop offset="0%" stop-color="#FDE68A" stop-opacity="0.4"/><stop offset="100%" stop-color="#6366F1" stop-opacity="0"/></radialGradient></defs><rect width="1600" height="900" fill="url(#p0)"/><rect width="1600" height="900" fill="url(#p1)"/></svg>`
+        `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900"><defs><linearGradient id="tpbg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#0B0F1E"/><stop offset="50%" stop-color="#1E1B4B"/><stop offset="100%" stop-color="#311038"/></linearGradient><linearGradient id="tpband" x1="0" y1="1" x2="1" y2="0"><stop offset="0%" stop-color="#06B6D4" stop-opacity="0.55"/><stop offset="38%" stop-color="#4F46E5" stop-opacity="0.50"/><stop offset="72%" stop-color="#EC4899" stop-opacity="0.48"/><stop offset="100%" stop-color="#F59E0B" stop-opacity="0.46"/></linearGradient></defs><rect width="1600" height="900" fill="url(#tpbg)"/><polygon points="-200,900 720,0 1240,0 320,900" fill="url(#tpband)" opacity="0.68"/><polygon points="340,900 1160,0 1620,0 820,900" fill="#FFFFFF" opacity="0.06"/></svg>`
       ),
   },
 ]
 
 const SOLID_COLOR_SWATCHES = [
-  { id: 'solid-obsidian', hex: '#111118', label: 'Obsidian' },
-  { id: '#000000', hex: '#000000', label: 'Pure Black' },
-  { id: '#18181B', hex: '#18181B', label: 'Graphite' },
-  { id: '#0F172A', hex: '#0F172A', label: 'Deep Navy' },
-  { id: '#1E1B4B', hex: '#1E1B4B', label: 'Indigo Night' },
-  { id: '#064E3B', hex: '#064E3B', label: 'Pine' },
-  { id: '#3B0764', hex: '#3B0764', label: 'Plum' },
-  { id: '#450A0A', hex: '#450A0A', label: 'Burgundy' },
-  { id: '#334155', hex: '#334155', label: 'Slate' },
-  { id: 'solid-chalk', hex: '#E2E8F0', label: 'Warm Chalk' },
+  { id: '#EF4444', hex: '#EF4444', label: 'Crimson Red' },
+  { id: '#F97316', hex: '#F97316', label: 'Sunset Orange' },
+  { id: '#F59E0B', hex: '#F59E0B', label: 'Warm Amber' },
+  { id: '#EAB308', hex: '#EAB308', label: 'Solar Yellow' },
+  { id: '#10B981', hex: '#10B981', label: 'Emerald Green' },
+  { id: '#06B6D4', hex: '#06B6D4', label: 'Cyan Teal' },
+  { id: '#0066FF', hex: '#0066FF', label: 'Electric Blue' },
+  { id: '#4F46E5', hex: '#4F46E5', label: 'Royal Indigo' },
+  { id: '#8B5CF6', hex: '#8B5CF6', label: 'Vivid Violet' },
+  { id: '#EC4899', hex: '#EC4899', label: 'Magenta Rose' },
+  { id: 'solid-obsidian', hex: '#111118', label: 'Charcoal' },
+  { id: '#F8FAFC', hex: '#F8FAFC', label: 'Crisp White' },
 ]
 
 const CURSOR_STYLE_ITEMS: Array<{ id: CursorStyle; label: string }> = [
@@ -403,6 +413,7 @@ function SliderControl({
   value,
   onChange,
   centered = false,
+  snapPoints,
 }: {
   label: string
   valueLabel: string
@@ -412,40 +423,20 @@ function SliderControl({
   value: number
   onChange: (val: number) => void
   centered?: boolean
+  snapPoints?: number[]
 }) {
-  const pct = Math.max(0, Math.min(100, ((value - min) / Math.max(0.0001, max - min)) * 100))
-  const trackBg = centered
-    ? pct >= 50
-      ? `linear-gradient(to right, var(--toggle-off, #3F3F46) 0%, var(--toggle-off, #3F3F46) 50%, var(--mac-accent, #E4E4E7) 50%, var(--mac-accent, #E4E4E7) ${pct}%, var(--toggle-off, #3F3F46) ${pct}%, var(--toggle-off, #3F3F46) 100%)`
-      : `linear-gradient(to right, var(--toggle-off, #3F3F46) 0%, var(--toggle-off, #3F3F46) ${pct}%, var(--mac-accent, #E4E4E7) ${pct}%, var(--mac-accent, #E4E4E7) 50%, var(--toggle-off, #3F3F46) 50%, var(--toggle-off, #3F3F46) 100%)`
-    : `linear-gradient(to right, var(--mac-accent, #E4E4E7) 0%, var(--mac-accent, #E4E4E7) ${pct}%, var(--toggle-off, #3F3F46) ${pct}%, var(--toggle-off, #3F3F46) 100%)`
   return (
-    <div className="space-y-1.5 py-0.5 select-none">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[12px] font-medium text-[#EBEBF5]/85 truncate">{label}</span>
-        <span className="font-mono tabular-nums text-[11px] font-medium text-[#F4F4F6] px-1.5 py-[1px] rounded-[5px] bg-[#0C0D10] border border-white/[0.08] shrink-0">
-          {valueLabel}
-        </span>
-      </div>
-      <div className="relative flex items-center h-3.5">
-        {centered && (
-          <div
-            className="absolute left-1/2 top-0.5 bottom-0.5 w-px bg-white/30 pointer-events-none"
-            aria-hidden="true"
-          />
-        )}
-        <input
-          type="range"
-          min={min}
-          max={max}
-          step={step}
-          value={value}
-          onChange={(e) => onChange(parseFloat(e.target.value))}
-          style={{ background: trackBg }}
-          className="apple-slider w-full"
-        />
-      </div>
-    </div>
+    <StudioSlider
+      label={label}
+      valueLabel={valueLabel}
+      min={min}
+      max={max}
+      step={step}
+      value={value}
+      onChange={onChange}
+      centered={centered}
+      snapPoints={snapPoints}
+    />
   )
 }
 
@@ -470,8 +461,12 @@ function ToggleRow({
         type="button"
         role="switch"
         aria-checked={checked}
-        onClick={onToggle}
-        className="toggle shrink-0"
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={(e) => {
+          e.currentTarget.blur()
+          onToggle()
+        }}
+        className="toggle shrink-0 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
       >
         <span className={`toggle-thumb ${checked ? 'translate-x-4' : 'translate-x-0'}`} />
       </button>
@@ -492,13 +487,17 @@ function InspectorDisclosure({
 }) {
   const [open, setOpen] = useState(defaultOpen)
   return (
-    <div className="border-t border-white/[0.08] pt-2.5 space-y-2">
+    <div className="border-t border-white/[0.06] pt-3 space-y-2.5">
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="w-full flex items-center justify-between gap-2 text-left group"
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={(e) => {
+          e.currentTarget.blur()
+          setOpen((v) => !v)
+        }}
+        className="w-full flex items-center justify-between gap-2 text-left group focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] rounded-[4px]"
       >
-        <span className="flex items-center gap-1 text-[10.5px] uppercase tracking-[0.06em] font-semibold text-[#8B8E98] group-hover:text-[#F4F4F6] transition-colors">
+        <span className="flex items-center gap-1.5 text-[10.5px] uppercase tracking-[0.07em] font-semibold text-[#8B8E98] group-hover:text-[#F4F4F6] transition-colors">
           {open ? (
             <ChevronDown className="w-3 h-3 shrink-0" strokeWidth={2} />
           ) : (
@@ -514,45 +513,6 @@ function InspectorDisclosure({
 }
 
 type AdvancedTabKey = 'scene' | 'cursor' | 'camera' | 'mobile' | 'captions' | 'audio'
-
-function InspectorTabHeader({
-  title,
-  advanced,
-  onToggleAdvanced,
-  hideAdvancedToggle = false,
-}: {
-  title: string
-  advanced: boolean
-  onToggleAdvanced: () => void
-  hideAdvancedToggle?: boolean
-}) {
-  return (
-    <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.08]">
-      <h2 className="text-[13px] font-semibold text-[#F5F5F7] tracking-tight">{title}</h2>
-      {!hideAdvancedToggle && (
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={onToggleAdvanced}
-            className="text-[11px] font-medium text-[#98989D] hover:text-[#F5F5F7] transition-colors"
-          >
-            Advanced
-          </button>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={advanced}
-            aria-label={`Toggle Advanced ${title} controls`}
-            onClick={onToggleAdvanced}
-            className="toggle scale-[0.82] origin-right shrink-0"
-          >
-            <span className={`toggle-thumb ${advanced ? 'translate-x-4' : 'translate-x-0'}`} />
-          </button>
-        </div>
-      )}
-    </div>
-  )
-}
 
 function AdvancedSection({
   open,
@@ -570,7 +530,7 @@ function AdvancedSection({
           : 'grid-rows-[0fr] opacity-0 pointer-events-none -mt-3'
       }`}
     >
-      <div className={`overflow-hidden min-h-0 ${open ? 'visible' : 'invisible'}`}>
+      <div className={`overflow-hidden min-h-0 -mx-3 px-3 ${open ? 'visible' : 'invisible'}`}>
         <div className="pt-1 space-y-3">
           <div className="h-px bg-white/[0.08]" />
           <div className="text-[11px] font-semibold text-[#98989D]">
@@ -705,6 +665,7 @@ function EditorSidebar({
     null
   )
   const [externalError, setExternalError] = useState<string | null>(null)
+  const [bgUploadError, setBgUploadError] = useState<string | null>(null)
   const [externalTranscript, setExternalTranscript] = useState<{
     fileName: string
     language: string
@@ -881,10 +842,74 @@ function EditorSidebar({
   const [savedPresetExists, setSavedPresetExists] = useState(() => hasSavedBrandPreset())
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
+  const [customGradients, setCustomGradients] = useState<CustomGradientPreset[]>(() =>
+    loadCustomGradients()
+  )
+  const [gradCreatorOpen, setGradCreatorOpen] = useState(false)
+  const [gradColor1, setGradColor1] = useState('#0066FF')
+  const [gradColor2, setGradColor2] = useState('#06B6D4')
+  const [gradUseColor3, setGradUseColor3] = useState(false)
+  const [gradColor3, setGradColor3] = useState('#8B5CF6')
+  const [gradHex1, setGradHex1] = useState('#0066FF')
+  const [gradHex2, setGradHex2] = useState('#06B6D4')
+  const [gradHex3, setGradHex3] = useState('#8B5CF6')
+  const [gradAngle, setGradAngle] = useState(135)
+
   const gradientPresets = useMemo(
     () => BACKGROUND_PRESETS.filter((p) => p.kind === 'gradient'),
     []
   )
+
+  const activeCustomGradStops = useMemo(
+    () => (gradUseColor3 ? [gradColor1, gradColor2, gradColor3] : [gradColor1, gradColor2]),
+    [gradUseColor3, gradColor1, gradColor2, gradColor3]
+  )
+
+  const handleSaveCustomGradient = () => {
+    const c1 = normalizeGradientHex(gradHex1, gradColor1)
+    const c2 = normalizeGradientHex(gradHex2, gradColor2)
+    const c3 = normalizeGradientHex(gradHex3, gradColor3)
+    setGradColor1(c1)
+    setGradHex1(c1)
+    setGradColor2(c2)
+    setGradHex2(c2)
+    if (gradUseColor3) {
+      setGradColor3(c3)
+      setGradHex3(c3)
+    }
+    const stops = gradUseColor3 ? [c1, c2, c3] : [c1, c2]
+    const safeAngle = Math.max(0, Math.min(360, Math.round(gradAngle)))
+    const id = buildCustomGradientId(safeAngle, stops)
+    const entry: CustomGradientPreset = {
+      id,
+      name: `Custom ${safeAngle}° (${stops.join(' → ')})`,
+      angle: safeAngle,
+      colors: stops,
+      cssPreview: formatCustomGradientCss(safeAngle, stops),
+    }
+    const nextList = [entry, ...customGradients.filter((g) => g.id !== id)]
+    setCustomGradients(nextList)
+    saveCustomGradients(nextList)
+    onChange({
+      ...settings,
+      bgType: 'gradient',
+      backgroundId: id,
+    })
+    setGradCreatorOpen(false)
+  }
+
+  const handleRemoveCustomGradient = (id: string) => {
+    const nextList = customGradients.filter((g) => g.id !== id)
+    setCustomGradients(nextList)
+    saveCustomGradients(nextList)
+    if (settings.bgType !== 'image' && settings.backgroundId === id) {
+      onChange({
+        ...settings,
+        bgType: 'gradient',
+        backgroundId: nextList[0]?.id ?? 'aurora-indigo',
+      })
+    }
+  }
 
   const update = <K extends keyof EditorSettings>(key: K, val: EditorSettings[K]) => {
     onChange({ ...settings, [key]: val })
@@ -928,14 +953,15 @@ function EditorSidebar({
   const handleUploadImage = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     e.target.value = ''
+    setBgUploadError(null)
     if (!file) return
     if (file.size > 15 * 1024 * 1024) {
-      setExternalError('Background image exceeds 15 MB limit.')
+      setBgUploadError('Background image exceeds 15 MB limit.')
       return
     }
     const reader = new FileReader()
     reader.onerror = () => {
-      if (mountedRef.current) setExternalError('Could not read background image file.')
+      if (mountedRef.current) setBgUploadError('Could not read background image file.')
     }
     reader.onload = () => {
       if (!mountedRef.current || typeof reader.result !== 'string') return
@@ -1034,56 +1060,66 @@ function EditorSidebar({
     ? '#E2E8F0'
     : '#111118'
 
-  return (
-    <aside className="mac-inspector-pane w-[300px] shrink-0 h-full rounded-[14px] overflow-hidden flex flex-col select-none">
-      {/* Compact Evenly-Distributed Icon + Micro-Label Tab Bar */}
-      <nav
-        aria-label="Inspector Sections"
-        style={{ gridTemplateColumns: `repeat(${railItems.length}, minmax(0, 1fr))` }}
-        className="mac-inspector-tabbar h-[46px] shrink-0 grid items-center px-1 border-b border-white/[0.07]"
-      >
-        {railItems.map((item) => {
-          const Icon = item.icon
-          const isActive = activeTab === item.id
-          return (
-            <button
-              key={item.id}
-              type="button"
-              title={item.label}
-              onClick={() => setActiveTab(item.id)}
-              className={`relative h-full px-0.5 flex flex-col items-center justify-center gap-0.5 transition-colors duration-150 active:scale-[0.96] ${
-                isActive
-                  ? 'text-white'
-                  : 'text-[#8E929B] hover:text-[#F4F4F5]'
-              }`}
-            >
-              <div className="relative">
-                <Icon
-                  className={`w-[14px] h-[14px] transition-colors duration-150 ${
-                    isActive ? 'text-[var(--accent-light)]' : ''
-                  }`}
-                  strokeWidth={isActive ? 2 : 1.7}
-                />
-                {item.badgeDot && (
-                  <span className="absolute -top-0.5 -right-1.5 w-1.5 h-1.5 rounded-full bg-[#34D399]" />
-                )}
-              </div>
-              <span className="text-[9.5px] font-medium leading-none truncate max-w-full">
-                {item.shortLabel}
-              </span>
-              <span
-                className={`absolute inset-x-2 bottom-0 h-[2px] rounded-full bg-[var(--accent)] transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                  isActive ? 'opacity-100 scale-x-100' : 'opacity-0 scale-x-50'
-                }`}
-              />
-            </button>
-          )
-        })}
-      </nav>
+  const activeRailMeta = railItems.find((r) => r.id === activeTab)
+  const activeTabTitle =
+    activeTab === 'settings' ? 'Shortcuts' : activeRailMeta?.shortLabel ?? 'Canvas'
+  const activeAdvKey: AdvancedTabKey | null =
+    activeTab !== 'settings' &&
+    !isNormalMode &&
+    !(activeTab === 'mobile' && !isMobileMode)
+      ? activeTab
+      : null
+  const activeAdvEnabled = activeAdvKey ? advancedTabs[activeAdvKey] : false
 
-      {/* Scrollable Inspector Property Sheet */}
-      <div className="flex-1 min-h-0 overflow-y-auto timeline-slim-scroll px-3.5 py-3 flex flex-col gap-3">
-        <div key={activeTab} className="flex flex-col gap-3 animate-tab-enter">
+  return (
+    <aside className="studio-docked-inspector h-full w-[352px] shrink-0 overflow-hidden flex select-none">
+      {/* Left Main Scrollable Inspector Column */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Pinned Top Inspector Header */}
+        <header className="px-4 pt-3 pb-2.5 border-b border-white/[0.06] flex items-end justify-between gap-2 shrink-0">
+          <div className="min-w-0">
+            <div className="text-[10px] font-mono uppercase tracking-[0.08em] text-[#8E929B] leading-none">
+              Inspector
+            </div>
+            <h2 className="text-[15px] font-semibold text-[#F5F5F7] tracking-tight leading-tight mt-1 truncate">
+              {activeTabTitle}
+            </h2>
+          </div>
+
+          {activeAdvKey && (
+            <div className="flex items-center gap-1.5 shrink-0 pb-0.5">
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.currentTarget.blur()
+                  toggleAdvancedTab(activeAdvKey)
+                }}
+                className="text-[11px] font-medium text-[#98989D] hover:text-[#F5F5F7] transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] rounded-[4px]"
+              >
+                Advanced
+              </button>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={activeAdvEnabled}
+                aria-label={`Toggle Advanced ${activeTabTitle} controls`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.currentTarget.blur()
+                  toggleAdvancedTab(activeAdvKey)
+                }}
+                className="toggle scale-[0.82] origin-right shrink-0 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
+              >
+                <span className={`toggle-thumb ${activeAdvEnabled ? 'translate-x-4' : 'translate-x-0'}`} />
+              </button>
+            </div>
+          )}
+        </header>
+
+        {/* Scrollable Inspector Property Sheet */}
+        <div className="flex-1 min-h-0 overflow-y-auto timeline-slim-scroll px-4 py-3.5 flex flex-col gap-3.5">
+          <div key={activeTab} className="flex flex-col gap-3.5 animate-inspector-tab">
         {/* Contextual Selected Overlay / Spotlight / Live Annotation Inspector */}
         {!isNormalMode && selectedOverlay && (() => {
           const selBlur =
@@ -1348,15 +1384,9 @@ function EditorSidebar({
           )
         })()}
 
-        {/* ───────── TAB 1: SCENE ───────── */}
+        {/* ───────── TAB 1: SCENE / CANVAS ───────── */}
         {activeTab === 'scene' && !isNormalMode && (
           <>
-            <InspectorTabHeader
-              title="Scene"
-              advanced={advancedTabs.scene}
-              onToggleAdvanced={() => toggleAdvancedTab('scene')}
-            />
-
             <ToggleRow
               label="Background"
               hint="Wallpaper, padding & frame styling"
@@ -1364,13 +1394,11 @@ function EditorSidebar({
               onToggle={() => update('showBackground', !showBg)}
             />
 
-            <div className="h-px bg-white/[0.06]" />
-
             {showBg && (
               <>
                 {/* 3-Way Background Type Selector */}
                 <InspectorDisclosure title="Background">
-                  <div className="apple-segmented grid grid-cols-3 gap-0.5">
+                  <div className="apple-segmented grid grid-cols-3 gap-0.5 !bg-[#13161E] border-white/[0.08]">
                     {(
                       [
                         { id: 'wallpaper', label: 'Image' },
@@ -1383,11 +1411,15 @@ function EditorSidebar({
                         <button
                           key={cat.id}
                           type="button"
-                          onClick={() => setBgCategory(cat.id)}
-                          className={`py-1 text-[11.5px] font-medium transition-colors ${
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={(e) => {
+                            e.currentTarget.blur()
+                            setBgCategory(cat.id)
+                          }}
+                          className={`py-1 text-[11.5px] font-medium transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                             active
                               ? 'apple-segmented-active'
-                              : 'text-[#98989D] hover:text-[#F5F5F7]'
+                              : 'text-[#98989D] hover:text-[#F5F5F7] rounded-[6px]'
                           }`}
                         >
                           {cat.label}
@@ -1397,8 +1429,8 @@ function EditorSidebar({
                   </div>
 
                   {bgCategory === 'wallpaper' && (
-                    <div className="space-y-2">
-                      <div className="grid grid-cols-3 gap-2">
+                    <div className="space-y-2.5">
+                      <div className="grid grid-cols-5 gap-2.5 py-0.5">
                         {BUILTIN_WALLPAPERS.map((wp) => {
                           const active =
                             (settings.bgType === 'image' || settings.backgroundId === 'custom') &&
@@ -1408,18 +1440,19 @@ function EditorSidebar({
                               key={wp.id}
                               type="button"
                               title={wp.name}
-                              onClick={() =>
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={(e) => {
+                                e.currentTarget.blur()
+                                setBgUploadError(null)
                                 onChange({
                                   ...settings,
                                   bgType: 'image',
                                   backgroundId: 'custom',
                                   customImageUrl: wp.dataUrl,
                                 })
-                              }
-                              className={`aspect-[16/10] rounded-[10px] border transition-all duration-150 hover:scale-[1.03] active:scale-[0.97] overflow-hidden bg-cover bg-center ${
-                                active
-                                  ? 'border-[var(--accent)] ring-2 ring-[var(--accent-border)]'
-                                  : 'border-white/[0.10] hover:border-white/30'
+                              }}
+                              className={`aspect-square w-full rounded-full overflow-hidden bg-cover bg-center studio-orb focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
+                                active ? 'is-active' : ''
                               }`}
                               style={{ backgroundImage: `url("${wp.dataUrl}")` }}
                             />
@@ -1437,67 +1470,360 @@ function EditorSidebar({
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => fileInputRef.current?.click()}
-                          className="btn-studio-secondary flex-1 h-[28px] px-2.5 text-[12px]"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={(e) => {
+                            e.currentTarget.blur()
+                            fileInputRef.current?.click()
+                          }}
+                          className="btn-studio-secondary flex-1 h-[28px] px-2.5 text-[12px] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
                         >
-                          <Upload className="w-3.5 h-3.5 text-[#D4D4D8]" />
+                          <Upload className="w-3.5 h-3.5 text-current opacity-80" />
                           Custom Image…
                         </button>
                         {(settings.bgType === 'image' || settings.backgroundId === 'custom') && (
                           <button
                             type="button"
-                            onClick={() =>
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={(e) => {
+                              e.currentTarget.blur()
+                              setBgUploadError(null)
                               onChange({
                                 ...settings,
                                 bgType: 'gradient',
                                 backgroundId: 'aurora-indigo',
                                 customImageUrl: null,
                               })
-                            }
+                            }}
                             title="Reset to gradient preset"
-                            className="btn-studio-secondary h-[28px] w-[28px] hover:!text-[#EF4444]"
+                            className="btn-studio-secondary h-[28px] w-[28px] hover:!text-[#EF4444] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         )}
                       </div>
+                      {bgUploadError && (
+                        <div className="px-2.5 py-1.5 rounded-[8px] bg-[#FF3B4E]/10 border border-[#FF3B4E]/35 text-[11px] text-[#FF3B4E]">
+                          {bgUploadError}
+                        </div>
+                      )}
                     </div>
                   )}
 
                   {bgCategory === 'gradient' && (
-                    <div className="grid grid-cols-3 gap-2">
-                      {gradientPresets.map((preset) => {
-                        const active =
-                          settings.bgType !== 'image' && settings.backgroundId === preset.id
-                        return (
-                          <button
-                            key={preset.id}
-                            type="button"
-                            title={preset.name}
-                            onClick={() =>
-                              onChange({
-                                ...settings,
-                                bgType: 'gradient',
-                                backgroundId: preset.id,
-                              })
-                            }
-                            className={`aspect-[16/10] rounded-[10px] border transition-all duration-150 hover:scale-[1.03] active:scale-[0.97] relative overflow-hidden ${
-                              active
-                                ? 'border-[var(--accent)] ring-2 ring-[var(--accent-border)]'
-                                : 'border-white/[0.10] hover:border-white/30'
-                            }`}
-                            style={{ background: preset.cssPreview }}
+                    <div className="space-y-2.5">
+                      <div className="grid grid-cols-5 gap-2.5 py-0.5">
+                        {gradientPresets.map((preset) => {
+                          const active =
+                            settings.bgType !== 'image' && settings.backgroundId === preset.id
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              title={preset.name}
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={(e) => {
+                                e.currentTarget.blur()
+                                onChange({
+                                  ...settings,
+                                  bgType: 'gradient',
+                                  backgroundId: preset.id,
+                                })
+                              }}
+                              className={`aspect-square w-full rounded-full relative overflow-hidden studio-orb focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
+                                active ? 'is-active' : ''
+                              }`}
+                              style={{ background: preset.cssPreview }}
+                            >
+                              <span className="sr-only">{preset.name}</span>
+                            </button>
+                          )
+                        })}
+
+                        {customGradients.map((cg) => {
+                          const active =
+                            settings.bgType !== 'image' && settings.backgroundId === cg.id
+                          return (
+                            <div key={cg.id} className="relative group/cgrad">
+                              <button
+                                type="button"
+                                title={cg.name}
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={(e) => {
+                                  e.currentTarget.blur()
+                                  onChange({
+                                    ...settings,
+                                    bgType: 'gradient',
+                                    backgroundId: cg.id,
+                                  })
+                                }}
+                                className={`aspect-square w-full rounded-full relative overflow-hidden studio-orb focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
+                                  active ? 'is-active' : ''
+                                }`}
+                                style={{ background: cg.cssPreview }}
+                              >
+                                <span className="sr-only">{cg.name}</span>
+                              </button>
+                              <button
+                                type="button"
+                                title="Remove custom gradient"
+                                aria-label={`Remove ${cg.name}`}
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  e.currentTarget.blur()
+                                  handleRemoveCustomGradient(cg.id)
+                                }}
+                                className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#111319] border border-white/25 text-white/85 hover:bg-[#EF4444] hover:border-[#EF4444] hover:text-white flex items-center justify-center opacity-0 group-hover/cgrad:opacity-100 transition-opacity shadow focus:outline-none focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
+                              >
+                                <X className="w-2.5 h-2.5" strokeWidth={2.5} />
+                              </button>
+                            </div>
+                          )
+                        })}
+                      </div>
+
+                      {!gradCreatorOpen ? (
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={(e) => {
+                            e.currentTarget.blur()
+                            setGradCreatorOpen(true)
+                          }}
+                          className="btn-studio-secondary w-full h-[28px] px-2.5 text-[12px] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
+                        >
+                          <Plus className="w-3.5 h-3.5 text-[var(--accent-text)]" strokeWidth={2} />
+                          <span>Create Gradient</span>
+                        </button>
+                      ) : (
+                        <div className="p-2.5 rounded-[11px] bg-[#141720] border border-white/[0.08] space-y-2.5 animate-tab-enter">
+                          {/* Live Gradient Preview Bar */}
+                          <div
+                            className="h-9 w-full rounded-[8px] border border-white/15 relative overflow-hidden flex items-end justify-end p-1.5"
+                            style={{
+                              background: formatCustomGradientCss(gradAngle, activeCustomGradStops),
+                            }}
                           >
-                            <span className="sr-only">{preset.name}</span>
-                          </button>
-                        )
-                      })}
+                            <span className="thumb-badge keep-white-text px-1.5 py-0.5 rounded-[4px] bg-black/55 border border-white/15 text-[10px] font-mono tabular-nums text-white leading-none">
+                              {gradAngle}°
+                            </span>
+                          </div>
+
+                          {/* Color Stops */}
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-medium text-[#98989D]">Color 1</span>
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  maxLength={7}
+                                  value={gradHex1}
+                                  onChange={(e) => {
+                                    const raw = e.target.value
+                                    setGradHex1(raw)
+                                    if (/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(raw.trim())) {
+                                      setGradColor1(normalizeGradientHex(raw.trim(), gradColor1))
+                                    }
+                                  }}
+                                  onBlur={() => {
+                                    const norm = normalizeGradientHex(gradHex1, gradColor1)
+                                    setGradColor1(norm)
+                                    setGradHex1(norm)
+                                  }}
+                                  aria-label="Gradient Color 1 Hex"
+                                  className="mac-input !h-[24px] w-[72px] px-1.5 text-[11px] font-mono uppercase tabular-nums"
+                                />
+                                <input
+                                  type="color"
+                                  value={gradColor1}
+                                  onChange={(e) => {
+                                    const v = e.target.value.toUpperCase()
+                                    setGradColor1(v)
+                                    setGradHex1(v)
+                                  }}
+                                  aria-label="Gradient Color 1 Picker"
+                                  className="w-6 h-6 rounded-full border-0 bg-transparent cursor-pointer p-0 shrink-0"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-medium text-[#98989D]">Color 2</span>
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  maxLength={7}
+                                  value={gradHex2}
+                                  onChange={(e) => {
+                                    const raw = e.target.value
+                                    setGradHex2(raw)
+                                    if (/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(raw.trim())) {
+                                      setGradColor2(normalizeGradientHex(raw.trim(), gradColor2))
+                                    }
+                                  }}
+                                  onBlur={() => {
+                                    const norm = normalizeGradientHex(gradHex2, gradColor2)
+                                    setGradColor2(norm)
+                                    setGradHex2(norm)
+                                  }}
+                                  aria-label="Gradient Color 2 Hex"
+                                  className="mac-input !h-[24px] w-[72px] px-1.5 text-[11px] font-mono uppercase tabular-nums"
+                                />
+                                <input
+                                  type="color"
+                                  value={gradColor2}
+                                  onChange={(e) => {
+                                    const v = e.target.value.toUpperCase()
+                                    setGradColor2(v)
+                                    setGradHex2(v)
+                                  }}
+                                  aria-label="Gradient Color 2 Picker"
+                                  className="w-6 h-6 rounded-full border-0 bg-transparent cursor-pointer p-0 shrink-0"
+                                />
+                              </div>
+                            </div>
+
+                            {gradUseColor3 ? (
+                              <div className="flex items-center justify-between gap-2">
+                                <button
+                                  type="button"
+                                  onMouseDown={(e) => e.preventDefault()}
+                                  onClick={(e) => {
+                                    e.currentTarget.blur()
+                                    setGradUseColor3(false)
+                                  }}
+                                  title="Remove 3rd color stop"
+                                  className="text-[11px] font-medium text-[#98989D] hover:text-[#EF4444] transition-colors flex items-center gap-1 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] rounded-[4px]"
+                                >
+                                  <span>Color 3</span>
+                                  <X className="w-3 h-3" />
+                                </button>
+                                <div className="flex items-center gap-1.5">
+                                  <input
+                                    type="text"
+                                    maxLength={7}
+                                    value={gradHex3}
+                                    onChange={(e) => {
+                                      const raw = e.target.value
+                                      setGradHex3(raw)
+                                      if (/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(raw.trim())) {
+                                        setGradColor3(normalizeGradientHex(raw.trim(), gradColor3))
+                                      }
+                                    }}
+                                    onBlur={() => {
+                                      const norm = normalizeGradientHex(gradHex3, gradColor3)
+                                      setGradColor3(norm)
+                                      setGradHex3(norm)
+                                    }}
+                                    aria-label="Gradient Color 3 Hex"
+                                    className="mac-input !h-[24px] w-[72px] px-1.5 text-[11px] font-mono uppercase tabular-nums"
+                                  />
+                                  <input
+                                    type="color"
+                                    value={gradColor3}
+                                    onChange={(e) => {
+                                      const v = e.target.value.toUpperCase()
+                                      setGradColor3(v)
+                                      setGradHex3(v)
+                                    }}
+                                    aria-label="Gradient Color 3 Picker"
+                                    className="w-6 h-6 rounded-full border-0 bg-transparent cursor-pointer p-0 shrink-0"
+                                  />
+                                </div>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={(e) => {
+                                  e.currentTarget.blur()
+                                  setGradUseColor3(true)
+                                }}
+                                className="text-[11px] font-medium text-[var(--accent-text)] hover:underline inline-flex items-center gap-1 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] rounded-[4px]"
+                              >
+                                <Plus className="w-3 h-3" />
+                                <span>Add 3rd Color Stop</span>
+                              </button>
+                            )}
+                          </div>
+
+                          {/* Angle Presets + Numeric Angle */}
+                          <div className="flex items-center justify-between gap-1.5 pt-0.5">
+                            <span className="text-[11px] font-medium text-[#98989D] shrink-0">
+                              Angle
+                            </span>
+                            <div className="flex items-center gap-1 flex-wrap justify-end">
+                              {[90, 135, 180, 225].map((ang) => {
+                                const isAng = gradAngle === ang
+                                return (
+                                  <button
+                                    key={ang}
+                                    type="button"
+                                    onMouseDown={(e) => e.preventDefault()}
+                                    onClick={(e) => {
+                                      e.currentTarget.blur()
+                                      setGradAngle(ang)
+                                    }}
+                                    className={`h-[22px] px-1.5 rounded-[6px] text-[10.5px] font-mono tabular-nums border transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
+                                      isAng
+                                        ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent-text)] font-semibold'
+                                        : 'border-white/[0.08] text-[#98989D] hover:text-white hover:bg-white/[0.06]'
+                                    }`}
+                                  >
+                                    {ang}°
+                                  </button>
+                                )
+                              })}
+                              <input
+                                type="number"
+                                min={0}
+                                max={360}
+                                value={gradAngle}
+                                onChange={(e) => {
+                                  const v = Number(e.target.value)
+                                  if (Number.isFinite(v)) {
+                                    setGradAngle(Math.max(0, Math.min(360, Math.round(v))))
+                                  }
+                                }}
+                                aria-label="Custom gradient angle in degrees"
+                                className="mac-input !h-[22px] w-[48px] px-1 text-center text-[10.5px] font-mono tabular-nums"
+                              />
+                            </div>
+                          </div>
+
+                          {/* Save / Cancel */}
+                          <div className="flex items-center gap-1.5 pt-0.5">
+                            <button
+                              type="button"
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={(e) => {
+                                e.currentTarget.blur()
+                                handleSaveCustomGradient()
+                              }}
+                              className="btn-studio-primary flex-1 h-[28px] text-[12px] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={(e) => {
+                                e.currentTarget.blur()
+                                setGradCreatorOpen(false)
+                              }}
+                              className="btn-studio-secondary h-[28px] px-3 text-[12px] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
 
                   {bgCategory === 'color' && (
-                    <div className="space-y-2">
-                      <div className="grid grid-cols-5 gap-1.5">
+                    <div className="space-y-2.5">
+                      <div className="grid grid-cols-6 gap-2 py-0.5">
                         {SOLID_COLOR_SWATCHES.map((sw) => {
                           const active =
                             settings.bgType !== 'image' &&
@@ -1507,24 +1833,24 @@ function EditorSidebar({
                               key={sw.id}
                               type="button"
                               title={sw.label}
-                              onClick={() =>
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={(e) => {
+                                e.currentTarget.blur()
                                 onChange({
                                   ...settings,
                                   bgType: 'color',
                                   backgroundId: sw.id,
                                 })
-                              }
-                              className={`aspect-square rounded-[8px] border transition-all duration-150 hover:scale-[1.05] active:scale-[0.95] ${
-                                active
-                                  ? 'border-[var(--accent)] ring-2 ring-[var(--accent-border)]'
-                                  : 'border-white/15 hover:border-white/35'
+                              }}
+                              className={`aspect-square w-full rounded-full studio-orb focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
+                                active ? 'is-active' : ''
                               }`}
                               style={{ backgroundColor: sw.hex }}
                             />
                           )
                         })}
                       </div>
-                      <label className="flex items-center justify-between px-2.5 h-[28px] rounded-[8px] bg-[#181A1F] border border-white/[0.08] cursor-pointer">
+                      <label className="flex items-center justify-between px-2.5 h-[30px] rounded-[9px] bg-[#141720] border border-white/[0.08] cursor-pointer">
                         <span className="text-[12px] text-[#EBEBF5]/85">Custom Fill</span>
                         <div className="flex items-center gap-2">
                           <span className="font-mono text-[11px] text-[#98989D] uppercase tabular-nums">
@@ -1540,7 +1866,7 @@ function EditorSidebar({
                                 backgroundId: e.target.value,
                               })
                             }
-                            className="w-5 h-5 rounded-[4px] border-0 bg-transparent cursor-pointer p-0"
+                            className="w-5 h-5 rounded-full border-0 bg-transparent cursor-pointer p-0"
                           />
                         </div>
                       </label>
@@ -1550,13 +1876,14 @@ function EditorSidebar({
 
                 {/* Core Geometry Disclosure Section */}
                 <InspectorDisclosure title="Frame & Geometry">
-                  <div className="space-y-2">
+                  <div className="space-y-3">
                     <SliderControl
                       label="Padding"
                       valueLabel={`${settings.padding}px`}
                       min={0}
                       max={140}
                       step={4}
+                      snapPoints={[0, 16, 32, 64, 96, 140]}
                       value={settings.padding}
                       onChange={(val) => update('padding', val)}
                     />
@@ -1566,6 +1893,7 @@ function EditorSidebar({
                       min={0}
                       max={48}
                       step={2}
+                      snapPoints={[0, 8, 16, 20, 32, 48]}
                       value={settings.borderRadius}
                       onChange={(val) => update('borderRadius', val)}
                     />
@@ -1574,92 +1902,177 @@ function EditorSidebar({
               </>
             )}
 
-            {/* Compact Device Frame Picker */}
-            <InspectorDisclosure
-              title="Device Frame"
-              rightBadge={
-                settings.deviceFrame !== 'none' ? (
-                  <span className="text-[10.5px] font-mono text-[#D4D4D8]">
-                    {settings.deviceFrame === 'macbook-pro'
-                      ? 'MacBook Pro'
-                      : settings.deviceFrame === 'studio-glass'
-                      ? 'Studio Glass'
-                      : 'Desktop Monitor'}
-                  </span>
-                ) : undefined
-              }
-            >
-              <div className="grid grid-cols-2 gap-1.5">
-                {(
-                  [
-                    { id: 'none', label: 'None' },
-                    { id: 'macbook-pro', label: 'MacBook Pro' },
-                    { id: 'monitor', label: 'Desktop Monitor' },
-                    { id: 'studio-glass', label: 'Studio Glass' },
-                  ] as Array<{ id: DeviceFrameKind; label: string }>
-                ).map((dev) => {
-                  const normalizedDeviceFrame: DeviceFrameKind =
-                    (settings.deviceFrame as string) === 'iphone-pro' ||
-                    (settings.deviceFrame as string) === 'iphone'
-                      ? 'monitor'
-                      : (settings.deviceFrame ?? 'none')
-                  const active = normalizedDeviceFrame === dev.id
-                  return (
-                    <button
-                      key={dev.id}
-                      type="button"
-                      onClick={() => update('deviceFrame', dev.id)}
-                      className={`p-2 rounded-[6px] border text-left flex flex-col items-center gap-1.5 transition-all duration-150 active:scale-[0.97] ${
-                        active
-                          ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-white'
-                          : 'bg-[#1B1D24] border-white/[0.08] text-[#EBEBF5]/75 hover:border-white/25'
-                      }`}
-                    >
-                      <div className="h-7 w-full flex items-center justify-center">
-                        {dev.id === 'none' && (
-                          <div className="w-9 h-6 rounded-[4px] border border-dashed border-[#EBEBF5]/35" />
-                        )}
-                        {dev.id === 'macbook-pro' && (
-                          <div className="flex flex-col items-center">
-                            <div className="w-9 h-5 rounded-t-[3px] border border-[#EBEBF5]/55 bg-white/[0.08] relative">
-                              <div className="w-2.5 h-0.5 bg-[#09090B] mx-auto" />
-                            </div>
-                            <div className="w-11 h-1 rounded-b-sm bg-[#EBEBF5]/55" />
+            {/* Compact Device Frame Picker (Desktop Aspect Ratios) */}
+            {!isMobileMode && (() => {
+              const rawFrame = settings.deviceFrame as string | undefined
+              const normalizedDeviceFrame: DeviceFrameKind =
+                rawFrame === 'iphone-pro' || rawFrame === 'iphone'
+                  ? 'monitor'
+                  : rawFrame === 'win11-window' ||
+                    rawFrame === 'browser-frame' ||
+                    rawFrame === 'win11' ||
+                    rawFrame === 'browser'
+                  ? 'none'
+                  : ((rawFrame as DeviceFrameKind | undefined) ?? 'none')
+              const supportsFinish =
+                normalizedDeviceFrame === 'macbook-pro' || normalizedDeviceFrame === 'monitor'
+              return (
+                <InspectorDisclosure
+                  title="Device Frame"
+                  rightBadge={
+                    normalizedDeviceFrame !== 'none' ? (
+                      <span className="text-[10.5px] font-mono text-[#D4D4D8]">
+                        {normalizedDeviceFrame === 'macbook-pro'
+                          ? 'MacBook Pro'
+                          : normalizedDeviceFrame === 'monitor'
+                          ? 'Desktop Monitor'
+                          : normalizedDeviceFrame === 'studio-glass'
+                          ? 'Studio Glass'
+                          : 'Cinema Shadow'}
+                      </span>
+                    ) : undefined
+                  }
+                >
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        { id: 'none', label: 'None' },
+                        { id: 'studio-glass', label: 'Studio Glass' },
+                        { id: 'macbook-pro', label: 'MacBook Pro' },
+                        { id: 'monitor', label: 'Desktop Monitor' },
+                        { id: 'cinema-shadow', label: 'Cinema Shadow' },
+                      ] as Array<{ id: DeviceFrameKind; label: string }>
+                    ).map((dev) => {
+                      const active = normalizedDeviceFrame === dev.id
+                      return (
+                        <button
+                          key={dev.id}
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={(e) => {
+                            e.currentTarget.blur()
+                            update('deviceFrame', dev.id)
+                          }}
+                          className={`studio-option-card p-2.5 text-left flex flex-col items-center gap-1.5 active:scale-[0.97] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
+                            active ? 'is-active' : ''
+                          }`}
+                        >
+                          <div className="h-7 w-full flex items-center justify-center">
+                            {dev.id === 'none' && (
+                              <div className="w-9 h-6 rounded-[4px] border border-dashed border-current opacity-50" />
+                            )}
+                            {dev.id === 'studio-glass' && (
+                              <div className="w-9 h-6 rounded-md border-2 border-current opacity-75 bg-white/[0.10]" />
+                            )}
+                            {dev.id === 'cinema-shadow' && (
+                              <svg className="w-10 h-7 opacity-90" viewBox="0 0 40 28" fill="none">
+                                <rect
+                                  x="5.5"
+                                  y="6"
+                                  width="29"
+                                  height="18"
+                                  rx="3.5"
+                                  fill="currentColor"
+                                  fillOpacity="0.14"
+                                />
+                                <rect
+                                  x="4.5"
+                                  y="3.5"
+                                  width="31"
+                                  height="19"
+                                  rx="3"
+                                  fill="currentColor"
+                                  fillOpacity="0.10"
+                                  stroke="currentColor"
+                                  strokeWidth="1.35"
+                                />
+                              </svg>
+                            )}
+                            {dev.id === 'macbook-pro' && (
+                              <svg className="w-10 h-7 opacity-90" viewBox="0 0 40 28" fill="none">
+                                <rect
+                                  x="5.5"
+                                  y="4"
+                                  width="29"
+                                  height="17.5"
+                                  rx="2.5"
+                                  stroke="currentColor"
+                                  strokeWidth="1.45"
+                                  fill="currentColor"
+                                  fillOpacity="0.08"
+                                />
+                                <rect x="17" y="4.5" width="6" height="1.8" rx="0.8" fill="currentColor" fillOpacity="0.7" />
+                                <path
+                                  d="M2.5 22.2H37.5L35.8 24.4C35.5 24.8 35 25 34.4 25H5.6C5 25 4.5 24.8 4.2 24.4L2.5 22.2Z"
+                                  fill="currentColor"
+                                  fillOpacity="0.72"
+                                />
+                                <rect x="17" y="22.2" width="6" height="1.1" rx="0.55" fill="#090A0C" fillOpacity="0.5" />
+                              </svg>
+                            )}
+                            {dev.id === 'monitor' && (
+                              <svg
+                                className="w-10 h-7 opacity-90"
+                                viewBox="0 0 40 28"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="1.4"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              >
+                                <rect
+                                  x="4"
+                                  y="3"
+                                  width="32"
+                                  height="18"
+                                  rx="2.2"
+                                  fill="currentColor"
+                                  fillOpacity="0.08"
+                                />
+                                <circle cx="20" cy="4.6" r="0.6" fill="currentColor" stroke="none" />
+                                <path d="M18.2 21L17.4 25H22.6L21.8 21" fill="currentColor" fillOpacity="0.2" />
+                                <path d="M13 25H27" strokeWidth="1.6" />
+                              </svg>
+                            )}
                           </div>
-                        )}
-                        {dev.id === 'monitor' && (
-                          <svg
-                            className="w-10 h-7 text-[#EBEBF5]/75"
-                            viewBox="0 0 40 28"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="1.5"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
+                          <span className="text-[11px] font-medium leading-none">{dev.label}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                  {supportsFinish && (
+                    <div className="space-y-1.5 pt-2">
+                      <div className="text-[11.5px] text-[#98989D]">Device Finish</div>
+                      <div className="apple-segmented grid grid-cols-2 gap-0.5 !bg-[#13161E] border-white/[0.08]">
+                        {(
+                          [
+                            { id: 'space-black', label: 'Space Black' },
+                            { id: 'silver', label: 'Silver' },
+                          ] as Array<{ id: DeviceFrameFinish; label: string }>
+                        ).map((fin) => (
+                          <button
+                            key={fin.id}
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={(e) => {
+                              e.currentTarget.blur()
+                              update('deviceFinish', fin.id)
+                            }}
+                            className={`py-1 text-[11px] font-medium transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
+                              (settings.deviceFinish ?? 'space-black') === fin.id
+                                ? 'apple-segmented-active'
+                                : 'text-[#98989D] hover:text-[#F5F5F7] rounded-[6px]'
+                            }`}
                           >
-                            <rect
-                              x="3"
-                              y="2.5"
-                              width="34"
-                              height="19"
-                              rx="2.5"
-                              fill="rgba(255,255,255,0.08)"
-                            />
-                            <circle cx="20" cy="4.4" r="0.65" fill="currentColor" stroke="none" />
-                            <path d="M17.5 21.5L16.5 25.5H23.5L22.5 21.5" />
-                            <path d="M12.5 25.5H27.5" />
-                          </svg>
-                        )}
-                        {dev.id === 'studio-glass' && (
-                          <div className="w-9 h-6 rounded-md border-2 border-white/40 bg-white/[0.12]" />
-                        )}
+                            {fin.label}
+                          </button>
+                        ))}
                       </div>
-                      <span className="text-[11px] font-medium leading-none">{dev.label}</span>
-                    </button>
-                  )
-                })}
-              </div>
-            </InspectorDisclosure>
+                    </div>
+                  )}
+                </InspectorDisclosure>
+              )
+            })()}
 
             {/* Advanced Scene Section */}
             <AdvancedSection open={advancedTabs.scene}>
@@ -1671,6 +2084,7 @@ function EditorSidebar({
                     min={0}
                     max={40}
                     step={2}
+                    snapPoints={[0, 8, 16, 24, 32, 40]}
                     value={settings.sceneBlur ?? 0}
                     onChange={(val) => update('sceneBlur', val)}
                   />
@@ -1686,6 +2100,7 @@ function EditorSidebar({
                       min={0}
                       max={100}
                       step={5}
+                      snapPoints={[0, 25, 50, 75, 100]}
                       value={settings.shadowIntensity}
                       onChange={(val) => update('shadowIntensity', val)}
                     />
@@ -1693,40 +2108,10 @@ function EditorSidebar({
                 </div>
               )}
 
-              {(settings.deviceFrame === 'macbook-pro' ||
-                settings.deviceFrame === 'monitor' ||
-                (settings.deviceFrame as string) === 'iphone-pro' ||
-                (settings.deviceFrame as string) === 'iphone') && (
-                <div className="space-y-1.5">
-                  <div className="text-[11.5px] text-[#98989D]">Device Finish</div>
-                  <div className="apple-segmented grid grid-cols-2 gap-0.5">
-                    {(
-                      [
-                        { id: 'space-black', label: 'Space Black' },
-                        { id: 'silver', label: 'Silver' },
-                      ] as Array<{ id: DeviceFrameFinish; label: string }>
-                    ).map((fin) => (
-                      <button
-                        key={fin.id}
-                        type="button"
-                        onClick={() => update('deviceFinish', fin.id)}
-                        className={`py-1 text-[11px] font-medium transition-colors ${
-                          (settings.deviceFinish ?? 'space-black') === fin.id
-                            ? 'apple-segmented-active'
-                            : 'text-[#98989D] hover:text-[#F5F5F7]'
-                        }`}
-                      >
-                        {fin.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
               {/* 3D Perspective Tilt Controls */}
               <div className="space-y-2">
                 <span className="text-[11.5px] text-[#98989D]">3D Perspective Tilt</span>
-                <div className="apple-segmented grid grid-cols-4 gap-0.5">
+                <div className="apple-segmented grid grid-cols-4 gap-0.5 !bg-[#13161E] border-white/[0.08]">
                   {(
                     [
                       { id: 'flat', label: 'Flat' },
@@ -1738,11 +2123,15 @@ function EditorSidebar({
                     <button
                       key={tm.id}
                       type="button"
-                      onClick={() => update('perspectiveTiltMode', tm.id)}
-                      className={`py-1 px-0.5 text-[10.5px] font-medium truncate transition-colors ${
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={(e) => {
+                        e.currentTarget.blur()
+                        update('perspectiveTiltMode', tm.id)
+                      }}
+                      className={`py-1 px-0.5 text-[10.5px] font-medium truncate transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                         (settings.perspectiveTiltMode ?? 'flat') === tm.id
                           ? 'apple-segmented-active'
-                          : 'text-[#98989D] hover:text-[#F5F5F7]'
+                          : 'text-[#98989D] hover:text-[#F5F5F7] rounded-[6px]'
                       }`}
                     >
                       {tm.label}
@@ -1756,6 +2145,7 @@ function EditorSidebar({
                     min={0}
                     max={100}
                     step={5}
+                    snapPoints={[0, 25, 50, 75, 100]}
                     value={settings.perspectiveTiltDepth ?? 55}
                     onChange={(val) => update('perspectiveTiltDepth', val)}
                   />
@@ -1837,7 +2227,7 @@ function EditorSidebar({
                           onClick={() => update('watermarkCorner', c.id)}
                           className={`h-[24px] rounded-[5px] text-[10.5px] font-mono border transition-colors ${
                             settings.watermarkCorner === c.id
-                              ? 'bg-white/[0.14] border-white/35 text-white font-semibold'
+                              ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent-text)] font-semibold'
                               : 'bg-[#181A1F] border-white/[0.08] text-[#8B8E98]'
                           }`}
                         >
@@ -2023,14 +2413,8 @@ function EditorSidebar({
         {/* ───────── TAB 2: CURSOR & CLICK EFFECTS STUDIO ───────── */}
         {activeTab === 'cursor' && (
           <>
-            <InspectorTabHeader
-              title="Cursor"
-              advanced={advancedTabs.cursor}
-              onToggleAdvanced={() => toggleAdvancedTab('cursor')}
-            />
-
             {!nativeCursorHidden && (
-              <div className="p-2.5 rounded-[6px] bg-[#FF9F0A]/10 border border-[#FF9F0A]/30 text-[11px] text-[#FFD60A]/90 leading-snug">
+              <div className="p-2.5 rounded-[10px] bg-[#FF9F0A]/10 border border-[#FF9F0A]/30 text-[11px] text-[#FFD60A]/90 leading-snug">
                 OS cursor already baked into this older clip. Leave <strong>Show Cursor</strong> off to prevent double cursors.
               </div>
             )}
@@ -2056,17 +2440,17 @@ function EditorSidebar({
                           key={item.id}
                           type="button"
                           title={item.label}
-                          onClick={() =>
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={(e) => {
+                            e.currentTarget.blur()
                             onChange({
                               ...settings,
                               cursorAlwaysDefault: false,
                               cursorStyle: item.id,
                             })
-                          }
-                          className={`h-10 rounded-[6px] border flex items-center justify-center transition-colors ${
-                            active
-                              ? 'theme-cursor-tile-active bg-white/[0.14] border-white/40 text-white'
-                              : 'theme-cursor-tile bg-[#181A1F] border-white/[0.08] text-white hover:border-white/25'
+                          }}
+                          className={`studio-option-card h-10 flex items-center justify-center focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
+                            active ? 'is-active theme-cursor-tile-active' : 'theme-cursor-tile'
                           }`}
                         >
                           <CursorStyleGlyphSvg style={item.id} />
@@ -2081,6 +2465,7 @@ function EditorSidebar({
                     min={16}
                     max={64}
                     step={2}
+                    snapPoints={[16, 24, 32, 48, 64]}
                     value={settings.cursorSize}
                     onChange={(val) => update('cursorSize', val)}
                   />
@@ -2107,11 +2492,13 @@ function EditorSidebar({
                           key={eff.id}
                           type="button"
                           title={eff.label}
-                          onClick={() => update('clickEffectStyle', eff.id)}
-                          className={`h-10 rounded-[6px] border flex items-center justify-center transition-colors ${
-                            active
-                              ? 'bg-white/[0.14] border-white/40'
-                              : 'bg-[#181A1F] border-white/[0.08] hover:border-white/25'
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={(e) => {
+                            e.currentTarget.blur()
+                            update('clickEffectStyle', eff.id)
+                          }}
+                          className={`studio-option-card h-10 flex items-center justify-center focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
+                            active ? 'is-active' : ''
                           }`}
                         >
                           <ClickEffectGlyphSvg style={eff.id} color={settings.rippleColor} />
@@ -2120,7 +2507,7 @@ function EditorSidebar({
                     })}
                   </div>
 
-                  <div className="grid grid-cols-5 gap-1.5">
+                  <div className="grid grid-cols-5 gap-2.5 justify-items-center py-0.5">
                     {CLICK_EFFECT_COLOR_PRESETS.map((c) => {
                       const active = settings.rippleColor.toLowerCase() === c.hex.toLowerCase()
                       const isLight = c.hex.toUpperCase() === '#FFFFFF'
@@ -2129,11 +2516,13 @@ function EditorSidebar({
                           key={c.hex}
                           type="button"
                           title={c.name}
-                          onClick={() => update('rippleColor', c.hex)}
-                          className={`h-6 rounded-[6px] border flex items-center justify-center transition-colors ${
-                            active
-                              ? 'border-white ring-1 ring-white/75'
-                              : 'border-white/15 hover:border-white/40'
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={(e) => {
+                            e.currentTarget.blur()
+                            update('rippleColor', c.hex)
+                          }}
+                          className={`w-7 h-7 rounded-full studio-orb flex items-center justify-center focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
+                            active ? 'is-active' : ''
                           }`}
                           style={{ backgroundColor: c.hex }}
                         >
@@ -2150,13 +2539,13 @@ function EditorSidebar({
                     })}
                   </div>
 
-                  <label className="w-full h-[28px] px-2.5 rounded-[8px] bg-[#181A1F] hover:bg-[#1F2229] border border-white/[0.08] flex items-center justify-between cursor-pointer transition-colors">
+                  <label className="w-full h-[30px] px-2.5 rounded-[9px] bg-[#141720] hover:bg-[#1A1E2A] border border-white/[0.08] flex items-center justify-between cursor-pointer transition-colors">
                     <span className="text-[12px] font-medium text-[#EBEBF5]/85">
                       Custom effect color
                     </span>
                     <div className="flex items-center gap-2">
                       <span
-                        className="w-4 h-4 rounded-[4px] border border-white/25"
+                        className="w-4 h-4 rounded-full border border-white/25"
                         style={{ backgroundColor: settings.rippleColor }}
                       />
                       <input
@@ -2175,7 +2564,7 @@ function EditorSidebar({
             <InspectorDisclosure
               title="Auto-Zoom"
               rightBadge={
-                <span className="text-[10.5px] font-mono tabular-nums px-1.5 py-px rounded-[4px] bg-white/[0.09] text-[#F4F4F5]">
+                <span className="text-[10.5px] font-mono tabular-nums px-1.5 py-px rounded-full bg-white/[0.08] text-[#F4F4F5]">
                   {segmentCount} zooms
                 </span>
               }
@@ -2199,6 +2588,7 @@ function EditorSidebar({
                   min={1.4}
                   max={2.8}
                   step={0.1}
+                  snapPoints={[1.4, 1.8, 2.1, 2.4, 2.8]}
                   value={settings.zoomStrength}
                   onChange={(val) => update('zoomStrength', val)}
                 />
@@ -2361,7 +2751,7 @@ function EditorSidebar({
                             title={snd.hint}
                             className={`w-full px-2.5 h-[28px] rounded-[6px] border flex items-center justify-between gap-2 cursor-pointer transition-colors ${
                               selected
-                                ? 'bg-white/[0.14] border-white/35 text-white'
+                                ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent-text)]'
                                 : 'bg-[#181A1F] border-white/[0.08] text-[#EBEBF5]/80 hover:border-white/25'
                             }`}
                           >
@@ -2446,21 +2836,14 @@ function EditorSidebar({
         {/* ───────── TAB 3: CAMERA ───────── */}
         {activeTab === 'camera' && (
           <>
-            <InspectorTabHeader
-              title="Camera"
-              advanced={advancedTabs.camera}
-              onToggleAdvanced={() => toggleAdvancedTab('camera')}
-              hideAdvancedToggle={isNormalMode}
-            />
-
             {!hasWebcam && (
-              <div className="p-2.5 rounded-[8px] bg-[#15171B] border border-white/[0.08] text-[11.5px] text-[#8B8E98] leading-relaxed">
+              <div className="p-2.5 rounded-[10px] bg-[#141720] border border-white/[0.08] text-[11.5px] text-[#8B8E98] leading-relaxed">
                 This clip does not contain a separate camera track. Layout preferences saved here still apply to camera recordings and presets.
               </div>
             )}
 
             {/* Main Camera Controls */}
-            <div className="space-y-2.5">
+            <div className="space-y-3">
               <ToggleRow
                 label="Show Camera Bubble"
                 checked={settings.webcamEnabled}
@@ -2468,14 +2851,18 @@ function EditorSidebar({
               />
 
               <InspectorDisclosure title="Bubble Style &amp; Size">
-                <div className="apple-segmented grid grid-cols-2 gap-0.5">
+                <div className="apple-segmented grid grid-cols-2 gap-0.5 !bg-[#13161E] border-white/[0.08]">
                   <button
                     type="button"
-                    onClick={() => update('webcamShape', 'circle')}
-                    className={`h-[26px] flex items-center justify-center gap-1.5 text-[11.5px] font-medium transition-colors ${
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={(e) => {
+                      e.currentTarget.blur()
+                      update('webcamShape', 'circle')
+                    }}
+                    className={`h-[26px] flex items-center justify-center gap-1.5 text-[11.5px] font-medium transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                       settings.webcamShape === 'circle'
                         ? 'apple-segmented-active'
-                        : 'text-[#98989D] hover:text-[#F5F5F7]'
+                        : 'text-[#98989D] hover:text-[#F5F5F7] rounded-[6px]'
                     }`}
                   >
                     <span className="w-3.5 h-3.5 rounded-full border-[1.5px] border-current" />
@@ -2483,11 +2870,15 @@ function EditorSidebar({
                   </button>
                   <button
                     type="button"
-                    onClick={() => update('webcamShape', 'rounded-square')}
-                    className={`h-[26px] flex items-center justify-center gap-1.5 text-[11.5px] font-medium transition-colors ${
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={(e) => {
+                      e.currentTarget.blur()
+                      update('webcamShape', 'rounded-square')
+                    }}
+                    className={`h-[26px] flex items-center justify-center gap-1.5 text-[11.5px] font-medium transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                       settings.webcamShape === 'rounded-square'
                         ? 'apple-segmented-active'
-                        : 'text-[#98989D] hover:text-[#F5F5F7]'
+                        : 'text-[#98989D] hover:text-[#F5F5F7] rounded-[6px]'
                     }`}
                   >
                     <span className="w-3.5 h-3.5 rounded-[4px] border-[1.5px] border-current" />
@@ -2501,6 +2892,7 @@ function EditorSidebar({
                   min={120}
                   max={340}
                   step={4}
+                  snapPoints={[120, 180, 230, 280, 340]}
                   value={settings.webcamSize}
                   onChange={(val) => update('webcamSize', val)}
                 />
@@ -2510,7 +2902,7 @@ function EditorSidebar({
                 title="Position"
                 rightBadge={
                   activeWebcamAnchor === 'custom' ? (
-                    <span className="text-[10.5px] font-medium px-1.5 py-px rounded-[4px] bg-white/[0.08] text-[#98989D]">
+                    <span className="text-[10.5px] font-medium px-1.5 py-px rounded-full bg-white/[0.08] text-[#98989D]">
                       Custom
                     </span>
                   ) : undefined
@@ -2531,18 +2923,20 @@ function EditorSidebar({
                       <button
                         key={c.id}
                         type="button"
-                        onClick={() => handleSelectPreset(c.id)}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(e) => {
+                          e.currentTarget.blur()
+                          handleSelectPreset(c.id)
+                        }}
                         title={c.id.replace('-', ' ')}
-                        className={`p-1.5 rounded-[6px] border flex flex-col items-center gap-1 transition-colors ${
-                          active
-                            ? 'bg-white/[0.14] border-white/35 text-white font-semibold'
-                            : 'bg-[#181A1F] border-white/[0.08] text-[#8B8E98] hover:text-[#F4F4F6] hover:border-white/25'
+                        className={`studio-option-card p-1.5 flex flex-col items-center gap-1 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
+                          active ? 'is-active font-semibold' : ''
                         }`}
                       >
-                        <div className="relative w-8 h-5 rounded-[4px] border border-white/20 bg-black/30">
+                        <div className="relative w-8 h-5 rounded-[4px] border border-current/25 bg-black/25">
                           <span
                             className={`absolute ${dotPos} w-1.5 h-1.5 rounded-full ${
-                              active ? 'bg-white' : 'bg-[#EBEBF5]/55'
+                              active ? 'bg-[var(--accent)]' : 'bg-current opacity-55'
                             }`}
                           />
                         </div>
@@ -2559,11 +2953,13 @@ function EditorSidebar({
                         <button
                           key={p.id}
                           type="button"
-                          onClick={() => handleSelectPreset(p.id)}
-                          className={`h-[26px] rounded-[6px] text-[11.5px] font-medium border transition-colors ${
-                            active
-                              ? 'bg-white/[0.14] border-white/35 text-white font-semibold'
-                              : 'bg-[#181A1F] border-white/[0.08] text-[#8B8E98] hover:text-[#F4F4F6]'
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={(e) => {
+                            e.currentTarget.blur()
+                            handleSelectPreset(p.id)
+                          }}
+                          className={`studio-option-card h-[28px] text-[11.5px] font-medium focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
+                            active ? 'is-active font-semibold' : ''
                           }`}
                         >
                           {p.label}
@@ -2581,8 +2977,10 @@ function EditorSidebar({
                     <button
                       type="button"
                       disabled={!isFramingModified}
+                      onMouseDown={(e) => e.preventDefault()}
                       onClick={(e) => {
                         e.stopPropagation()
+                        e.currentTarget.blur()
                         onChange({
                           ...settings,
                           camZoom: 1.0,
@@ -2591,9 +2989,9 @@ function EditorSidebar({
                         })
                       }}
                       title="Reset camera framing to 1.0x centered"
-                      className={`inline-flex items-center gap-1 text-[11px] font-medium transition-colors ${
+                      className={`inline-flex items-center gap-1 text-[11px] font-medium transition-colors focus:outline-none ${
                         isFramingModified
-                          ? 'text-[#F4F4F5] hover:underline cursor-pointer'
+                          ? 'text-[var(--accent-text)] hover:underline cursor-pointer'
                           : 'text-[#98989D]/45 cursor-default'
                       }`}
                     >
@@ -2608,6 +3006,7 @@ function EditorSidebar({
                     min={1.0}
                     max={2.5}
                     step={0.05}
+                    snapPoints={[1.0, 1.35, 1.75, 2.1, 2.5]}
                     value={camZoomVal}
                     onChange={(val) => update('camZoom', val)}
                   />
@@ -2617,6 +3016,7 @@ function EditorSidebar({
                     min={-100}
                     max={100}
                     step={1}
+                    snapPoints={[-100, -50, 0, 50, 100]}
                     value={camPanXVal}
                     centered
                     onChange={(val) => update('camPanX', val)}
@@ -2627,6 +3027,7 @@ function EditorSidebar({
                     min={-100}
                     max={100}
                     step={1}
+                    snapPoints={[-100, -50, 0, 50, 100]}
                     value={camPanYVal}
                     centered
                     onChange={(val) => update('camPanY', val)}
@@ -2655,16 +3056,18 @@ function EditorSidebar({
                   <div className="space-y-2.5 pt-0.5 pl-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11.5px] text-[#EBEBF5]/65">Glow Color</span>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-2">
                         {WEBCAM_GLOW_COLOR_PRESETS.map((c) => (
                           <button
                             key={c}
                             type="button"
-                            onClick={() => update('webcamGlowColor', c)}
-                            className={`w-4 h-4 rounded-full border transition-transform ${
-                              settings.webcamGlowColor === c
-                                ? 'border-white scale-[1.15] ring-2 ring-white/25'
-                                : 'border-white/20 hover:scale-105'
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={(e) => {
+                              e.currentTarget.blur()
+                              update('webcamGlowColor', c)
+                            }}
+                            className={`w-5 h-5 rounded-full studio-orb focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
+                              settings.webcamGlowColor === c ? 'is-active' : ''
                             }`}
                             style={{
                               backgroundColor: c,
@@ -2690,13 +3093,6 @@ function EditorSidebar({
         {/* ───────── TAB 4: MOBILE STUDIO & ANIMATED CAPTIONS ───────── */}
         {activeTab === 'mobile' && (
           <>
-            <InspectorTabHeader
-              title="Mobile Studio"
-              advanced={advancedTabs.mobile}
-              onToggleAdvanced={() => toggleAdvancedTab('mobile')}
-              hideAdvancedToggle={!isMobileMode}
-            />
-
             {isMobileMode ? (
               <div className="space-y-3.5">
                 {/* 6 Visual 1-Click Templates */}
@@ -2721,7 +3117,7 @@ function EditorSidebar({
                               <div className="w-full flex justify-end">
                                 <div className="w-2 h-2 rounded-full bg-[#30D158]/70 border border-white/40" />
                               </div>
-                              <div className="w-full h-[18px] rounded-[3px] bg-[#3B82F6]/55 border border-white/40 shadow-sm" />
+                              <div className="w-full h-[18px] rounded-[3px] bg-[var(--accent-soft)] border border-[var(--accent-border)] shadow-sm" />
                               <div className="h-1 w-4/5 rounded-full bg-[#FACC15]" />
                             </div>
                           ),
@@ -2736,7 +3132,7 @@ function EditorSidebar({
                                 <div className="h-1 w-5/6 mx-auto rounded-full bg-white/85" />
                                 <div className="h-1 w-3/5 mx-auto rounded-full bg-[#EF4444]" />
                               </div>
-                              <div className="w-full h-5 rounded-[3px] bg-[#3B82F6]/45 border border-[#60A5FA]/50" />
+                              <div className="w-full h-5 rounded-[3px] bg-[var(--accent-soft)] border border-[var(--accent-border)]" />
                               <div className="h-1 w-4/5 rounded-full bg-[#FACC15]" />
                             </div>
                           ),
@@ -2751,7 +3147,7 @@ function EditorSidebar({
                               <div className="w-full h-1 bg-[#FACC15] flex items-center justify-center">
                                 <div className="w-5 h-2 rounded-[2px] bg-white -rotate-2" />
                               </div>
-                              <div className="w-full h-4 rounded-[3px] bg-[#3B82F6]/45 border border-[#60A5FA]/50" />
+                              <div className="w-full h-4 rounded-[3px] bg-[var(--accent-soft)] border border-[var(--accent-border)]" />
                             </div>
                           ),
                         },
@@ -2760,7 +3156,7 @@ function EditorSidebar({
                           title: 'Bubble',
                           sub: 'Full screen + circle cam',
                           thumb: (
-                            <div className="w-8 h-12 rounded-[5px] bg-[#3B82F6]/30 border border-[#60A5FA]/45 relative overflow-hidden p-1 flex items-end justify-between">
+                            <div className="w-8 h-12 rounded-[5px] bg-[var(--accent-soft)] border border-[var(--accent-border)] relative overflow-hidden p-1 flex items-end justify-between">
                               <div className="w-3.5 h-3.5 rounded-full bg-[#30D158]/50 border-[1.5px] border-[#FACC15] mb-1.5" />
                               <div className="w-5 h-1 rounded-full bg-[#FACC15] mb-0.5" />
                             </div>
@@ -2774,7 +3170,7 @@ function EditorSidebar({
                             <div className="w-8 h-12 rounded-[5px] bg-gradient-to-b from-[#1e1b4b]/80 via-[#312e81]/60 to-[#09090d] border border-white/15 p-1 flex flex-col items-center justify-center gap-1">
                               <div className="h-0.5 w-3 rounded-full bg-white/50" />
                               <div className="h-1 w-5 rounded-full bg-white/90" />
-                              <div className="w-full h-4 rounded-[2px] bg-[#3B82F6]/50 border border-white/25" />
+                              <div className="w-full h-4 rounded-[2px] bg-[var(--accent-soft)] border border-[var(--accent-border)]" />
                               <div className="h-1 w-4 rounded-full bg-white/75" />
                             </div>
                           ),
@@ -2790,7 +3186,7 @@ function EditorSidebar({
                                 <div className="h-1 w-full rounded-full bg-white/90" />
                               </div>
                               <div>
-                                <div className="w-full h-4 bg-[#3B82F6]/45 border-t border-white/20" />
+                                <div className="w-full h-4 bg-[var(--accent-soft)] border-t border-[var(--accent-border)]" />
                                 <div className="w-full h-1.5 bg-[#18181B] border-t border-[#EF4444]" />
                               </div>
                               <div className="h-1 w-4/5 mx-auto rounded-full bg-[#FACC15] mb-0.5" />
@@ -2809,7 +3205,9 @@ function EditorSidebar({
                         <button
                           key={tpl.id}
                           type="button"
-                          onClick={() => {
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={(e) => {
+                            e.currentTarget.blur()
                             onChange({
                               ...settings,
                               mobileLayoutPreset: tpl.id,
@@ -2818,10 +3216,8 @@ function EditorSidebar({
                               ...(tpl.id === 'hook-card' ? { mobileHookEnabled: true } : {}),
                             })
                           }}
-                          className={`p-2 rounded-[6px] border text-left flex items-center gap-2 transition-colors ${
-                            active
-                              ? 'bg-white/[0.14] border-white/35 text-white'
-                              : 'bg-[#181A1F] border-white/[0.08] text-[#EBEBF5]/85 hover:border-white/25'
+                          className={`studio-option-card p-2 text-left flex items-center gap-2 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
+                            active ? 'is-active' : ''
                           }`}
                         >
                           <div className="shrink-0">{tpl.thumb}</div>
@@ -2840,7 +3236,7 @@ function EditorSidebar({
                 </div>
 
                 {/* Essential 2-3 Contextual Template Controls (Main) */}
-                <div className="p-2.5 rounded-[10px] bg-[#15171B] border border-white/[0.08] space-y-2.5">
+                <div className="p-3 rounded-[12px] bg-[#141720] border border-white/[0.08] space-y-2.5">
                   {settings.mobileLayoutPreset === 'clean-studio' && (
                     <>
                       <SliderControl
@@ -2849,6 +3245,7 @@ function EditorSidebar({
                         min={0}
                         max={40}
                         step={2}
+                        snapPoints={[0, 8, 16, 24, 32, 40]}
                         value={settings.sceneBlur ?? 18}
                         onChange={(val) => update('sceneBlur', val)}
                       />
@@ -2871,6 +3268,7 @@ function EditorSidebar({
                           min={1.4}
                           max={2.8}
                           step={0.1}
+                          snapPoints={[1.4, 1.8, 2.1, 2.4, 2.8]}
                           value={settings.zoomStrength}
                           onChange={(val) => update('zoomStrength', val)}
                         />
@@ -2895,16 +3293,20 @@ function EditorSidebar({
                       </div>
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] text-[#EBEBF5]/65">Highlight Color</span>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-2">
                           {['#EF4444', '#FACC15', '#22D3EE', '#30D158', '#A855F7'].map((col) => (
                             <button
                               key={col}
                               type="button"
-                              onClick={() => update('mobileHookHighlightColor', col)}
-                              className={`w-4 h-4 rounded-full border ${
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={(e) => {
+                                e.currentTarget.blur()
+                                update('mobileHookHighlightColor', col)
+                              }}
+                              className={`w-5 h-5 rounded-full studio-orb focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                                 settings.mobileHookHighlightColor.toUpperCase() === col
-                                  ? 'border-white scale-[1.15] ring-2 ring-white/25'
-                                  : 'border-white/20'
+                                  ? 'is-active'
+                                  : ''
                               }`}
                               style={{ backgroundColor: col }}
                             />
@@ -2943,16 +3345,20 @@ function EditorSidebar({
                       </div>
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] text-[#EBEBF5]/65">Accent Line</span>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-2">
                           {['#FACC15', '#EF4444', '#22D3EE', '#30D158', '#FFFFFF'].map((col) => (
                             <button
                               key={col}
                               type="button"
-                              onClick={() => update('mobileTemplateAccentColor', col)}
-                              className={`w-4 h-4 rounded-full border ${
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={(e) => {
+                                e.currentTarget.blur()
+                                update('mobileTemplateAccentColor', col)
+                              }}
+                              className={`w-5 h-5 rounded-full studio-orb focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                                 settings.mobileTemplateAccentColor.toUpperCase() === col
-                                  ? 'border-white scale-[1.15] ring-2 ring-white/25'
-                                  : 'border-white/20'
+                                  ? 'is-active'
+                                  : ''
                               }`}
                               style={{ backgroundColor: col }}
                             />
@@ -2966,6 +3372,7 @@ function EditorSidebar({
                           min={1.0}
                           max={2.2}
                           step={0.05}
+                          snapPoints={[1.0, 1.3, 1.6, 1.9, 2.2]}
                           value={settings.mobileWebcamZoom}
                           onChange={(val) => update('mobileWebcamZoom', val)}
                         />
@@ -2978,16 +3385,20 @@ function EditorSidebar({
                         <div className="text-[11px] text-[#EBEBF5]/80 font-medium">
                           Bubble Position
                         </div>
-                        <div className="grid grid-cols-2 gap-1">
+                        <div className="grid grid-cols-2 gap-1.5">
                           {CORNERS.map((c) => (
                             <button
                               key={c.id}
                               type="button"
-                              onClick={() => handleSelectPreset(c.id)}
-                              className={`h-[24px] rounded-[5px] text-[11px] font-mono border transition-colors ${
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={(e) => {
+                                e.currentTarget.blur()
+                                handleSelectPreset(c.id)
+                              }}
+                              className={`studio-option-card h-[26px] text-[11px] font-mono focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                                 settings.mobileBubbleCorner === c.id && activeWebcamAnchor !== 'custom'
-                                  ? 'bg-white/[0.14] border-white/35 text-white font-semibold'
-                                  : 'bg-[#181A1F] border-white/[0.08] text-[#8B8E98]'
+                                  ? 'is-active font-semibold'
+                                  : ''
                               }`}
                             >
                               {c.label}
@@ -2997,17 +3408,21 @@ function EditorSidebar({
                       </div>
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] text-[#EBEBF5]/65">Ring Color</span>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-2">
                           {['#FACC15', '#3B82F6', '#22D3EE', '#30D158', '#EF4444', '#FFFFFF'].map(
                             (col) => (
                               <button
                                 key={col}
                                 type="button"
-                                onClick={() => update('mobileTemplateAccentColor', col)}
-                                className={`w-4 h-4 rounded-full border ${
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={(e) => {
+                                  e.currentTarget.blur()
+                                  update('mobileTemplateAccentColor', col)
+                                }}
+                                className={`w-5 h-5 rounded-full studio-orb focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                                   settings.mobileTemplateAccentColor.toUpperCase() === col
-                                    ? 'border-white scale-[1.15] ring-2 ring-white/25'
-                                    : 'border-white/20'
+                                    ? 'is-active'
+                                    : ''
                                 }`}
                                 style={{ backgroundColor: col }}
                               />
@@ -3021,6 +3436,7 @@ function EditorSidebar({
                         min={120}
                         max={320}
                         step={4}
+                        snapPoints={[120, 170, 220, 270, 320]}
                         value={settings.webcamSize}
                         onChange={(val) => update('webcamSize', val)}
                       />
@@ -3225,12 +3641,6 @@ function EditorSidebar({
         {/* ───────── TAB 4.5: CAPTIONS & GROQ WHISPER TRANSCRIBE ───────── */}
         {activeTab === 'captions' && (
           <>
-            <InspectorTabHeader
-              title="Captions"
-              advanced={advancedTabs.captions}
-              onToggleAdvanced={() => toggleAdvancedTab('captions')}
-              hideAdvancedToggle={isNormalMode}
-            />
 
             {!groqConfigured ? (
               /* Clean Settings-First Setup Card when API key is not configured */
@@ -3348,7 +3758,7 @@ function EditorSidebar({
                     </div>
                     <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
                       <div
-                        className="h-full bg-white transition-all duration-150"
+                        className="h-full bg-[var(--accent)] transition-all duration-150"
                         style={{
                           width: `${
                             (externalTranscribing ? externalProgress : transcribeProgress)?.pct ?? 0
@@ -3593,11 +4003,13 @@ function EditorSidebar({
                       <button
                         key={st.id}
                         type="button"
-                        onClick={() => update('captionStyle', st.id)}
-                        className={`h-[26px] px-2 rounded-[6px] border text-[11.5px] font-medium transition-colors ${
-                          active
-                            ? 'bg-white/[0.14] border-white/35 text-white'
-                            : 'bg-[#181A1F] border-white/[0.08] text-[#EBEBF5]/80 hover:border-white/25'
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(e) => {
+                          e.currentTarget.blur()
+                          update('captionStyle', st.id)
+                        }}
+                        className={`studio-option-card h-[30px] px-2 text-[11.5px] font-medium focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
+                          active ? 'is-active font-semibold' : ''
                         }`}
                       >
                         {st.label}
@@ -3627,28 +4039,34 @@ function EditorSidebar({
                   />
                   <button
                     type="button"
-                    onClick={() => srtInputRef.current?.click()}
-                    className="btn-studio-secondary h-[26px] px-2 text-[11.5px]"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={(e) => {
+                      e.currentTarget.blur()
+                      srtInputRef.current?.click()
+                    }}
+                    className="btn-studio-secondary h-[28px] px-2 text-[11.5px] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
                   >
                     <FileUp className="w-3 h-3 text-[#22D3EE]" />
                     <span>Import .srt</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => setPasteScriptOpen((v) => !v)}
-                    className={`h-[26px] px-2 rounded-[6px] border text-[11.5px] font-medium flex items-center justify-center gap-1.5 transition-colors ${
-                      pasteScriptOpen
-                        ? 'bg-white/[0.14] border-white/35 text-white'
-                        : 'bg-[#181A1F] hover:bg-[#1F2229] border-white/[0.08] text-[#EBEBF5]/85'
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={(e) => {
+                      e.currentTarget.blur()
+                      setPasteScriptOpen((v) => !v)
+                    }}
+                    className={`studio-option-card h-[28px] px-2 text-[11.5px] font-medium flex items-center justify-center gap-1.5 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
+                      pasteScriptOpen ? 'is-active' : ''
                     }`}
                   >
-                    <MessageSquareText className="w-3 h-3 text-[#D4D4D8]" />
+                    <MessageSquareText className="w-3 h-3" />
                     <span>Paste Script</span>
                   </button>
                 </div>
 
                 {pasteScriptOpen && onSyncPastedScript && (
-                  <div className="p-2.5 rounded-[10px] bg-[#15171B] border border-white/[0.08] space-y-2">
+                  <div className="p-2.5 rounded-[10px] bg-[#141720] border border-white/[0.08] space-y-2">
                     {(() => {
                       const draftDir = resolveEffectiveDirection(
                         scriptDraft,
@@ -3685,16 +4103,18 @@ function EditorSidebar({
                   <>
                     <div className="flex items-center justify-between gap-2 pt-0.5">
                       <span className="text-[12px] text-[#EBEBF5]/75">Active Color</span>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-2">
                         {['#FFD60A', '#0A84FF', '#22D3EE', '#30D158', '#FF453A', '#FFFFFF'].map((c) => (
                           <button
                             key={c}
                             type="button"
-                            onClick={() => update('captionHighlightColor', c)}
-                            className={`w-4 h-4 rounded-full border ${
-                              settings.captionHighlightColor.toUpperCase() === c
-                                ? 'border-white ring-2 ring-white/75'
-                                : 'border-white/20'
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={(e) => {
+                              e.currentTarget.blur()
+                              update('captionHighlightColor', c)
+                            }}
+                            className={`w-5 h-5 rounded-full studio-orb focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
+                              settings.captionHighlightColor.toUpperCase() === c ? 'is-active' : ''
                             }`}
                             style={{ backgroundColor: c }}
                           />
@@ -3708,6 +4128,7 @@ function EditorSidebar({
                       min={28}
                       max={76}
                       step={2}
+                      snapPoints={[28, 40, 52, 64, 76]}
                       value={settings.captionFontSize}
                       onChange={(val) => update('captionFontSize', val)}
                     />
@@ -3717,6 +4138,7 @@ function EditorSidebar({
                       min={2}
                       max={6}
                       step={1}
+                      snapPoints={[2, 3, 4, 5, 6]}
                       value={settings.captionWordsPerLine}
                       onChange={(val) => update('captionWordsPerLine', val)}
                     />
@@ -3726,6 +4148,7 @@ function EditorSidebar({
                       min={36}
                       max={240}
                       step={6}
+                      snapPoints={[36, 90, 144, 192, 240]}
                       value={settings.captionVerticalOffset}
                       onChange={(val) => update('captionVerticalOffset', val)}
                     />
@@ -3778,7 +4201,7 @@ function EditorSidebar({
                           }}
                           className={`p-2 rounded-[6px] border space-y-1 cursor-pointer transition-colors ${
                             isSel
-                              ? 'bg-white/[0.14] border-white/35'
+                              ? 'bg-[var(--accent-soft)] border-[var(--accent-border)]'
                               : 'bg-[#1E1E1E] border-white/[0.08] hover:border-white/25'
                           }`}
                         >
@@ -3836,13 +4259,6 @@ function EditorSidebar({
         {/* ───────── TAB 5: AUDIO & BACKGROUND MUSIC ───────── */}
         {activeTab === 'audio' && (
           <>
-            <InspectorTabHeader
-              title="Audio"
-              advanced={advancedTabs.audio}
-              onToggleAdvanced={() => toggleAdvancedTab('audio')}
-              hideAdvancedToggle={isNormalMode}
-            />
-
             {/* Voice Enhancer (Main) */}
             <InspectorDisclosure title="Voice">
               <ToggleRow
@@ -3860,11 +4276,13 @@ function EditorSidebar({
                 musicConfig && onRemoveMusic ? (
                   <button
                     type="button"
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={(e) => {
                       e.stopPropagation()
+                      e.currentTarget.blur()
                       onRemoveMusic()
                     }}
-                    className="text-[11px] text-[#FF3B4E] hover:underline"
+                    className="text-[11px] text-[#FF3B4E] hover:underline focus:outline-none"
                   >
                     Remove
                   </button>
@@ -3875,10 +4293,14 @@ function EditorSidebar({
                 <button
                   type="button"
                   disabled={musicLoading}
-                  onClick={onImportMusicFile}
-                  className="btn-studio-secondary w-full h-[28px] px-3 text-[12px]"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={(e) => {
+                    e.currentTarget.blur()
+                    onImportMusicFile()
+                  }}
+                  className="btn-studio-secondary w-full h-[30px] px-3 text-[12px] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
                 >
-                  <Upload className="w-3.5 h-3.5 text-[#A855F7]" />
+                  <Upload className="w-3.5 h-3.5 text-[var(--accent-text)]" />
                   <span>{musicLoading ? 'Loading Audio…' : 'Import Music (.mp3, .wav)'}</span>
                 </button>
               )}
@@ -3897,11 +4319,13 @@ function EditorSidebar({
                           key={lp.id}
                           type="button"
                           disabled={musicLoading}
-                          onClick={() => onSelectBuiltInMusic(lp.id)}
-                          className={`px-2.5 py-2 rounded-[6px] border text-left flex items-center justify-between transition-colors ${
-                            active
-                              ? 'bg-white/[0.14] border-white/35 text-white'
-                              : 'bg-[#181A1F] border-white/[0.08] text-[#EBEBF5]/85 hover:border-white/25'
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={(e) => {
+                            e.currentTarget.blur()
+                            onSelectBuiltInMusic(lp.id)
+                          }}
+                          className={`studio-option-card px-2.5 py-2 text-left flex items-center justify-between focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
+                            active ? 'is-active' : ''
                           }`}
                         >
                           <div className="min-w-0">
@@ -3911,7 +4335,7 @@ function EditorSidebar({
                             </div>
                           </div>
                           {active ? (
-                            <Check className="w-3.5 h-3.5 text-white shrink-0" />
+                            <Check className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
                           ) : (
                             <Play className="w-3 h-3 text-[#98989D] shrink-0" />
                           )}
@@ -3923,10 +4347,10 @@ function EditorSidebar({
               )}
 
               {musicConfig && onUpdateMusicConfig && (
-                <div className="p-2.5 rounded-[8px] bg-[#15171B] border border-white/[0.08] space-y-2">
+                <div className="p-3 rounded-[12px] bg-[#141720] border border-white/[0.08] space-y-2.5">
                   <div className="flex items-center justify-between text-[11.5px]">
                     <span className="font-medium text-[#F5F5F7] truncate">{musicConfig.name}</span>
-                    <span className="font-mono text-[10.5px] text-[#A855F7] shrink-0">Active</span>
+                    <span className="font-mono text-[10.5px] text-[var(--accent-text)] shrink-0">Active</span>
                   </div>
                   <SliderControl
                     label="Music Volume"
@@ -3934,6 +4358,7 @@ function EditorSidebar({
                     min={0}
                     max={100}
                     step={2}
+                    snapPoints={[0, 25, 50, 75, 100]}
                     value={musicConfig.volume}
                     onChange={(val) => onUpdateMusicConfig({ ...musicConfig, volume: val })}
                   />
@@ -3961,6 +4386,7 @@ function EditorSidebar({
                       min={10}
                       max={60}
                       step={2}
+                      snapPoints={[10, 24, 36, 48, 60]}
                       value={musicConfig.duckLevel}
                       onChange={(val) => onUpdateMusicConfig({ ...musicConfig, duckLevel: val })}
                     />
@@ -3976,6 +4402,7 @@ function EditorSidebar({
                     min={0}
                     max={3}
                     step={0.2}
+                    snapPoints={[0, 0.8, 1.5, 2.2, 3.0]}
                     value={musicConfig.fadeInSec}
                     onChange={(val) => onUpdateMusicConfig({ ...musicConfig, fadeInSec: val })}
                   />
@@ -3985,6 +4412,7 @@ function EditorSidebar({
                     min={0}
                     max={3}
                     step={0.2}
+                    snapPoints={[0, 0.8, 1.5, 2.2, 3.0]}
                     value={musicConfig.fadeOutSec}
                     onChange={(val) => onUpdateMusicConfig({ ...musicConfig, fadeOutSec: val })}
                   />
@@ -3992,7 +4420,7 @@ function EditorSidebar({
               )}
 
               {musicConfig && onUpdateMusicConfig && onToggleSilenceRemoval && (
-                <div className="h-px bg-white/[0.08]" />
+                <div className="h-px bg-white/[0.06]" />
               )}
 
               {onToggleSilenceRemoval && (
@@ -4003,13 +4431,17 @@ function EditorSidebar({
                   <button
                     type="button"
                     disabled={silenceCount === 0 && !silenceRemoved}
-                    onClick={onToggleSilenceRemoval}
-                    className={`w-full h-[28px] px-3 rounded-[6px] border text-[12px] font-medium flex items-center justify-between transition-colors ${
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={(e) => {
+                      e.currentTarget.blur()
+                      onToggleSilenceRemoval()
+                    }}
+                    className={`w-full h-[30px] px-3 rounded-[9px] border text-[12px] font-medium flex items-center justify-between transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                       silenceRemoved
                         ? 'bg-[#34D399]/14 border-[#34D399]/40 text-[#34D399]'
                         : silenceCount > 0
-                        ? 'bg-[#181A1F] hover:bg-[#1F2229] border-white/[0.08] text-[#EBEBF5]/90'
-                        : 'bg-[#15171B] border-white/[0.05] text-[#EBEBF5]/30 cursor-not-allowed'
+                        ? 'studio-option-card'
+                        : 'btn-studio-secondary opacity-45 cursor-not-allowed'
                     }`}
                   >
                     <span className="flex items-center gap-2">
@@ -4028,9 +4460,6 @@ function EditorSidebar({
         {/* ───────── TAB 5: EDITOR PREFERENCES & SHORTCUTS ───────── */}
         {activeTab === 'settings' && (
           <>
-            <h2 className="text-[13px] font-semibold text-[#F5F5F7] tracking-tight pb-2 border-b border-white/[0.08]">
-              Studio Shortcuts
-            </h2>
             <div className="space-y-1.5 text-[12px]">
               {[
                 { key: 'Space', label: 'Play / Pause canvas' },
@@ -4043,7 +4472,7 @@ function EditorSidebar({
               ].map((item) => (
                 <div
                   key={item.key}
-                  className="flex items-center justify-between px-2.5 h-[28px] rounded-[8px] bg-[#181A1F] border border-white/[0.07]"
+                  className="flex items-center justify-between px-2.5 h-[30px] rounded-[9px] bg-[#141720] border border-white/[0.07]"
                 >
                   <span className="text-[#EBEBF5]/80">{item.label}</span>
                   <kbd className="kbd-cap">
@@ -4052,13 +4481,47 @@ function EditorSidebar({
                 </div>
               ))}
             </div>
-            <div className="p-2.5 rounded-[8px] bg-[#15171B] border border-white/[0.07] text-[11px] text-[#8B8E98] leading-relaxed">
+            <div className="p-2.5 rounded-[10px] bg-[#141720] border border-white/[0.07] text-[11px] text-[#8B8E98] leading-relaxed">
               Changes to styling, zoom blocks, splits, cuts, blurs, and callouts are auto-saved per project automatically.
             </div>
           </>
         )}
         </div>
+        </div>
       </div>
+
+      {/* Right Vertical Circular Icon Rail */}
+      <nav
+        aria-label="Inspector Sections"
+        className="studio-inspector-rail w-[56px] shrink-0 flex flex-col items-center py-4 px-2 gap-3"
+      >
+        {railItems.map((item) => {
+          const Icon = item.icon
+          const isActive = activeTab === item.id
+          return (
+            <button
+              key={item.id}
+              type="button"
+              title={item.label}
+              aria-label={item.label}
+              aria-pressed={isActive}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                e.currentTarget.blur()
+                setActiveTab(item.id)
+              }}
+              className={`studio-rail-btn relative w-[40px] h-[40px] rounded-full flex items-center justify-center active:scale-95 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
+                isActive ? 'is-active' : ''
+              }`}
+            >
+              <Icon className="w-[17px] h-[17px]" strokeWidth={isActive ? 2 : 1.7} />
+              {item.badgeDot && (
+                <span className="absolute top-0.5 right-0.5 w-2 h-2 rounded-full bg-[#34D399] ring-2 ring-[var(--bg-app)]" />
+              )}
+            </button>
+          )
+        })}
+      </nav>
     </aside>
   )
 }

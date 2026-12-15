@@ -374,14 +374,17 @@ export default function SourcePickerOverlay() {
       onPointerDown={handlePointerDown}
       onPointerUp={finishAreaPointer}
       onPointerCancel={finishAreaPointer}
-      className={`fixed inset-0 select-none overflow-hidden ${
-        mode === 'area'
-          ? 'cursor-crosshair'
-          : mode === 'grid'
-          ? 'bg-black/70 backdrop-blur-md'
-          : 'bg-black/25 cursor-pointer'
+      className={`studio-light-root bg-transparent fixed inset-0 select-none overflow-hidden ${
+        mode === 'area' ? 'cursor-crosshair' : mode === 'grid' ? '' : 'cursor-pointer'
       }`}
     >
+      {mode !== 'area' && (
+        <div
+          className={`pointer-events-none fixed inset-0 ${
+            mode === 'grid' ? 'bg-black/70 backdrop-blur-md' : 'bg-black/25'
+          }`}
+        />
+      )}
       {/* Top Floating Mode Switcher Bar */}
       <div
         data-picker-toolbar="true"
@@ -406,9 +409,9 @@ export default function SourcePickerOverlay() {
                 setMode(item.id)
                 setHoveredWin(null)
               }}
-              className={`h-[28px] px-2.5 rounded-[8px] flex items-center gap-1.5 font-medium transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+              className={`h-[28px] px-2.5 rounded-[8px] flex items-center gap-1.5 font-medium transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                 active
-                  ? 'keep-white-text bg-[#0066FF] text-white font-semibold shadow-[0_1px_8px_rgba(0,102,255,0.40)]'
+                  ? 'bg-[var(--accent)] text-[var(--accent-fg)] font-semibold shadow-[0_1px_8px_var(--accent-glow)]'
                   : 'text-[#9BA1AE] hover:text-white hover:bg-white/[0.06]'
               }`}
             >
@@ -418,13 +421,13 @@ export default function SourcePickerOverlay() {
           )
         })}
 
-        <div className="h-4 w-px bg-white/12 mx-0.5" />
+        <div className="h-4 w-px bg-white/[0.12] mx-0.5" />
 
         <button
           type="button"
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => window.electronAPI?.completeVisualPicker?.(null)}
-          className="h-[28px] px-2 rounded-[8px] text-[#9BA1AE] hover:text-white hover:bg-white/[0.06] flex items-center gap-1 transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+          className="h-[28px] px-2 rounded-[8px] text-[#9BA1AE] hover:text-white hover:bg-white/[0.06] flex items-center gap-1 transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
           title="Cancel (Esc)"
         >
           <X className="w-3.5 h-3.5" strokeWidth={1.65} />
@@ -435,18 +438,19 @@ export default function SourcePickerOverlay() {
       {/* Mode 1: Hover-to-Highlight Exact Window Rectangle */}
       {mode === 'window' && hoveredWin && (
         <div
-          className="pointer-events-none fixed rounded-[10px] border-2 border-[#0066FF] bg-[#0066FF]/[0.08] shadow-[0_0_0_1px_rgba(255,255,255,0.12),0_0_24px_rgba(0,102,255,0.28)] transition-all duration-75"
+          className="pointer-events-none fixed rounded-[10px] border-2 border-[var(--accent)] bg-[var(--accent-soft)] transition-all duration-75"
           style={{
             left: hoveredWin.rect.x,
             top: hoveredWin.rect.y,
             width: hoveredWin.rect.width,
             height: hoveredWin.rect.height,
+            boxShadow: '0 0 0 1px rgba(255,255,255,0.12), 0 0 24px var(--accent-glow)',
           }}
         >
-          <div className="keep-white-text inline-flex items-center gap-2 px-2.5 py-1 rounded-br-[8px] rounded-tl-[8px] bg-[#111319] border-r border-b border-[#0066FF]/45 text-white text-[12px] font-semibold shadow-lg max-w-[440px]">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#0066FF] shrink-0" />
+          <div className="keep-white-text inline-flex items-center gap-2 px-2.5 py-1 rounded-br-[8px] rounded-tl-[8px] bg-[#111319] border-r border-b border-[var(--accent-border)] text-white text-[12px] font-semibold shadow-lg max-w-[440px]">
+            <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0" />
             <span className="truncate">{hoveredWin.title}</span>
-            <span className="font-mono tabular-nums text-[11px] text-[#93C5FD] shrink-0">
+            <span className="font-mono tabular-nums text-[11px] text-[var(--accent-text)] shrink-0">
               {hoveredWin.pixelWidth} × {hoveredWin.pixelHeight}
             </span>
           </div>
@@ -455,18 +459,21 @@ export default function SourcePickerOverlay() {
 
       {/* Mode 2: Full Screen Highlight */}
       {mode === 'screen' && (
-        <div className="pointer-events-none fixed inset-2 rounded-[10px] border-2 border-[#0066FF] bg-[#0066FF]/[0.06] shadow-[0_0_0_1px_rgba(255,255,255,0.12),0_0_24px_rgba(0,102,255,0.25)]">
-          <div className="keep-white-text inline-flex items-center gap-2 px-2.5 py-1 rounded-br-[8px] rounded-tl-[8px] bg-[#111319] border-r border-b border-[#0066FF]/45 text-white text-[12px] font-semibold shadow-lg">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#0066FF]" />
+        <div
+          className="pointer-events-none fixed inset-2 rounded-[10px] border-2 border-[var(--accent)] bg-[var(--accent-soft)]"
+          style={{ boxShadow: '0 0 0 1px rgba(255,255,255,0.12), 0 0 24px var(--accent-glow)' }}
+        >
+          <div className="keep-white-text inline-flex items-center gap-2 px-2.5 py-1 rounded-br-[8px] rounded-tl-[8px] bg-[#111319] border-r border-b border-[var(--accent-border)] text-white text-[12px] font-semibold shadow-lg">
+            <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
             <span>Full Screen</span>
-            <span className="font-mono tabular-nums text-[11px] text-[#93C5FD]">
+            <span className="font-mono tabular-nums text-[11px] text-[var(--accent-text)]">
               {Math.round(screenW)} × {Math.round(screenH)}
             </span>
           </div>
         </div>
       )}
 
-      {/* Mode 3: 60fps Zero-Lag GPU Scrim + Electric Blue Area Selection */}
+      {/* Mode 3: 60fps Zero-Lag GPU Scrim + Dynamic Accent Area Selection */}
       {mode === 'area' && (
         <>
           {/* 4 GPU-composited scrim panels (avoiding expensive 9999px box-shadows) */}
@@ -493,7 +500,7 @@ export default function SourcePickerOverlay() {
               ref={hintPillRef}
               className="pointer-events-none fixed bottom-12 left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded-[10px] hud-studio-capsule text-[12.5px] flex items-center gap-2 transition-opacity duration-100"
             >
-              <span className="w-1.5 h-1.5 rounded-full bg-[#0066FF]" />
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
               <span>Click and drag anywhere to select a custom recording region</span>
             </div>
           )}
@@ -507,12 +514,15 @@ export default function SourcePickerOverlay() {
               startHandleDrag('move', e)
             }}
             onDoubleClick={() => confirmAreaRect(liveAreaRef.current ?? committedArea)}
-            style={{ display: 'none' }}
-            className="fixed top-0 left-0 z-30 border-2 border-[#0066FF] bg-[#0066FF]/[0.04] shadow-[0_0_0_1px_rgba(255,255,255,0.12),0_0_20px_rgba(0,102,255,0.28)] cursor-move will-change-transform"
+            style={{
+              display: 'none',
+              boxShadow: '0 0 0 1px rgba(255,255,255,0.12), 0 0 20px var(--accent-glow)',
+            }}
+            className="fixed top-0 left-0 z-30 border-2 border-[var(--accent)] bg-[var(--accent-soft)] cursor-move will-change-transform"
           >
             {/* Live Dimension Pill */}
-            <div className="pointer-events-none keep-white-text absolute -top-7 left-0 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[6px] bg-[#111319] border border-[#0066FF]/45 shadow-md whitespace-nowrap">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#0066FF]" />
+            <div className="pointer-events-none keep-white-text absolute -top-7 left-0 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[6px] bg-[#111319] border border-[var(--accent-border)] shadow-md whitespace-nowrap">
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
               <span
                 ref={dimBadgeTextRef}
                 className="font-mono tabular-nums text-[11px] font-semibold text-white"
@@ -539,7 +549,7 @@ export default function SourcePickerOverlay() {
                   key={h.id}
                   data-area-interactive="true"
                   onPointerDown={(e) => startHandleDrag(h.id, e)}
-                  className={`absolute w-[10px] h-[10px] rounded-full bg-white border-2 border-[#0066FF] shadow-sm transition-transform duration-100 hover:scale-125 ${h.cls}`}
+                  className={`absolute w-[10px] h-[10px] rounded-full bg-white border-2 border-[var(--accent)] shadow-sm transition-transform duration-100 hover:scale-125 ${h.cls}`}
                 />
               ))}
           </div>
@@ -558,7 +568,8 @@ export default function SourcePickerOverlay() {
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => confirmAreaRect(liveAreaRef.current ?? committedArea)}
-                className="keep-white-text h-[30px] px-3 rounded-[8px] bg-[#0066FF] hover:bg-[#1A78FF] text-white text-[12px] font-semibold flex items-center gap-1.5 active:scale-[0.97] transition-colors shadow-[0_2px_10px_rgba(0,102,255,0.35)] focus:outline-none focus-visible:ring-1 focus-visible:ring-white/40"
+                style={{ boxShadow: '0 2px 10px var(--accent-glow)' }}
+                className="h-[30px] px-3 rounded-[8px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-[12px] font-semibold flex items-center gap-1.5 active:scale-[0.97] transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
               >
                 <Check className="w-3.5 h-3.5" strokeWidth={2.2} />
                 <span>Confirm Area</span>
@@ -573,7 +584,7 @@ export default function SourcePickerOverlay() {
                   applyAreaDom(null)
                 }}
                 title="Draw a different area"
-                className="hud-control-btn h-[30px] px-2.5 text-[12px] font-medium flex items-center gap-1.5 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+                className="hud-control-btn h-[30px] px-2.5 text-[12px] font-medium flex items-center gap-1.5 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
               >
                 <RotateCcw className="w-3 h-3" strokeWidth={1.8} />
                 <span>Redraw</span>
@@ -583,7 +594,7 @@ export default function SourcePickerOverlay() {
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => window.electronAPI?.completeVisualPicker?.(null)}
-                className="hud-control-btn h-[30px] px-2.5 text-[12px] font-medium flex items-center gap-1 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+                className="hud-control-btn h-[30px] px-2.5 text-[12px] font-medium flex items-center gap-1 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
               >
                 <span>Cancel</span>
                 <span className="text-[10.5px] font-mono opacity-65">(Esc)</span>
@@ -621,15 +632,15 @@ export default function SourcePickerOverlay() {
                       displayLabel: src.name,
                     })
                   }
-                  className="group rounded-[12px] bg-[#14161B] border border-white/[0.09] overflow-hidden text-left transition-all hover:border-[#0066FF] hover:ring-1 hover:ring-[#0066FF]/40"
+                  className="group rounded-[12px] bg-[#14161B] border border-white/[0.09] overflow-hidden text-left transition-all hover:border-[var(--accent)] hover:ring-1 hover:ring-[var(--accent-border)]"
                 >
-                  <div className="aspect-video bg-[#08090B] overflow-hidden relative">
+                  <div className="theme-media-dark aspect-video bg-[#08090B] overflow-hidden relative">
                     <img
                       src={src.thumbnail}
                       alt={src.name}
                       className="w-full h-full object-cover"
                     />
-                    <span className="thumb-badge keep-white-text absolute top-2 left-2 px-1.5 py-0.5 rounded-[5px] bg-[#111319]/90 border border-[#0066FF]/40 text-[10px] font-mono text-white">
+                    <span className="thumb-badge keep-white-text absolute top-2 left-2 px-1.5 py-0.5 rounded-[5px] bg-[#111319]/90 border border-[var(--accent-border)] text-[10px] font-mono text-white">
                       {src.id.startsWith('screen:') ? 'Screen' : 'Window'}
                     </span>
                   </div>

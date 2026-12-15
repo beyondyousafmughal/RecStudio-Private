@@ -31,8 +31,11 @@ import {
   Minus,
   Copy,
   Maximize2,
+  Undo2,
+  Redo2,
 } from 'lucide-react'
 import { CaptionSegment, rescaleCaptionSegment } from '../utils/captions'
+import StudioSlider from './StudioSlider'
 import {
   CONNECT_ZOOMS_MAX_GAP_MS,
   type CalloutKind,
@@ -152,6 +155,10 @@ interface TimelineScrubberProps {
   performanceMode?: 'normal' | 'advanced'
   videoUrl?: string
   videoClipTitle?: string
+  canUndo?: boolean
+  canRedo?: boolean
+  onUndo?: () => void
+  onRedo?: () => void
 }
 
 function formatMs(ms: number): string {
@@ -406,10 +413,15 @@ function TimelineScrubber({
   performanceMode = 'advanced',
   videoUrl = '',
   videoClipTitle = '',
+  canUndo = false,
+  canRedo = false,
+  onUndo,
+  onRedo,
 }: TimelineScrubberProps) {
   const isNormalMode = performanceMode === 'normal'
   const lanesRef = useRef<HTMLDivElement | null>(null)
   const addMenuRef = useRef<HTMLDivElement | null>(null)
+  const addMenuPopoverRef = useRef<HTMLDivElement | null>(null)
   const playheadNeedleRef = useRef<HTMLDivElement | null>(null)
   const playheadBadgeBoxRef = useRef<HTMLDivElement | null>(null)
   const playheadBadgeTimeRef = useRef<HTMLSpanElement | null>(null)
@@ -431,6 +443,7 @@ function TimelineScrubber({
   const [selectedFreezeId, setSelectedFreezeId] = useState<string | null>(null)
   const [selectedMusic, setSelectedMusic] = useState(false)
   const [addMenuOpen, setAddMenuOpen] = useState(false)
+  const [addMenuPos, setAddMenuPos] = useState<{ left: number; bottom: number } | null>(null)
   const [overlaysExpanded, setOverlaysExpanded] = useState(false)
   const overlaysScrollRef = useRef<HTMLDivElement | null>(null)
   const overlaysTrackRef = useRef<HTMLDivElement | null>(null)
@@ -496,12 +509,29 @@ function TimelineScrubber({
   useEffect(() => {
     if (!addMenuOpen) return
     const onDown = (e: MouseEvent) => {
-      if (addMenuRef.current && !addMenuRef.current.contains(e.target as Node)) {
-        setAddMenuOpen(false)
+      const target = e.target as Node
+      if (
+        addMenuRef.current?.contains(target) ||
+        addMenuPopoverRef.current?.contains(target)
+      ) {
+        return
       }
+      setAddMenuOpen(false)
     }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAddMenuOpen(false)
+    }
+    const onResizeOrBlur = () => setAddMenuOpen(false)
     window.addEventListener('mousedown', onDown)
-    return () => window.removeEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('resize', onResizeOrBlur)
+    window.addEventListener('blur', onResizeOrBlur)
+    return () => {
+      window.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('resize', onResizeOrBlur)
+      window.removeEventListener('blur', onResizeOrBlur)
+    }
   }, [addMenuOpen])
 
   const safeDuration =
@@ -533,6 +563,26 @@ function TimelineScrubber({
   }, [])
 
   const cancelAllDrags = useCallback(() => {
+    const zDrag = zoomDragRef.current
+    if (zDrag?.moved && zDrag.lastSeg) {
+      onUpdateZoomSegment(zDrag.lastSeg, true)
+    }
+    const oDrag = overlayDragRef.current
+    if (oDrag?.moved && onUpdateOverlayTiming) {
+      onUpdateOverlayTiming(oDrag.ref, oDrag.lastStartMs, oDrag.lastEndMs, true)
+    }
+    const cDrag = captionDragRef.current
+    if (cDrag?.moved && onUpdateCaption) {
+      onUpdateCaption(cDrag.lastNext, true)
+    }
+    const fDrag = freezeDragRef.current
+    if (fDrag?.moved && onUpdateFreezeFrame) {
+      onUpdateFreezeFrame(fDrag.lastNext, true)
+    }
+    const mDrag = musicDragRef.current
+    if (mDrag?.moved && onUpdateMusicConfig) {
+      onUpdateMusicConfig(mDrag.lastNext, true)
+    }
     zoomDragRef.current = null
     overlayDragRef.current = null
     captionDragRef.current = null
@@ -543,7 +593,13 @@ function TimelineScrubber({
     resizeDragRef.current = null
     setIsResizingTimeline(false)
     setDragMode('none')
-  }, [])
+  }, [
+    onUpdateZoomSegment,
+    onUpdateOverlayTiming,
+    onUpdateCaption,
+    onUpdateFreezeFrame,
+    onUpdateMusicConfig,
+  ])
 
   useEffect(() => {
     window.addEventListener('blur', cancelAllDrags)
@@ -1076,13 +1132,20 @@ function TimelineScrubber({
               className={`w-full rounded-full ${
                 waveformData.isSimulated
                   ? 'theme-waveform-bar-sim bg-slate-400/25'
-                  : isPeak
-                  ? 'theme-waveform-bar bg-gradient-to-b from-[#3B8BFF] to-[#0066FF]'
-                  : isMid
-                  ? 'theme-waveform-bar bg-[#3B8BFF]/70'
+                  : isPeak || isMid
+                  ? 'theme-waveform-bar'
                   : 'bg-slate-400/35'
               }`}
-              style={{ height: `${Math.max(12, Math.round(amp * 86))}%` }}
+              style={{
+                height: `${Math.max(12, Math.round(amp * 86))}%`,
+                ...(waveformData.isSimulated
+                  ? {}
+                  : isPeak
+                  ? { background: 'linear-gradient(to bottom, var(--accent-light), var(--accent))' }
+                  : isMid
+                  ? { backgroundColor: 'var(--accent)', opacity: 0.7 }
+                  : {}),
+              }}
             />
           </div>
         )
@@ -1689,11 +1752,11 @@ function TimelineScrubber({
   return (
     <div
       style={{ height: `${timelineHeightPx}px` }}
-      className="relative flex flex-col shrink-0 select-none overflow-visible"
+      className="relative flex flex-col shrink-0 min-w-0 max-w-full select-none overflow-visible"
     >
       {/* Floating Contextual Inspector / Range Bar (Hovers Cleanly Above Capsule Without Shifting Layout) */}
       {hasSelectionToolbar && (
-        <div className="animate-popover-enter absolute -top-[34px] left-1/2 -translate-x-1/2 z-40 flex items-center gap-1.5 whitespace-nowrap">
+        <div className="animate-popover-enter-centered absolute -top-[34px] left-1/2 -translate-x-1/2 z-40 flex items-center gap-1.5 whitespace-nowrap max-w-[calc(100%-16px)] overflow-x-auto scrollbar-none">
           {/* Selected Split Clip Action */}
           {selectedClip && (
             <div className="timeline-5c-capsule !rounded-[10px] flex items-center gap-1.5 px-2.5 h-[28px] shadow-xl">
@@ -1707,7 +1770,7 @@ function TimelineScrubber({
                     onRestoreClip(selectedClip.cutId, selectedClip.cutReason)
                     setSelectedClipId(null)
                   }}
-                  className="px-1.5 py-0.5 rounded-[5px] text-[10.5px] font-semibold bg-[#0066FF]/25 hover:bg-[#0066FF]/40 border border-[#3B8BFF]/40 text-white flex items-center gap-1"
+                  className="px-1.5 py-0.5 rounded-[5px] text-[10.5px] font-semibold bg-[var(--accent-soft)] hover:bg-[var(--accent-soft-hover)] border border-[var(--accent-border)] text-[var(--accent-text)] flex items-center gap-1"
                 >
                   <RotateCcw className="w-2.5 h-2.5" strokeWidth={1.75} />
                   Restore
@@ -1741,31 +1804,28 @@ function TimelineScrubber({
               <span className="text-[10.5px] font-mono tabular-nums text-[#22D3EE]">
                 {(selectedFreeze.durationMs / 1000).toFixed(1)}s
               </span>
-              <input
-                type="range"
+              <StudioSlider
+                compact
                 min={500}
                 max={10000}
                 step={250}
                 value={selectedFreeze.durationMs}
-                onChange={(e) =>
+                snapPoints={[500, 2000, 5000, 7500, 10000]}
+                onChange={(val) =>
                   onUpdateFreezeFrame(
-                    { ...selectedFreeze, durationMs: parseInt(e.target.value, 10) },
+                    { ...selectedFreeze, durationMs: Math.round(val) },
                     false
                   )
                 }
-                onPointerUp={() => onUpdateFreezeFrame(selectedFreeze, true)}
-                onKeyUp={() => onUpdateFreezeFrame(selectedFreeze, true)}
-                style={{
-                  background: `linear-gradient(to right, #22D3EE ${Math.max(
-                    0,
-                    Math.min(100, ((selectedFreeze.durationMs - 500) / 9500) * 100)
-                  )}%, rgba(255,255,255,0.14) ${Math.max(
-                    0,
-                    Math.min(100, ((selectedFreeze.durationMs - 500) / 9500) * 100)
-                  )}%)`,
-                }}
-                className="apple-slider w-16"
+                onCommit={(val) =>
+                  onUpdateFreezeFrame(
+                    { ...selectedFreeze, durationMs: Math.round(val) },
+                    true
+                  )
+                }
+                className="w-20"
                 title="Adjust Freeze Frame Hold Duration (0.5s - 10s)"
+                ariaLabel="Freeze Frame Hold Duration"
               />
               <button
                 type="button"
@@ -1801,62 +1861,58 @@ function TimelineScrubber({
           {/* Selected Zoom Block Inspector Popover */}
           {!isNormalMode && selectedZoomSeg && (() => {
             const val = selectedZoomSeg.strength ?? globalZoomStrength
-            const zPct = Math.max(0, Math.min(100, ((val - 1.4) / 1.4) * 100))
             const durSec = Math.max(1.0, Math.min(3.5, clickZoomDurationMs / 1000))
-            const dPct = Math.max(0, Math.min(100, ((durSec - 1.0) / 2.5) * 100))
             return (
-              <div className="timeline-5c-capsule !rounded-[10px] !border-[#3B8BFF]/40 flex items-center gap-2 px-2.5 h-[28px] shadow-xl">
-                <ZoomIn className="w-3 h-3 text-[#3B8BFF] shrink-0" strokeWidth={1.75} />
-                <span className="text-[10.5px] font-mono text-[#DBEAFE] tabular-nums">
+              <div className="timeline-5c-capsule !rounded-[10px] !border-[var(--accent-border)] flex items-center gap-2 px-2.5 h-[28px] shadow-xl">
+                <ZoomIn className="w-3 h-3 text-[var(--accent-text)] shrink-0" strokeWidth={1.75} />
+                <span className="text-[10.5px] font-mono text-[var(--accent-text)] tabular-nums">
                   {val.toFixed(1)}x
                 </span>
-                <input
-                  type="range"
+                <StudioSlider
+                  compact
                   min={1.4}
                   max={2.8}
                   step={0.1}
                   value={Math.max(1.4, Math.min(2.8, val))}
-                  onChange={(e) =>
+                  snapPoints={[1.4, 1.8, 2.2, 2.8]}
+                  onChange={(nextVal) =>
                     onUpdateZoomSegment(
                       {
                         ...selectedZoomSeg,
                         isManual: true,
-                        strength: parseFloat(e.target.value),
+                        strength: nextVal,
                       },
                       false
                     )
                   }
-                  onPointerUp={() =>
-                    onUpdateZoomSegment({ ...selectedZoomSeg, isManual: true }, true)
+                  onCommit={(nextVal) =>
+                    onUpdateZoomSegment(
+                      { ...selectedZoomSeg, isManual: true, strength: nextVal },
+                      true
+                    )
                   }
-                  onKeyUp={() =>
-                    onUpdateZoomSegment({ ...selectedZoomSeg, isManual: true }, true)
-                  }
-                  style={{
-                    background: `linear-gradient(to right, #0066FF ${zPct}%, var(--toggle-off, #3F3F46) ${zPct}%)`,
-                  }}
-                  className="apple-slider w-16"
+                  className="w-20"
                   title="Adjust zoom strength for this click block"
+                  ariaLabel="Zoom strength"
                 />
                 {onChangeClickZoomDurationMs && (
                   <div className="flex items-center gap-1.5">
                     <span className="text-[10px] font-mono text-[#EBEBF5]/70 tabular-nums">
                       Dur {durSec.toFixed(2)}s
                     </span>
-                    <input
-                      type="range"
+                    <StudioSlider
+                      compact
                       min={1.0}
                       max={3.5}
                       step={0.05}
                       value={durSec}
-                      onChange={(e) =>
-                        onChangeClickZoomDurationMs(Math.round(parseFloat(e.target.value) * 1000))
+                      snapPoints={[1.0, 1.8, 2.5, 3.5]}
+                      onChange={(nextVal) =>
+                        onChangeClickZoomDurationMs(Math.round(nextVal * 1000))
                       }
-                      style={{
-                        background: `linear-gradient(to right, #0066FF ${dPct}%, var(--toggle-off, #3F3F46) ${dPct}%)`,
-                      }}
-                      className="apple-slider w-16"
+                      className="w-20"
                       title="Adjust click zoom duration"
+                      ariaLabel="Click zoom duration"
                     />
                   </div>
                 )}
@@ -1964,7 +2020,7 @@ function TimelineScrubber({
                     <button
                       type="button"
                       onClick={() => onCancelAutoDetectBlur?.()}
-                      className="px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold bg-[#0066FF]/22 hover:bg-[#FF3B4E]/22 text-[#DBEAFE] hover:text-[#FF3B4E] border border-[#3B8BFF]/45 flex items-center gap-1 transition-colors"
+                      className="px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold bg-[var(--accent-soft)] hover:bg-[#FF3B4E]/22 text-[var(--accent-text)] hover:text-[#FF3B4E] border border-[var(--accent-border)] flex items-center gap-1 transition-colors"
                       title="Click to cancel Auto-Detect scan"
                     >
                       <Loader2 className="w-2.5 h-2.5 animate-spin" />
@@ -1976,10 +2032,10 @@ function TimelineScrubber({
                     <button
                       type="button"
                       onClick={() => onAutoDetectBlurRange(selectedOverlayItem.id)}
-                      className="px-1.5 py-0.5 rounded-[4px] text-[10px] font-semibold bg-[#0066FF]/22 hover:bg-[#0066FF]/35 text-[#DBEAFE] border border-[#3B8BFF]/45 flex items-center gap-1 transition-colors"
+                      className="px-1.5 py-0.5 rounded-[4px] text-[10px] font-semibold bg-[var(--accent-soft)] hover:bg-[var(--accent-soft-hover)] text-[var(--accent-text)] border border-[var(--accent-border)] flex items-center gap-1 transition-colors"
                       title="Auto-detect when this sensitive region appears and disappears"
                     >
-                      <Sparkles className="w-2.5 h-2.5 text-[#93C5FD]" />
+                      <Sparkles className="w-2.5 h-2.5 text-[var(--accent-text)]" />
                       <span>Auto</span>
                     </button>
                   )
@@ -2033,8 +2089,8 @@ function TimelineScrubber({
 
           {/* Selected Background Music Quick Bar */}
           {selectedMusic && musicConfig && onRemoveMusic && (
-            <div className="timeline-5c-capsule !rounded-[10px] !border-[#3B8BFF]/40 flex items-center gap-2 px-2.5 h-[28px] shadow-xl">
-              <span className="flex items-center gap-1 text-[10.5px] font-semibold text-[#93C5FD] max-w-[160px] truncate">
+            <div className="timeline-5c-capsule !rounded-[10px] !border-[var(--accent-border)] flex items-center gap-2 px-2.5 h-[28px] shadow-xl">
+              <span className="flex items-center gap-1 text-[10.5px] font-semibold text-[var(--accent-text)] max-w-[160px] truncate">
                 <Music className="w-3 h-3 shrink-0" />
                 <span className="truncate">{musicConfig.name}</span>
               </span>
@@ -2064,7 +2120,7 @@ function TimelineScrubber({
                   key={sp}
                   type="button"
                   onClick={() => onApplySpeed(sp)}
-                  className="px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold bg-white/[0.12] hover:bg-[#0066FF]/35 text-white transition-colors"
+                  className="px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold bg-white/[0.12] hover:bg-[var(--accent-soft-hover)] text-white transition-colors"
                 >
                   {sp}x
                 </button>
@@ -2089,14 +2145,19 @@ function TimelineScrubber({
       )}
 
       {/* Design 5C Detached Floating Smoked-Glass Transport Capsule (Centered Above Timeline Deck) */}
-      <div className="timeline-5c-capsule h-[42px] px-2.5 mx-auto mb-2 flex items-center gap-2 shrink-0 max-w-full relative z-30">
+      <div
+        onScroll={() => {
+          if (addMenuOpen) setAddMenuOpen(false)
+        }}
+        className="timeline-5c-capsule h-[42px] px-2 mx-auto mb-2 flex items-center flex-nowrap gap-1.5 shrink-0 max-w-[calc(100%-16px)] overflow-x-auto scrollbar-none relative z-30"
+      >
         {/* Left: Electric Blue Circular Play/Pause + Recessed Monospace Timecode */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={onTogglePlay}
             title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
-            className="timeline-5c-play-btn keep-white-text w-7 h-7 rounded-full flex items-center justify-center active:scale-95 shrink-0"
+            className="timeline-5c-play-btn w-7 h-7 rounded-full flex items-center justify-center active:scale-95 shrink-0"
           >
             {isPlaying ? (
               <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 20 20">
@@ -2110,12 +2171,12 @@ function TimelineScrubber({
             )}
           </button>
 
-          <div className="h-[26px] px-2.5 rounded-full bg-[#0B0D12] border border-white/[0.07] text-[11.5px] font-mono tabular-nums text-[#EBEBF5]/85 flex items-center shrink-0">
-            <span ref={timecodeCurRef} className="text-[#F4F4F6] font-semibold">
+          <div className="timeline-5c-pill-well h-[26px] px-2 rounded-full text-[11.5px] font-mono tabular-nums flex items-center shrink-0 whitespace-nowrap">
+            <span ref={timecodeCurRef} className="font-semibold">
               {formatMs(safeCurrentTime)}
             </span>
-            <span className="text-[#8B8E98] mx-1">/</span>
-            <span className="text-[#8B8E98]">{formatMs(safeDuration)}</span>
+            <span className="opacity-55 mx-1">/</span>
+            <span className="opacity-65">{formatMs(safeDuration)}</span>
             {Math.abs(safeEditedDuration - safeDuration) > 150 && (
               <span className="ml-2 pl-2 border-l border-white/[0.08] text-[10px] text-[#34D399] font-medium">
                 Out {formatMs(safeEditedDuration)}
@@ -2132,9 +2193,9 @@ function TimelineScrubber({
             type="button"
             onClick={() => onSplitAtPlayhead(livePlayheadMsRef.current)}
             title="Split clip at playhead (S)"
-            className="btn-studio-secondary h-[27px] px-2.5 !rounded-full text-[11.5px]"
+            className="btn-studio-secondary h-[27px] px-2 !rounded-full text-[11.5px] whitespace-nowrap"
           >
-            <Scissors className="w-3 h-3 text-[#D4D4D8]" strokeWidth={1.75} />
+            <Scissors className="w-3 h-3 text-current opacity-85" strokeWidth={1.75} />
             <span>Split</span>
             <kbd className="kbd-cap text-[9px] px-1 py-0 leading-[13px] !rounded-[4px]">S</kbd>
           </button>
@@ -2144,184 +2205,96 @@ function TimelineScrubber({
               type="button"
               onClick={() => onAddFreezeFrame(livePlayheadMsRef.current)}
               title="Insert 2.5s Freeze Frame at playhead"
-              className="btn-studio-secondary h-[27px] px-2.5 !rounded-full text-[11.5px]"
+              className="btn-studio-secondary h-[27px] px-2 !rounded-full text-[11.5px] whitespace-nowrap"
             >
-              <Snowflake className="w-3 h-3 text-[#D4D4D8]" strokeWidth={1.75} />
+              <Snowflake className="w-3 h-3 text-current opacity-85" strokeWidth={1.75} />
               <span>Freeze</span>
             </button>
           )}
 
           {!isNormalMode && (
-            <div className="relative" ref={addMenuRef}>
+            <div className="relative shrink-0" ref={addMenuRef}>
               <button
                 type="button"
                 onClick={() => {
                   setContextMenu(null)
-                  setAddMenuOpen((v) => !v)
+                  setAddMenuOpen((prev) => {
+                    const next = !prev
+                    if (next) {
+                      const rect = addMenuRef.current?.getBoundingClientRect()
+                      if (rect) {
+                        setAddMenuPos({
+                          left: Math.max(8, Math.min(rect.left, window.innerWidth - 216)),
+                          bottom: window.innerHeight - rect.top + 8,
+                        })
+                      }
+                    }
+                    return next
+                  })
                 }}
                 title="Add Zoom, Callouts, Spotlight, Blur, or Full Cam"
-                className={`mac-popup-btn !h-[27px] px-2.5 !rounded-full text-[11.5px] ${
-                  addMenuOpen ? '!border-[#3B8BFF]/55 !bg-[#0066FF]/15' : ''
+                className={`mac-popup-btn !h-[27px] px-2 !rounded-full text-[11.5px] whitespace-nowrap ${
+                  addMenuOpen ? '!border-[var(--accent-border)] !bg-[var(--accent-soft)]' : ''
                 }`}
               >
-                <Plus className="w-3.5 h-3.5 text-[#D4D4D8]" strokeWidth={2} />
+                <Plus className="w-3.5 h-3.5 text-current opacity-85" strokeWidth={2} />
                 <span>Add</span>
                 <ChevronDown className="w-3 h-3 opacity-65" />
               </button>
-
-              {addMenuOpen && (
-                <div className="mac-menu animate-popover-enter absolute left-0 bottom-full mb-2 w-52 z-50">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onAddZoomAtPlayhead(livePlayheadMsRef.current)
-                      setAddMenuOpen(false)
-                    }}
-                    className="mac-menu-item"
-                  >
-                    <span className="flex items-center gap-2">
-                      <ZoomIn className="w-3.5 h-3.5 text-[#3B8BFF]" />
-                      <span>Zoom Block</span>
-                    </span>
-                  </button>
-                  {onStartCallout && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onStartCallout('arrow')
-                          setAddMenuOpen(false)
-                        }}
-                        className="mac-menu-item"
-                      >
-                        <span className="flex items-center gap-2">
-                          <ArrowUpRight className="w-3.5 h-3.5 text-[#D4D4D8]" />
-                          <span>Arrow Callout</span>
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onStartCallout('ring')
-                          setAddMenuOpen(false)
-                        }}
-                        className="mac-menu-item"
-                      >
-                        <span className="flex items-center gap-2">
-                          <CircleDot className="w-3.5 h-3.5 text-[#D4D4D8]" />
-                          <span>Highlight Ring</span>
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onStartCallout('badge')
-                          setAddMenuOpen(false)
-                        }}
-                        className="mac-menu-item"
-                      >
-                        <span className="flex items-center gap-2">
-                          <Type className="w-3.5 h-3.5 text-[#D4D4D8]" />
-                          <span>Text Badge{calloutCount > 0 ? ` (${calloutCount})` : ''}</span>
-                        </span>
-                      </button>
-                    </>
-                  )}
-                  {onToggleSpotlightTool && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onToggleSpotlightTool()
-                        setAddMenuOpen(false)
-                      }}
-                      className="mac-menu-item"
-                    >
-                      <span className="flex items-center gap-2">
-                        <Sun className="w-3.5 h-3.5 text-[#D4D4D8]" />
-                        <span>Spotlight Focus{spotlightCount > 0 ? ` (${spotlightCount})` : ''}</span>
-                      </span>
-                    </button>
-                  )}
-                  {onToggleBlurTool && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onToggleBlurTool()
-                        setAddMenuOpen(false)
-                      }}
-                      className="mac-menu-item"
-                    >
-                      <span className="flex items-center gap-2">
-                        <Lock className="w-3.5 h-3.5 text-[#D4D4D8]" />
-                        <span>Privacy Blur{blurCount > 0 ? ` (${blurCount})` : ''}</span>
-                      </span>
-                    </button>
-                  )}
-                  {onAddFullCamAtPlayhead && hasWebcam && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onAddFullCamAtPlayhead(livePlayheadMsRef.current)
-                        setAddMenuOpen(false)
-                      }}
-                      className="mac-menu-item"
-                    >
-                      <span className="flex items-center gap-2">
-                        <Video className="w-3.5 h-3.5 text-[#D4D4D8]" />
-                        <span>Full Cam</span>
-                      </span>
-                    </button>
-                  )}
-                  <div className="my-1 h-px bg-white/[0.08]" />
-                  {onAddFreezeFrame && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onAddFreezeFrame(livePlayheadMsRef.current)
-                        setAddMenuOpen(false)
-                      }}
-                      className="mac-menu-item"
-                    >
-                      <span className="flex items-center gap-2">
-                        <Snowflake className="w-3.5 h-3.5 text-[#D4D4D8]" />
-                        <span>Freeze Frame</span>
-                      </span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSplitAtPlayhead(livePlayheadMsRef.current)
-                      setAddMenuOpen(false)
-                    }}
-                    className="mac-menu-item"
-                  >
-                    <span className="flex items-center gap-2">
-                      <Scissors className="w-3.5 h-3.5 text-[#D4D4D8]" />
-                      <span>Split at Playhead</span>
-                    </span>
-                    <kbd className="text-[10px] font-mono opacity-65">S</kbd>
-                  </button>
-                </div>
-              )}
             </div>
           )}
         </div>
 
+        {(onUndo || onRedo) && (
+          <>
+            <div className="h-4 w-px bg-white/[0.09] shrink-0" />
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.currentTarget.blur()
+                  onUndo?.()
+                }}
+                disabled={!canUndo}
+                title="Undo (Ctrl+Z)"
+                aria-label="Undo"
+                className="btn-studio-secondary w-[27px] h-[27px] !p-0 !rounded-full flex items-center justify-center shrink-0 disabled:opacity-35 disabled:cursor-not-allowed active:scale-95 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
+              >
+                <Undo2 className="w-[13px] h-[13px]" strokeWidth={1.8} />
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.currentTarget.blur()
+                  onRedo?.()
+                }}
+                disabled={!canRedo}
+                title="Redo (Ctrl+Y / Ctrl+Shift+Z)"
+                aria-label="Redo"
+                className="btn-studio-secondary w-[27px] h-[27px] !p-0 !rounded-full flex items-center justify-center shrink-0 disabled:opacity-35 disabled:cursor-not-allowed active:scale-95 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
+              >
+                <Redo2 className="w-[13px] h-[13px]" strokeWidth={1.8} />
+              </button>
+            </div>
+          </>
+        )}
+
         <div className="h-4 w-px bg-white/[0.09] shrink-0" />
 
         {/* Right: Silence Toggle, Segmented 1x-4x Bar + Slim Timeline Zoom Slider */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             disabled={silenceCount === 0 && !silenceRemoved}
             onClick={onToggleSilenceRemoval}
-            className={`h-[27px] px-2.5 rounded-full text-[11px] font-medium border flex items-center gap-1.5 transition-all duration-150 active:scale-[0.97] ${
+            className={`h-[27px] px-2 rounded-full text-[11px] font-medium border flex items-center gap-1.5 whitespace-nowrap transition-all duration-150 active:scale-[0.97] ${
               silenceRemoved
                 ? 'bg-[#34D399]/16 border-[#34D399]/45 text-[#34D399]'
                 : silenceCount > 0
                 ? 'bg-[#1B1D24] border-white/[0.12] text-[#F4F4F5] hover:bg-[#242731]'
-                : 'bg-[#14161D] border-white/[0.06] text-[#8E929B]/50 cursor-not-allowed'
+                : 'btn-studio-secondary opacity-45 cursor-not-allowed'
             }`}
             title="Skip silent gaps > 1.5s without clicks"
           >
@@ -2343,8 +2316,8 @@ function TimelineScrubber({
             </span>
           </button>
 
-          {/* Segmented Timeline Scale Bar (1x | 1.5x | 2x | 4x) with #0066FF Active Pill */}
-          <div className="apple-segmented flex items-center gap-0.5 !h-[27px] !rounded-full px-1">
+          {/* Segmented Timeline Scale Bar (1x | 1.5x | 2x | 4x) with Dynamic Accent Pill */}
+          <div className="apple-segmented flex items-center gap-0.5 !h-[27px] !rounded-full px-1 shrink-0">
             {TIMELINE_ZOOM_LEVELS.map((z) => {
               const active = Math.abs(timelineZoom - z) < 0.08
               return (
@@ -2352,9 +2325,9 @@ function TimelineScrubber({
                   key={z}
                   type="button"
                   onClick={() => setTimelineZoom(z)}
-                  className={`px-2 py-0.5 rounded-full text-[10.5px] font-mono tabular-nums transition-all duration-150 ${
+                  className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-mono tabular-nums whitespace-nowrap transition-all duration-150 ${
                     active
-                      ? 'bg-[#0066FF]/22 border border-[#3B8BFF]/48 text-[#DBEAFE] font-semibold'
+                      ? 'timeline-5c-scale-active'
                       : 'text-[#8B8E98] hover:text-[#F4F4F6] border border-transparent'
                   }`}
                   title={`Zoom timeline ${z}x`}
@@ -2366,35 +2339,33 @@ function TimelineScrubber({
           </div>
 
           {/* Compact Timeline Zoom (- / slim slider / + / Fit) */}
-          <div className="hidden md:flex items-center gap-1 bg-[#0B0D12] border border-white/[0.07] rounded-full px-2 h-[27px]">
+          <div className="timeline-5c-pill-well hidden xl:flex items-center gap-1 rounded-full px-1.5 h-[27px] shrink-0">
             <button
               type="button"
               disabled={!canStepZoomOut}
               onClick={() => setTimelineZoom((z) => Math.max(1, +(z - 0.5).toFixed(2)))}
               title="Zoom out timeline"
-              className="p-0.5 rounded-full text-[#8B8E98] hover:text-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+              className="p-0.5 rounded-full opacity-70 hover:opacity-100 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
             >
               <Minus className="w-2.5 h-2.5" strokeWidth={2.2} />
             </button>
-            <input
-              type="range"
+            <StudioSlider
+              compact
               min={1}
               max={4}
               step={0.25}
               value={timelineZoom}
-              onChange={(e) => setTimelineZoom(parseFloat(e.target.value))}
-              aria-label="Timeline Zoom"
-              style={{
-                background: `linear-gradient(to right, #0066FF ${((timelineZoom - 1) / 3) * 100}%, rgba(255,255,255,0.14) ${((timelineZoom - 1) / 3) * 100}%)`,
-              }}
-              className="apple-slider w-14"
+              snapPoints={[1, 2, 3, 4]}
+              onChange={(val) => setTimelineZoom(val)}
+              ariaLabel="Timeline Zoom"
+              className="w-14"
             />
             <button
               type="button"
               disabled={!canStepZoomIn}
               onClick={() => setTimelineZoom((z) => Math.min(4, +(z + 0.5).toFixed(2)))}
               title="Zoom in timeline"
-              className="p-0.5 rounded-full text-[#8B8E98] hover:text-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+              className="p-0.5 rounded-full opacity-70 hover:opacity-100 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
             >
               <Plus className="w-2.5 h-2.5" strokeWidth={2.2} />
             </button>
@@ -2403,7 +2374,7 @@ function TimelineScrubber({
                 type="button"
                 onClick={() => setTimelineZoom(1)}
                 title="Fit timeline to view (1x)"
-                className="ml-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-medium text-[#DBEAFE] bg-[#0066FF]/22 hover:bg-[#0066FF]/35 flex items-center gap-0.5 transition-colors"
+                className="ml-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-medium text-[var(--accent-text)] bg-[var(--accent-soft)] hover:bg-[var(--accent-soft-hover)] flex items-center gap-0.5 transition-colors whitespace-nowrap"
               >
                 <Maximize2 className="w-2.5 h-2.5" strokeWidth={2} />
                 <span>Fit</span>
@@ -2415,7 +2386,7 @@ function TimelineScrubber({
             <button
               type="button"
               onClick={onClearEdits}
-              className="btn-studio-secondary h-[27px] px-2.5 !rounded-full text-[11px]"
+              className="btn-studio-secondary h-[27px] px-2 !rounded-full text-[11px] whitespace-nowrap"
               title="Reset all cuts, splits, and speed ramps"
             >
               Reset
@@ -2423,6 +2394,147 @@ function TimelineScrubber({
           )}
         </div>
       </div>
+
+      {/* Unclipped Fixed-Position + Add Popover Menu */}
+      {!isNormalMode && addMenuOpen && addMenuPos && (
+        <div
+          ref={addMenuPopoverRef}
+          style={{ left: `${addMenuPos.left}px`, bottom: `${addMenuPos.bottom}px` }}
+          className="mac-menu animate-popover-enter fixed w-52 z-50"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              onAddZoomAtPlayhead(livePlayheadMsRef.current)
+              setAddMenuOpen(false)
+            }}
+            className="mac-menu-item"
+          >
+            <span className="flex items-center gap-2">
+              <ZoomIn className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+              <span>Zoom Block</span>
+            </span>
+          </button>
+          {onStartCallout && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  onStartCallout('arrow')
+                  setAddMenuOpen(false)
+                }}
+                className="mac-menu-item"
+              >
+                <span className="flex items-center gap-2">
+                  <ArrowUpRight className="w-3.5 h-3.5 text-[#D4D4D8]" />
+                  <span>Arrow Callout</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onStartCallout('ring')
+                  setAddMenuOpen(false)
+                }}
+                className="mac-menu-item"
+              >
+                <span className="flex items-center gap-2">
+                  <CircleDot className="w-3.5 h-3.5 text-[#D4D4D8]" />
+                  <span>Highlight Ring</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onStartCallout('badge')
+                  setAddMenuOpen(false)
+                }}
+                className="mac-menu-item"
+              >
+                <span className="flex items-center gap-2">
+                  <Type className="w-3.5 h-3.5 text-[#D4D4D8]" />
+                  <span>Text Badge{calloutCount > 0 ? ` (${calloutCount})` : ''}</span>
+                </span>
+              </button>
+            </>
+          )}
+          {onToggleSpotlightTool && (
+            <button
+              type="button"
+              onClick={() => {
+                onToggleSpotlightTool()
+                setAddMenuOpen(false)
+              }}
+              className="mac-menu-item"
+            >
+              <span className="flex items-center gap-2">
+                <Sun className="w-3.5 h-3.5 text-[#D4D4D8]" />
+                <span>Spotlight Focus{spotlightCount > 0 ? ` (${spotlightCount})` : ''}</span>
+              </span>
+            </button>
+          )}
+          {onToggleBlurTool && (
+            <button
+              type="button"
+              onClick={() => {
+                onToggleBlurTool()
+                setAddMenuOpen(false)
+              }}
+              className="mac-menu-item"
+            >
+              <span className="flex items-center gap-2">
+                <Lock className="w-3.5 h-3.5 text-[#D4D4D8]" />
+                <span>Privacy Blur{blurCount > 0 ? ` (${blurCount})` : ''}</span>
+              </span>
+            </button>
+          )}
+          {onAddFullCamAtPlayhead && hasWebcam && (
+            <button
+              type="button"
+              onClick={() => {
+                onAddFullCamAtPlayhead(livePlayheadMsRef.current)
+                setAddMenuOpen(false)
+              }}
+              className="mac-menu-item"
+            >
+              <span className="flex items-center gap-2">
+                <Video className="w-3.5 h-3.5 text-[#D4D4D8]" />
+                <span>Full Cam</span>
+              </span>
+            </button>
+          )}
+          <div className="my-1 h-px bg-white/[0.08]" />
+          {onAddFreezeFrame && (
+            <button
+              type="button"
+              onClick={() => {
+                onAddFreezeFrame(livePlayheadMsRef.current)
+                setAddMenuOpen(false)
+              }}
+              className="mac-menu-item"
+            >
+              <span className="flex items-center gap-2">
+                <Snowflake className="w-3.5 h-3.5 text-[#D4D4D8]" />
+                <span>Freeze Frame</span>
+              </span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              onSplitAtPlayhead(livePlayheadMsRef.current)
+              setAddMenuOpen(false)
+            }}
+            className="mac-menu-item"
+          >
+            <span className="flex items-center gap-2">
+              <Scissors className="w-3.5 h-3.5 text-[#D4D4D8]" />
+              <span>Split at Playhead</span>
+            </span>
+            <kbd className="text-[10px] font-mono opacity-65">S</kbd>
+          </button>
+        </div>
+      )}
 
       {/* Rounded Obsidian Timeline Deck */}
       <div className="theme-timeline timeline-5c-deck relative flex-1 min-h-0 flex flex-col overflow-visible">
@@ -2485,7 +2597,7 @@ function TimelineScrubber({
             TIMECODE
           </div>
           <div className="h-[44px] mt-1 flex items-center gap-1.5 text-[#EBEBF5]/80">
-            <Film className="w-3 h-3 text-[#60A5FA] shrink-0" strokeWidth={1.65} />
+            <Film className="w-3 h-3 text-[var(--accent-text)] shrink-0" strokeWidth={1.65} />
             <span className="truncate">VIDEO</span>
           </div>
           {!isNormalMode && (
@@ -2494,7 +2606,7 @@ function TimelineScrubber({
                 <span className="flex items-center gap-1.5 min-w-0">
                   <Sparkles
                     className={`w-3 h-3 shrink-0 transition-colors ${
-                      autoZoomEnabled ? 'text-[#38BDF8]' : 'text-[#8E929B]/55'
+                      autoZoomEnabled ? 'text-[var(--accent-secondary)]' : 'text-[#8E929B]/55'
                     }`}
                     strokeWidth={1.65}
                   />
@@ -2574,7 +2686,7 @@ function TimelineScrubber({
             </div>
           )}
           <div className="h-[30px] flex items-center gap-1.5 text-[#EBEBF5]/80 mt-1">
-            <Volume2 className="w-3 h-3 text-[#3B8BFF] shrink-0" strokeWidth={1.65} />
+            <Volume2 className="w-3 h-3 text-[var(--accent-text)] shrink-0" strokeWidth={1.65} />
             <span className="truncate">AUDIO</span>
           </div>
           {musicConfig && (
@@ -2760,7 +2872,7 @@ function TimelineScrubber({
                         ? 'bg-[#FF3B4E]/14 border-[#FF3B4E]/40 opacity-55'
                         : isSelected
                         ? 'mac-nle-video-clip mac-nle-selected keep-white-text z-10'
-                        : 'mac-nle-video-clip keep-white-text !border-[#60A5FA]/28'
+                        : 'mac-nle-video-clip keep-white-text !border-[var(--accent-border-subtle)]'
                     }`}
                   >
                     {!clip.isCut ? (
@@ -2786,7 +2898,7 @@ function TimelineScrubber({
                           <span className="text-[9.5px] font-medium text-white/90 truncate leading-none">
                             {videoClipTitle || 'Screen Recording'}
                           </span>
-                          <span className="text-[9.5px] font-mono tabular-nums font-semibold text-[#DBEAFE] shrink-0 leading-none">
+                          <span className="text-[9.5px] font-mono tabular-nums font-semibold text-[var(--accent-text)] shrink-0 leading-none">
                             {clip.speed > 1 ? `${clip.speed}x` : formatMs(clip.endMs - clip.startMs)}
                           </span>
                         </div>
@@ -2893,14 +3005,14 @@ function TimelineScrubber({
               >
                 <defs>
                   <linearGradient id="zoom5cStrokeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-                    <stop offset="0%" stopColor="#0066FF" />
-                    <stop offset="50%" stopColor="#0EA5E9" />
-                    <stop offset="100%" stopColor="#06B6D4" />
+                    <stop offset="0%" style={{ stopColor: 'var(--accent)' }} />
+                    <stop offset="50%" style={{ stopColor: 'var(--accent-secondary)' }} />
+                    <stop offset="100%" style={{ stopColor: 'var(--accent-gradient-end)' }} />
                   </linearGradient>
                   <linearGradient id="zoom5cFillGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-                    <stop offset="0%" stopColor="#0066FF" stopOpacity="0.24" />
-                    <stop offset="60%" stopColor="#06B6D4" stopOpacity="0.10" />
-                    <stop offset="100%" stopColor="#0066FF" stopOpacity="0" />
+                    <stop offset="0%" style={{ stopColor: 'var(--accent)', stopOpacity: 0.24 }} />
+                    <stop offset="60%" style={{ stopColor: 'var(--accent-gradient-end)', stopOpacity: 0.10 }} />
+                    <stop offset="100%" style={{ stopColor: 'var(--accent)', stopOpacity: 0 }} />
                   </linearGradient>
                 </defs>
                 <path d={zoomCurveModel.fillPath} fill="url(#zoom5cFillGrad)" />
@@ -2944,14 +3056,20 @@ function TimelineScrubber({
                       title="Drag to trim zoom start"
                       className="absolute left-0 top-1 bottom-1 w-2.5 cursor-ew-resize flex items-center justify-center z-20 opacity-0 group-hover/zoom:opacity-100 transition-opacity duration-150"
                     >
-                      <span className="w-[2px] h-6 rounded-full bg-[#38BDF8]/80 pointer-events-none" />
+                      <span
+                        style={{ backgroundColor: 'var(--accent-secondary)' }}
+                        className="w-[2px] h-6 rounded-full opacity-80 pointer-events-none"
+                      />
                     </div>
                     <div
                       onPointerDown={(e) => handleZoomBlockPointerDown(e, seg, 'right')}
                       title="Drag to trim zoom end"
                       className="absolute right-0 top-1 bottom-1 w-2.5 cursor-ew-resize flex items-center justify-center z-20 opacity-0 group-hover/zoom:opacity-100 transition-opacity duration-150"
                     >
-                      <span className="w-[2px] h-6 rounded-full bg-[#38BDF8]/80 pointer-events-none" />
+                      <span
+                        style={{ backgroundColor: 'var(--accent-secondary)' }}
+                        className="w-[2px] h-6 rounded-full opacity-80 pointer-events-none"
+                      />
                     </div>
                   </div>
                 )
@@ -2971,8 +3089,8 @@ function TimelineScrubber({
                   >
                     {/* Vertical Dashed Hairline from Node to Bottom */}
                     <div
-                      style={{ top: `${yPeakPx}px` }}
-                      className="absolute bottom-1 left-1/2 -translate-x-1/2 w-px border-l border-dashed border-[#38BDF8]/35"
+                      style={{ top: `${yPeakPx}px`, borderColor: 'var(--accent-border)' }}
+                      className="absolute bottom-1 left-1/2 -translate-x-1/2 w-px border-l border-dashed opacity-75"
                     />
                     {/* Floating Magnification Pill Above Node */}
                     <button
@@ -3368,7 +3486,7 @@ function TimelineScrubber({
             {/* Active Selection Range Overlay */}
             {selection && selection.endMs > selection.startMs && (
               <div
-                className="absolute top-[26px] bottom-0 bg-[#0066FF]/12 border-x border-[#3B8BFF]/65 pointer-events-none z-10"
+                className="absolute top-[26px] bottom-0 bg-[var(--accent-soft)] border-x border-[var(--accent-border)] pointer-events-none z-10"
                 style={{
                   left: `${(selection.startMs / safeDuration) * 100}%`,
                   width: `${((selection.endMs - selection.startMs) / safeDuration) * 100}%`,
@@ -3393,7 +3511,7 @@ function TimelineScrubber({
               <div className="theme-hover-guide-line absolute top-[26px] bottom-0 left-0 w-px" />
             </div>
 
-            {/* Signature 5C Floating Blue Timecode Playhead (#0066FF) (GPU translate3d) */}
+            {/* Signature 5C Floating Dynamic Accent Timecode Playhead (GPU translate3d) */}
             <div
               ref={playheadNeedleRef}
               className="theme-playhead timeline-5c-playhead-line absolute left-0 top-0 bottom-0 -ml-[0.75px] w-[1.5px] pointer-events-none z-[25] will-change-transform"
@@ -3428,7 +3546,7 @@ function TimelineScrubber({
                 style={{ transform: 'translate3d(-50%, 0, 0)' }}
                 className="sticky top-[2px] pointer-events-auto cursor-ew-resize left-1/2 w-max flex justify-center z-30"
               >
-                <div className="timeline-5c-playhead-badge keep-white-text h-[20px] px-1.5 flex items-center justify-center text-[10.5px] font-mono tabular-nums font-semibold leading-none whitespace-nowrap">
+                <div className="timeline-5c-playhead-badge h-[20px] px-1.5 flex items-center justify-center text-[10.5px] font-mono tabular-nums font-semibold leading-none whitespace-nowrap">
                   <span ref={playheadBadgeTimeRef}>{formatCompactClock(safeCurrentTime)}</span>
                 </div>
               </div>

@@ -1,11 +1,7 @@
 import { PanelLeft, PictureInPicture2, Search, Settings } from 'lucide-react'
 import { APP_NAME } from '../constants/brand'
 
-export type MainWorkspaceView = 'capture' | 'library'
-
 interface TitleBarProps {
-  activeView: MainWorkspaceView
-  onChangeView: (view: MainWorkspaceView) => void
   sidebarOpen?: boolean
   onToggleSidebar?: () => void
   onOpenCommandPalette: () => void
@@ -82,8 +78,6 @@ export function WindowControls() {
 }
 
 export default function TitleBar({
-  activeView,
-  onChangeView,
   sidebarOpen = true,
   onToggleSidebar,
   onOpenCommandPalette,
@@ -91,7 +85,7 @@ export default function TitleBar({
   onOpenSettings,
 }: TitleBarProps) {
   return (
-    <header className="bento-island mx-[10px] mt-[10px] h-[46px] px-3.5 grid grid-cols-[1fr_auto_1fr] items-center gap-3 shrink-0 drag-region select-none relative z-30">
+    <header className="bento-island mx-[10px] mt-[10px] h-[46px] px-3.5 flex items-center justify-between gap-3 shrink-0 drag-region select-none relative z-30">
       {/* Left — Clean Studio Accent Dot + Brand Name + Sidebar Toggle */}
       <div className="flex items-center gap-2.5 min-w-0">
         <div className="flex items-center gap-2 min-w-0">
@@ -104,14 +98,20 @@ export default function TitleBar({
           </span>
         </div>
 
-        {activeView === 'library' && onToggleSidebar && (
+        {onToggleSidebar && (
           <>
             <div className="h-4 w-px bg-white/[0.08] shrink-0" />
             <button
               type="button"
-              onClick={onToggleSidebar}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                e.currentTarget.blur()
+                onToggleSidebar()
+              }}
               title={sidebarOpen ? 'Hide Sidebar' : 'Show Sidebar'}
-              className={`no-drag mac-toolbar-btn ${sidebarOpen ? 'is-active' : ''}`}
+              className={`no-drag mac-toolbar-btn focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
+                sidebarOpen ? 'is-active' : ''
+              }`}
             >
               <PanelLeft className="w-[15px] h-[15px]" strokeWidth={1.7} />
             </button>
@@ -119,49 +119,18 @@ export default function TitleBar({
         )}
       </div>
 
-      {/* Center — Recessed Segmented Workspace Switcher */}
-      <div
-        role="tablist"
-        aria-label="Primary Workspace View"
-        className="no-drag apple-segmented h-[30px] inline-flex items-center gap-0.5"
-      >
-        {(
-          [
-            { id: 'capture', label: 'Capture' },
-            { id: 'library', label: 'Library' },
-          ] as Array<{ id: MainWorkspaceView; label: string }>
-        ).map((tab) => {
-          const active = activeView === tab.id
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => onChangeView(tab.id)}
-              className={`h-[24px] px-3.5 text-[12.5px] font-medium leading-none flex items-center justify-center gap-1.5 transition-all duration-150 active:scale-[0.97] ${
-                active
-                  ? 'apple-segmented-active text-[#F4F4F5]'
-                  : 'text-[#8E929B] hover:text-[#F4F4F5] rounded-[6px]'
-              }`}
-            >
-              {active && (
-                <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0" />
-              )}
-              <span>{tab.label}</span>
-            </button>
-          )
-        })}
-      </div>
-
       {/* Right — Monochrome Tools + Flat Windows Window Controls */}
       <div className="flex items-center justify-end gap-1 min-w-0">
         {onLaunchFloatingDock && (
           <button
             type="button"
-            onClick={onLaunchFloatingDock}
-            className="no-drag mac-toolbar-btn"
-            title="Pop Out Floating Capture Bar (Ctrl+Shift+R)"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => {
+              e.currentTarget.blur()
+              onLaunchFloatingDock()
+            }}
+            className="no-drag mac-toolbar-btn focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
+            title="New Recording (Floating Capture Bar · Ctrl+Shift+R)"
           >
             <PictureInPicture2 className="w-[15px] h-[15px]" strokeWidth={1.7} />
           </button>
@@ -169,8 +138,12 @@ export default function TitleBar({
 
         <button
           type="button"
-          onClick={onOpenCommandPalette}
-          className="no-drag mac-toolbar-btn"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={(e) => {
+            e.currentTarget.blur()
+            onOpenCommandPalette()
+          }}
+          className="no-drag mac-toolbar-btn focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
           title="Command Palette (Ctrl+K)"
         >
           <Search className="w-[15px] h-[15px]" strokeWidth={1.7} />
@@ -179,8 +152,12 @@ export default function TitleBar({
         {onOpenSettings && (
           <button
             type="button"
-            onClick={onOpenSettings}
-            className="no-drag mac-toolbar-btn"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => {
+              e.currentTarget.blur()
+              onOpenSettings()
+            }}
+            className="no-drag mac-toolbar-btn focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
             title="Settings…"
           >
             <Settings className="w-[15px] h-[15px]" strokeWidth={1.7} />

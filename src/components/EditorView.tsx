@@ -5,8 +5,6 @@ import {
   PanelRight,
   Film,
   ChevronDown,
-  Undo2,
-  Redo2,
   X,
   Download,
   Crop,
@@ -157,6 +155,7 @@ interface EditorViewProps {
   videoPath: string
   eventsPath: string
   performanceMode?: 'normal' | 'advanced'
+  autoOpenExport?: boolean
   onBack: () => void
   onNewRecording?: () => void
   onRegisterCommands?: (cmds: EditorCommandBridge | null) => void
@@ -452,6 +451,7 @@ export default function EditorView({
   videoPath,
   eventsPath,
   performanceMode = 'advanced',
+  autoOpenExport = false,
   onBack,
   onNewRecording,
   onRegisterCommands,
@@ -1469,7 +1469,7 @@ export default function EditorView({
       active = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isNormalMode, settings.bgType, settings.backgroundId, settings.customImageUrl, loadCachedBgImage])
+  }, [isNormalMode, settings.bgType, settings.backgroundId, settings.customImageUrl, videoPath, loadCachedBgImage])
 
   useEffect(() => {
     cancelWebcamGlide()
@@ -1518,6 +1518,7 @@ export default function EditorView({
       transcribeOffRef.current?.()
       transcribeOffRef.current = null
       customBgImageRef.current = null
+      suppressUndoSnapshotRef.current = false
       musicBufferRef.current = null
       musicBufferKeyRef.current = null
       cameraRef.current = { scale: 1, focusX: 0.5, focusY: 0.5 }
@@ -1905,7 +1906,11 @@ export default function EditorView({
           savedMobileRaw?.advancedEnabled
         const hydratedAdv = normalizeAdvancedEnabled(savedAdvRaw)
         const normalizeDeviceFrame = (df: unknown) =>
-          df === 'iphone-pro' || df === 'iphone' ? 'monitor' : df
+          df === 'iphone-pro' || df === 'iphone'
+            ? 'monitor'
+            : df === 'win11-window' || df === 'browser-frame' || df === 'win11' || df === 'browser'
+            ? 'none'
+            : df
         const normalizeLegacyHandle = (val: string | undefined): string => {
           const t = (val || '').trim()
           if (!t || t.toLowerCase() === '@recodely' || t.toLowerCase() === 'recodely') {
@@ -2106,7 +2111,8 @@ export default function EditorView({
         historyFutureRef.current = []
         lastSnapshotObjRef.current = initialSnap
         lastSnapshotJsonRef.current = JSON.stringify(initialSnap)
-        skipNextSnapshotRef.current = true
+        skipNextSnapshotRef.current = false
+        suppressUndoSnapshotRef.current = false
         isHydratingRef.current = false
         setHistoryTick((t) => t + 1)
 
@@ -3677,6 +3683,19 @@ export default function EditorView({
     setExportState({ status: 'configure' })
   }, [loading, loadError, videoPath])
 
+  const didAutoOpenExportRef = useRef(false)
+  useEffect(() => {
+    didAutoOpenExportRef.current = false
+  }, [videoPath])
+
+  useEffect(() => {
+    if (!autoOpenExport || loading || loadError || isHydratingRef.current || didAutoOpenExportRef.current) {
+      return
+    }
+    didAutoOpenExportRef.current = true
+    openExportConfig()
+  }, [autoOpenExport, loading, loadError, openExportConfig])
+
   const handleSelectExportFolder = useCallback(async () => {
     try {
       const picked = await window.electronAPI?.selectExportFolder?.(
@@ -4915,6 +4934,7 @@ export default function EditorView({
   const applySnapshot = useCallback(
     (snap: EditorSnapshot) => {
       skipNextSnapshotRef.current = false
+      suppressUndoSnapshotRef.current = false
       lastHistoryCoalesceRef.current = null
       lastSnapshotObjRef.current = snap
       lastSnapshotJsonRef.current = JSON.stringify(snap)
@@ -5600,8 +5620,15 @@ export default function EditorView({
         handleTogglePlay()
       }
     }
+    const onBlur = () => {
+      suppressUndoSnapshotRef.current = false
+    }
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('blur', onBlur)
+    }
   }, [
     handleTogglePlay,
     handleSeek,
@@ -5767,9 +5794,9 @@ export default function EditorView({
   }, [stageMode, switchAspectRatio])
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 p-[10px] gap-[10px] bg-transparent text-[#F4F4F5] animate-fade-in relative">
+    <div className="flex-1 flex flex-col min-h-0 pt-[10px] gap-[10px] bg-transparent text-[#F4F4F5] animate-fade-in relative">
       {/* Calm Detached Floating Top Bar (Editor Mode) */}
-      <header className="bento-island h-[46px] rounded-[14px] px-3.5 grid grid-cols-[1fr_auto_1fr] items-center gap-3 shrink-0 drag-region relative z-30">
+      <header className="bento-island h-[46px] mx-[10px] rounded-[14px] px-3.5 grid grid-cols-[1fr_auto_1fr] items-center gap-3 shrink-0 drag-region relative z-[45]">
         {/* Left: Library Back, Editable Project Title & Clips */}
         <div className="flex items-center gap-2 min-w-0 no-drag">
           <button
@@ -5821,7 +5848,7 @@ export default function EditorView({
                 clipsMenuOpen ? '!bg-white/[0.14] !border-white/25 !text-white' : ''
               }`}
             >
-              <Film className="w-3.5 h-3.5 text-[#D4D4D8]" strokeWidth={1.75} />
+              <Film className="w-3.5 h-3.5 text-current opacity-80" strokeWidth={1.75} />
               <span className="hidden sm:inline">Clips</span>
               <span className="font-mono tabular-nums text-[10.5px] text-[#8E929B]">
                 {availableClips.length > 0 ? availableClips.length : splitPointsMs.length + 1}
@@ -5924,14 +5951,14 @@ export default function EditorView({
               stageMode === 'crop' && !aspectPopoverOpen
                 ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent-light)]'
                 : isCroppedActive
-                ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-white'
+                ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent-light)]'
                 : 'bg-[#1B1D24] hover:bg-[#242731] border-white/[0.07] text-[#F4F4F5]/85'
             }`}
           >
-            <Crop className="w-3.5 h-3.5 text-[#D4D4D8]" />
+            <Crop className="w-3.5 h-3.5 text-current opacity-80" />
             <span>Crop</span>
             {isCroppedActive && stageMode !== 'crop' && (
-              <span className="w-1.5 h-1.5 rounded-full bg-white" />
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
             )}
           </button>
 
@@ -5991,27 +6018,8 @@ export default function EditorView({
           )}
         </div>
 
-        {/* Right Action Group: Undo/Redo, Settings, Inspector, Pure White EXPORT & Window Controls */}
+        {/* Right Action Group: Settings, Inspector, Pure White EXPORT & Window Controls */}
         <div className="flex items-center justify-end gap-1 shrink-0 no-drag">
-          <button
-            type="button"
-            onClick={handleUndo}
-            disabled={!canUndo}
-            title="Undo (Ctrl+Z)"
-            className="mac-toolbar-btn shrink-0"
-          >
-            <Undo2 className="w-[14px] h-[14px]" strokeWidth={1.7} />
-          </button>
-          <button
-            type="button"
-            onClick={handleRedo}
-            disabled={!canRedo}
-            title="Redo (Ctrl+Y / Ctrl+Shift+Z)"
-            className="mac-toolbar-btn shrink-0"
-          >
-            <Redo2 className="w-[14px] h-[14px]" strokeWidth={1.7} />
-          </button>
-
           {onOpenSettings && (
             <button
               type="button"
@@ -6055,9 +6063,13 @@ export default function EditorView({
       </header>
 
       {/* Main 5A Detached Floating Bento Workspace: [Left Rail + Viewfinder Stage + Bottom Timeline] | Right Inspector Island */}
-      <div className="flex-1 flex min-h-0 gap-[10px] overflow-hidden">
+      <div className="flex-1 flex min-h-0 gap-[10px] pl-[10px] overflow-hidden">
         {/* Left/Center Stack: Viewfinder Stage Row + Detached Bottom Timeline Island */}
-        <div className="theme-editor-stage flex-1 flex flex-col min-w-0 min-h-0 gap-[10px]">
+        <div
+          className={`theme-editor-stage flex-1 flex flex-col min-w-0 min-h-0 gap-[10px] pb-[10px] overflow-hidden ${
+            inspectorOpen ? '' : 'pr-[10px]'
+          }`}
+        >
           {/* Preview Row: Slim Left Vertical Micro-Tool Rail + Centered Viewfinder Stage */}
           <div className="flex-1 flex items-center min-h-0 gap-[10px] relative">
             {/* Slim Floating Left Vertical Micro-Tool Rail */}
@@ -6207,7 +6219,7 @@ export default function EditorView({
                     className="btn-studio-primary h-[22px] px-2.5 text-[11.5px]"
                   >
                     Done
-                    <kbd className="kbd-cap ml-1 !bg-[#090A0C]/15 !border-[#090A0C]/25 !text-[#090A0C]">Esc</kbd>
+                    <kbd className="kbd-cap ml-1 !bg-black/15 !border-black/20 !text-[var(--accent-fg)]">Esc</kbd>
                   </button>
                 </div>
               )}
@@ -6223,7 +6235,7 @@ export default function EditorView({
                     className="btn-studio-primary h-[22px] px-2.5 text-[11.5px]"
                   >
                     Done
-                    <kbd className="kbd-cap ml-1 !bg-[#090A0C]/15 !border-[#090A0C]/25 !text-[#090A0C]">Esc</kbd>
+                    <kbd className="kbd-cap ml-1 !bg-black/15 !border-black/20 !text-[var(--accent-fg)]">Esc</kbd>
                   </button>
                 </div>
               )}
@@ -6268,7 +6280,7 @@ export default function EditorView({
                       className="btn-studio-primary h-[22px] px-2.5 text-[11.5px]"
                     >
                       Done
-                      <kbd className="kbd-cap ml-1 !bg-[#090A0C]/15 !border-[#090A0C]/25 !text-[#090A0C]">Esc</kbd>
+                      <kbd className="kbd-cap ml-1 !bg-black/15 !border-black/20 !text-[var(--accent-fg)]">Esc</kbd>
                     </button>
                   </div>
                 </div>
@@ -6381,6 +6393,10 @@ export default function EditorView({
 
           <TimelineScrubber
             performanceMode={performanceMode}
+            canUndo={canUndo}
+            canRedo={canRedo}
+            onUndo={handleUndo}
+            onRedo={handleRedo}
             videoUrl={loadedVideoUrl}
             videoClipTitle={projectTitle}
             isPlaying={isPlaying}

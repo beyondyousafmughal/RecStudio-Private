@@ -757,10 +757,11 @@ export default function CaptureView({
                       orig: areaLiveNormRef.current,
                     }
                   }}
-                  className="absolute top-0 left-0 border-2 border-[#0066FF] bg-[#0066FF]/[0.04] cursor-move shadow-[0_0_0_1px_rgba(255,255,255,0.12),0_0_20px_rgba(0,102,255,0.28)] will-change-transform"
+                  style={{ boxShadow: '0 0 0 1px rgba(255,255,255,0.12), 0 0 20px var(--accent-glow)' }}
+                  className="absolute top-0 left-0 border-2 border-[var(--accent)] bg-[var(--accent-soft)] cursor-move will-change-transform"
                 >
-                  <div className="keep-white-text absolute -top-7 left-1/2 -translate-x-1/2 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[6px] bg-[#111319] border border-[#0066FF]/45 whitespace-nowrap pointer-events-none shadow-md">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#0066FF]" />
+                  <div className="keep-white-text absolute -top-7 left-1/2 -translate-x-1/2 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[6px] bg-[#111319] border border-[var(--accent-border)] whitespace-nowrap pointer-events-none shadow-md">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
                     <span
                       ref={areaDimTextRef}
                       className="font-mono font-semibold tabular-nums text-[10.5px] text-white"
@@ -793,7 +794,7 @@ export default function CaptureView({
                           orig: areaLiveNormRef.current,
                         }
                       }}
-                      className={`absolute w-[10px] h-[10px] rounded-full bg-white border-2 border-[#0066FF] shadow-sm transition-transform duration-100 hover:scale-125 ${h.cls}`}
+                      className={`absolute w-[10px] h-[10px] rounded-full bg-white border-2 border-[var(--accent)] shadow-sm transition-transform duration-100 hover:scale-125 ${h.cls}`}
                     />
                   ))}
                 </div>

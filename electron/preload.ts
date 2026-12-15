@@ -645,14 +645,32 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setThemeMode: (mode: 'light' | 'dark' | 'system'): Promise<{ ok: boolean; isDark: boolean }> =>
     ipcRenderer.invoke('settings:setTheme', mode),
 
-  getThemeMode: (): Promise<{ mode: string; resolved: 'light' | 'dark' }> =>
-    ipcRenderer.invoke('theme:getMode'),
+  setAccentColor: (
+    accent: 'blue' | 'cyan' | 'emerald' | 'amber' | 'coral' | 'indigo'
+  ): Promise<{ ok: boolean; accentColor: 'blue' | 'cyan' | 'emerald' | 'amber' | 'coral' | 'indigo' }> =>
+    ipcRenderer.invoke('settings:setAccent', accent),
+
+  getThemeMode: (): Promise<{
+    mode: string
+    resolved: 'light' | 'dark'
+    accentColor?: 'blue' | 'cyan' | 'emerald' | 'amber' | 'coral' | 'indigo'
+  }> => ipcRenderer.invoke('theme:getMode'),
 
   onThemeChanged: (
-    callback: (payload: { mode: string; resolved: 'light' | 'dark' }) => void
+    callback: (payload: {
+      mode: string
+      resolved: 'light' | 'dark'
+      accentColor?: 'blue' | 'cyan' | 'emerald' | 'amber' | 'coral' | 'indigo'
+    }) => void
   ): (() => void) => {
-    const handler = (_e: unknown, payload: { mode: string; resolved: 'light' | 'dark' }) =>
-      callback(payload)
+    const handler = (
+      _e: unknown,
+      payload: {
+        mode: string
+        resolved: 'light' | 'dark'
+        accentColor?: 'blue' | 'cyan' | 'emerald' | 'amber' | 'coral' | 'indigo'
+      }
+    ) => callback(payload)
     ipcRenderer.on('theme:changed', handler)
     return () => ipcRenderer.removeListener('theme:changed', handler)
   },

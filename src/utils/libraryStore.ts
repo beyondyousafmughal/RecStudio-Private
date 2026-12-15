@@ -16,7 +16,7 @@ export type MotionPresetId = 'focused' | 'cinematic'
 export type DefaultExportResolution = '1080p' | '4k'
 export type DefaultExportFps = 30 | 60
 export type AppThemeMode = 'light' | 'dark' | 'system'
-export type AppAccentColor = 'blue' | 'cyan' | 'emerald' | 'amber'
+export type AppAccentColor = 'blue' | 'cyan' | 'emerald' | 'amber' | 'coral' | 'indigo'
 export type AppLanguage = 'en' | 'es' | 'fr' | 'de'
 
 export const STUDIO_ACCENT_PRESETS: Array<{
@@ -24,11 +24,24 @@ export const STUDIO_ACCENT_PRESETS: Array<{
   label: string
   hex: string
 }> = [
-  { id: 'blue', label: 'Rec Blue', hex: '#0066FF' },
-  { id: 'cyan', label: 'Cyan', hex: '#06B6D4' },
-  { id: 'emerald', label: 'Emerald', hex: '#10B981' },
-  { id: 'amber', label: 'Amber', hex: '#F59E0B' },
+  { id: 'blue', label: 'Electric Blue', hex: '#0066FF' },
+  { id: 'cyan', label: 'Cyan Pulse', hex: '#06B6D4' },
+  { id: 'emerald', label: 'Emerald Mint', hex: '#10B981' },
+  { id: 'amber', label: 'Amber Flame', hex: '#F59E0B' },
+  { id: 'coral', label: 'Coral Red', hex: '#EF4444' },
+  { id: 'indigo', label: 'Cobalt Indigo', hex: '#4F46E5' },
 ]
+
+export function isValidAccentColor(v: unknown): v is AppAccentColor {
+  return (
+    v === 'blue' ||
+    v === 'cyan' ||
+    v === 'emerald' ||
+    v === 'amber' ||
+    v === 'coral' ||
+    v === 'indigo'
+  )
+}
 
 export interface StudioPreferences {
   // General
@@ -267,10 +280,7 @@ export function normalizeStudioPreferences(raw: unknown): StudioPreferences {
 
   return {
     themeMode: theme === 'light' || theme === 'system' ? theme : 'dark',
-    accentColor:
-      accent === 'cyan' || accent === 'emerald' || accent === 'amber'
-        ? accent
-        : 'blue',
+    accentColor: isValidAccentColor(accent) ? accent : 'blue',
     language: lang === 'es' || lang === 'fr' || lang === 'de' ? lang : 'en',
     showInTaskbar:
       typeof parsed.showInTaskbar === 'boolean'
@@ -358,8 +368,7 @@ export function applyDocumentTheme(mode: AppThemeMode) {
 
 export function applyDocumentAccent(accent: AppAccentColor) {
   try {
-    const safe: AppAccentColor =
-      accent === 'cyan' || accent === 'emerald' || accent === 'amber' ? accent : 'blue'
+    const safe: AppAccentColor = isValidAccentColor(accent) ? accent : 'blue'
     document.documentElement.setAttribute('data-accent', safe)
   } catch {
     // ignore
@@ -378,10 +387,16 @@ export function initWindowThemeSync() {
     if (!res) return
     document.documentElement.setAttribute('data-theme', res.resolved)
     document.documentElement.setAttribute('data-theme-mode', res.mode)
+    if (res.accentColor) {
+      applyDocumentAccent(res.accentColor)
+    }
   }).catch(() => {})
   window.electronAPI?.onThemeChanged?.((payload) => {
     document.documentElement.setAttribute('data-theme', payload.resolved)
     document.documentElement.setAttribute('data-theme-mode', payload.mode)
+    if (payload.accentColor) {
+      applyDocumentAccent(payload.accentColor)
+    }
   })
   window.addEventListener('storage', (e) => {
     if (e.key === PREFS_KEY && e.newValue) {

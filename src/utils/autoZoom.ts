@@ -203,7 +203,12 @@ export type WebcamCorner = 'bottom-right' | 'bottom-left' | 'top-right' | 'top-l
 export type WebcamPositionPreset = WebcamCorner | 'left' | 'right' | 'bottom'
 export type WebcamAnchor = WebcamPositionPreset | 'custom'
 export type SpotlightShape = 'rounded-box' | 'circle-pill'
-export type DeviceFrameKind = 'none' | 'macbook-pro' | 'monitor' | 'studio-glass'
+export type DeviceFrameKind =
+  | 'none'
+  | 'studio-glass'
+  | 'macbook-pro'
+  | 'monitor'
+  | 'cinema-shadow'
 export type DeviceFrameFinish = 'space-black' | 'silver'
 export type PerspectiveTiltMode = 'flat' | 'left-hero' | 'right-hero' | 'dynamic'
 
@@ -1000,10 +1005,16 @@ export function loadBrandPresetFromStorage(): Partial<EditorSettings> | null {
         : {}),
       ...(p.deviceFrame === 'iphone-pro' || p.deviceFrame === 'iphone'
         ? { deviceFrame: 'monitor' as DeviceFrameKind }
+        : p.deviceFrame === 'win11-window' ||
+          p.deviceFrame === 'browser-frame' ||
+          p.deviceFrame === 'win11' ||
+          p.deviceFrame === 'browser'
+        ? { deviceFrame: 'none' as DeviceFrameKind }
         : p.deviceFrame === 'none' ||
+          p.deviceFrame === 'studio-glass' ||
+          p.deviceFrame === 'cinema-shadow' ||
           p.deviceFrame === 'macbook-pro' ||
-          p.deviceFrame === 'monitor' ||
-          p.deviceFrame === 'studio-glass'
+          p.deviceFrame === 'monitor'
         ? { deviceFrame: p.deviceFrame as DeviceFrameKind }
         : {}),
       ...(p.deviceFinish === 'space-black' || p.deviceFinish === 'silver'
@@ -1097,7 +1108,6 @@ export function getEffectiveProjectSettings(
     next.perspectiveTiltMode = 'flat'
     next.perspectiveTiltDepth = 0
     next.dynamicTiltEnabled = false
-    next.deviceFinish = 'space-black'
     next.windowFrameEnabled = false
     next.keystrokeHudEnabled = false
     next.watermarkEnabled = false
@@ -1225,6 +1235,99 @@ export const BACKGROUND_PRESETS: BackgroundPreset[] = [
     cssPreview: '#e2e8f0',
   },
 ]
+
+export interface CustomGradientPreset {
+  id: string
+  name: string
+  angle: number
+  colors: string[]
+  cssPreview: string
+}
+
+const CUSTOM_GRADIENTS_STORAGE_KEY = 'recstudio_custom_gradients_v1'
+
+export function normalizeGradientHex(raw: string, fallback = '#0066FF'): string {
+  const s = typeof raw === 'string' ? raw.trim() : ''
+  if (/^#[0-9a-fA-F]{6}$/.test(s)) return s.toUpperCase()
+  if (/^#[0-9a-fA-F]{3}$/.test(s)) {
+    const r = s[1]
+    const g = s[2]
+    const b = s[3]
+    return `#${r}${r}${g}${g}${b}${b}`.toUpperCase()
+  }
+  return fallback.toUpperCase()
+}
+
+export function formatCustomGradientCss(angle: number, colors: string[]): string {
+  const safeAngle = Number.isFinite(angle) ? Math.max(0, Math.min(360, Math.round(angle))) : 135
+  const stops = colors.length > 0 ? colors : ['#0066FF', '#06B6D4']
+  return `linear-gradient(${safeAngle}deg, ${stops.join(', ')})`
+}
+
+export function buildCustomGradientId(angle: number, colors: string[]): string {
+  const safeAngle = Number.isFinite(angle) ? Math.max(0, Math.min(360, Math.round(angle))) : 135
+  const normColors = colors.slice(0, 3).map((c) => normalizeGradientHex(c, '#0066FF'))
+  while (normColors.length < 2) normColors.push('#06B6D4')
+  return `custom-grad:${safeAngle}:${normColors.join(':')}`
+}
+
+export function parseCustomGradientId(id: string): { angle: number; colors: string[] } | null {
+  if (typeof id !== 'string' || !id.startsWith('custom-grad:')) return null
+  const parts = id.split(':')
+  if (parts.length < 4 || parts.length > 5) return null
+  if (!parts[1] || !parts[1].trim()) return null
+  const angleNum = Number(parts[1])
+  if (!Number.isFinite(angleNum)) return null
+  const angle = Math.max(0, Math.min(360, Math.round(angleNum)))
+  const rawStops = parts.slice(2)
+  if (!rawStops.every((c) => /^#[0-9a-fA-F]{6}$/.test(c) || /^#[0-9a-fA-F]{3}$/.test(c))) {
+    return null
+  }
+  const colors = rawStops.map((c) => normalizeGradientHex(c))
+  return { angle, colors }
+}
+
+export function loadCustomGradients(): CustomGradientPreset[] {
+  try {
+    const raw = localStorage.getItem(CUSTOM_GRADIENTS_STORAGE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    const out: CustomGradientPreset[] = []
+    const seen = new Set<string>()
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue
+      const idRaw = (item as { id?: unknown }).id
+      const parsedId = typeof idRaw === 'string' ? parseCustomGradientId(idRaw) : null
+      if (!parsedId) continue
+      const canonicalId = buildCustomGradientId(parsedId.angle, parsedId.colors)
+      if (seen.has(canonicalId)) continue
+      seen.add(canonicalId)
+      const nameRaw = (item as { name?: unknown }).name
+      out.push({
+        id: canonicalId,
+        name:
+          typeof nameRaw === 'string' && nameRaw.trim()
+            ? nameRaw.trim()
+            : `Custom ${parsedId.angle}°`,
+        angle: parsedId.angle,
+        colors: parsedId.colors,
+        cssPreview: formatCustomGradientCss(parsedId.angle, parsedId.colors),
+      })
+    }
+    return out
+  } catch {
+    return []
+  }
+}
+
+export function saveCustomGradients(items: CustomGradientPreset[]): void {
+  try {
+    localStorage.setItem(CUSTOM_GRADIENTS_STORAGE_KEY, JSON.stringify(items))
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 const clamp = (val: number, min: number, max: number) => Math.max(min, Math.min(max, val))
 

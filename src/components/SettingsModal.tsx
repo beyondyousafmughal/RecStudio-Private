@@ -263,18 +263,31 @@ function PresetMiniPreview({ preset }: { preset: MotionPresetId }) {
         }`}
       >
         <div className="h-2.5 px-1.5 flex items-center gap-0.5 bg-white/[0.04] border-b border-white/[0.06]">
-          <span className="w-1 h-1 rounded-full bg-white" />
+          <span
+            className="w-1 h-1 rounded-full transition-colors duration-200"
+            style={{ backgroundColor: 'var(--accent)' }}
+          />
           <span className="w-1 h-1 rounded-full bg-white/20" />
         </div>
         <div className="p-1.5 space-y-1">
           <div className="h-1.5 w-8 rounded-full bg-white/12" />
           <div className="flex items-center justify-between pt-0.5">
             <div className="h-2 w-6 rounded-[2px] bg-white/[0.07]" />
-            <div className="w-5 h-2.5 rounded-[3px] bg-white/25 border border-white/50 relative flex items-center justify-center">
+            <div
+              className="w-5 h-2.5 rounded-[3px] border relative flex items-center justify-center transition-colors duration-200"
+              style={{
+                backgroundColor: 'var(--accent-soft)',
+                borderColor: 'var(--accent-border)',
+              }}
+            >
               <span
-                className={`absolute inset-0 rounded-[3px] border border-white pointer-events-none ${
+                className={`absolute inset-0 rounded-[3px] border pointer-events-none ${
                   isFocused ? 'motion-focused-ring' : 'motion-cinematic-ring'
                 }`}
+                style={{
+                  borderColor: 'var(--accent)',
+                  boxShadow: '0 0 8px var(--accent-glow)',
+                }}
               />
             </div>
           </div>
@@ -332,6 +345,8 @@ export default function SettingsModal({
 }: SettingsModalProps) {
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab)
   const [prefs, setPrefs] = useState<StudioPreferences>(() => loadStudioPreferences())
+  const prefsRef = useRef<StudioPreferences>(prefs)
+  prefsRef.current = prefs
 
   // Performance Mode state (fetched from main process)
   const [perfInfo, setPerfInfo] = useState<{
@@ -620,11 +635,10 @@ export default function SettingsModal({
   if (!open) return null
 
   const updatePrefs = (patch: Partial<StudioPreferences>) => {
-    setPrefs((prev) => {
-      const next = { ...prev, ...patch }
-      saveStudioPreferences(next)
-      return next
-    })
+    const next = { ...prefsRef.current, ...patch }
+    prefsRef.current = next
+    setPrefs(next)
+    saveStudioPreferences(next)
   }
 
   // General Actions
@@ -636,6 +650,7 @@ export default function SettingsModal({
   const handleSelectAccent = (accent: AppAccentColor) => {
     applyDocumentAccent(accent)
     updatePrefs({ accentColor: accent })
+    void window.electronAPI?.setAccentColor?.(accent)?.catch?.(() => {})
   }
 
   const handleToggleTaskbar = async () => {
@@ -916,13 +931,13 @@ export default function SettingsModal({
                   </div>
                 </div>
 
-                {/* 4-Color Studio Accent Picker */}
+                {/* 6-Color Studio Accent Picker */}
                 <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
                   <div className="min-w-0">
                     <div className="text-[13px] font-medium text-white">Accent Color</div>
                     <div className="text-[11px] text-[#8B8E98] mt-0.5">
                       {STUDIO_ACCENT_PRESETS.find((a) => a.id === prefs.accentColor)?.label ??
-                        'Rec Blue'}{' '}
+                        'Electric Blue'}{' '}
                       studio highlight across CTAs, sliders &amp; tabs
                     </div>
                   </div>
@@ -939,12 +954,15 @@ export default function SettingsModal({
                           aria-label={preset.label}
                           title={`${preset.label} (${preset.hex})`}
                           onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => handleSelectAccent(preset.id)}
+                          onClick={(e) => {
+                            e.currentTarget.blur()
+                            handleSelectAccent(preset.id)
+                          }}
                           style={{ backgroundColor: preset.hex }}
-                          className={`w-6 h-6 rounded-full flex items-center justify-center transition-all duration-150 hover:scale-110 active:scale-95 ${
+                          className={`w-6 h-6 rounded-full flex items-center justify-center transition-all duration-150 hover:scale-110 active:scale-95 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                             active
-                              ? 'ring-2 ring-white ring-offset-2 ring-offset-[#171920] scale-105 shadow-md'
-                              : 'opacity-85 hover:opacity-100 ring-1 ring-white/20'
+                              ? 'accent-swatch-active scale-105 shadow-md'
+                              : 'opacity-85 hover:opacity-100 ring-1 ring-black/15 dark:ring-white/20'
                           }`}
                         >
                           {active && (
@@ -1019,7 +1037,7 @@ export default function SettingsModal({
                                 : 'text-[#8B8E98] hover:text-white rounded-[6px]'
                             }`}
                           >
-                            {active && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
+                            {active && <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />}
                             <span>{opt.label}</span>
                           </button>
                         )
@@ -1028,7 +1046,7 @@ export default function SettingsModal({
                   </div>
 
                   {perfInfo.recommendedMode === 'normal' && perfInfo.mode === 'advanced' && (
-                    <div className="rounded-[8px] px-2.5 py-1.5 bg-[#F59E0B]/12 border border-[#F59E0B]/30 text-[11.5px] text-[#FCD34D] flex items-start gap-2 leading-snug">
+                    <div className="rounded-[8px] px-2.5 py-1.5 bg-[#F59E0B]/[0.12] border border-[#F59E0B]/30 text-[11.5px] text-[#FCD34D] flex items-start gap-2 leading-snug">
                       <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#F59E0B]" />
                       <span>
                         Normal Mode is recommended for this PC. Running Advanced Mode may cause
@@ -1236,7 +1254,7 @@ export default function SettingsModal({
                     {updaterState.status === 'downloading' && (
                       <div className="w-full h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
                         <div
-                          className="h-full rounded-full bg-white transition-all duration-150"
+                          className="h-full rounded-full bg-[var(--accent)] transition-all duration-150"
                           style={{ width: `${Math.max(4, Math.min(100, updaterState.percent ?? 0))}%` }}
                         />
                       </div>
@@ -1727,11 +1745,11 @@ export default function SettingsModal({
                         <span
                           className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
                             selected
-                              ? 'border-white bg-white/20'
+                              ? 'border-[var(--accent)] bg-[var(--accent)]'
                               : 'border-white/25 bg-transparent'
                           }`}
                         >
-                          {selected && <span className="w-2 h-2 rounded-full bg-white" />}
+                          {selected && <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-fg)]" />}
                         </span>
                       </button>
                     )
@@ -1816,7 +1834,10 @@ export default function SettingsModal({
                     Stored 100% locally on your machine—no login, cloud sync, or account required.
                   </p>
                 </div>
-                <div className="keep-ink-text w-10 h-10 rounded-full bg-white text-[#090A0C] text-[14px] font-bold flex items-center justify-center shrink-0">
+                <div
+                  className="w-10 h-10 rounded-full text-[14px] font-bold flex items-center justify-center shrink-0"
+                  style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                >
                   {initials}
                 </div>
               </div>
@@ -1977,7 +1998,7 @@ export default function SettingsModal({
                 restart {appInfo.appName} to cleanly apply performance settings.
               </p>
               {pendingModeSwitch === 'advanced' && perfInfo.recommendedMode === 'normal' && (
-                <div className="rounded-[8px] px-2.5 py-1.5 bg-[#F59E0B]/12 border border-[#F59E0B]/30 text-[11.5px] text-[#FCD34D] flex items-start gap-2 leading-snug">
+                <div className="rounded-[8px] px-2.5 py-1.5 bg-[#F59E0B]/[0.12] border border-[#F59E0B]/30 text-[11.5px] text-[#FCD34D] flex items-start gap-2 leading-snug">
                   <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#F59E0B]" />
                   <span>
                     Warning: Choosing Advanced Mode on a low-end PC may cause overheating, lag, or

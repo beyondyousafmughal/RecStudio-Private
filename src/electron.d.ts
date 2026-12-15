@@ -29,6 +29,8 @@ declare global {
     sizeBytes: number
     hasWebcam: boolean
     displayTitle?: string | null
+    screenWidth?: number
+    screenHeight?: number
   }
 
   interface ExportedVideoItem {
@@ -394,9 +396,20 @@ declare global {
     loadAppSettings: () => Promise<Record<string, unknown> | null>
     saveAppSettings: (prefs: Record<string, unknown>) => Promise<{ ok: boolean }>
     setThemeMode: (mode: 'light' | 'dark' | 'system') => Promise<{ ok: boolean; isDark: boolean }>
-    getThemeMode: () => Promise<{ mode: string; resolved: 'light' | 'dark' }>
+    setAccentColor: (
+      accent: 'blue' | 'cyan' | 'emerald' | 'amber' | 'coral' | 'indigo'
+    ) => Promise<{ ok: boolean; accentColor: 'blue' | 'cyan' | 'emerald' | 'amber' | 'coral' | 'indigo' }>
+    getThemeMode: () => Promise<{
+      mode: string
+      resolved: 'light' | 'dark'
+      accentColor?: 'blue' | 'cyan' | 'emerald' | 'amber' | 'coral' | 'indigo'
+    }>
     onThemeChanged: (
-      callback: (payload: { mode: string; resolved: 'light' | 'dark' }) => void
+      callback: (payload: {
+        mode: string
+        resolved: 'light' | 'dark'
+        accentColor?: 'blue' | 'cyan' | 'emerald' | 'amber' | 'coral' | 'indigo'
+      }) => void
     ) => () => void
     setLoginItem: (enabled: boolean) => Promise<{ ok: boolean; openAtLogin: boolean }>
     setTaskbarVisible: (visible: boolean) => Promise<{ ok: boolean }>

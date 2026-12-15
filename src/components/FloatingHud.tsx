@@ -152,10 +152,25 @@ export default function FloatingHud() {
     }
   }, [isNormalMode])
 
+  const markerFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (markerFlashTimerRef.current) {
+        clearTimeout(markerFlashTimerRef.current)
+        markerFlashTimerRef.current = null
+      }
+    }
+  }, [])
+
   const triggerMarker = () => {
     window.electronAPI?.sendHudCommand?.('drop-marker')
     setMarkerFlash(true)
-    setTimeout(() => setMarkerFlash(false), 380)
+    if (markerFlashTimerRef.current) clearTimeout(markerFlashTimerRef.current)
+    markerFlashTimerRef.current = setTimeout(() => {
+      markerFlashTimerRef.current = null
+      setMarkerFlash(false)
+    }, 380)
   }
 
   useEffect(() => {
@@ -185,7 +200,7 @@ export default function FloatingHud() {
           }}
           title="Show controls (Alt+H)"
           aria-label="Show controls (Alt+H)"
-          className="no-drag hud-peek-dot w-[28px] h-[28px] rounded-full flex items-center justify-center active:scale-95 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+          className="no-drag hud-peek-dot w-[28px] h-[28px] rounded-full flex items-center justify-center active:scale-95 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
         >
           <span
             className={`w-2 h-2 rounded-full ${
@@ -225,9 +240,9 @@ export default function FloatingHud() {
                         applyPodSize(sz.id)
                       }}
                       title={`Webcam Pod ${sz.label} (${POD_SIZE_PX[sz.id]}px) · Or scroll wheel`}
-                      className={`no-drag w-[18px] h-[16px] rounded-full text-[9.5px] font-mono font-semibold flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+                      className={`no-drag w-[18px] h-[16px] rounded-full text-[9.5px] font-mono font-semibold flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                         active
-                          ? 'keep-white-text bg-[#0066FF] text-white'
+                          ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
                           : 'hover:bg-white/10 hover:text-white'
                       }`}
                     >
@@ -255,11 +270,11 @@ export default function FloatingHud() {
                     : 'Toggle Full-Screen Camera (Alt+C · Scroll to resize S/M/L)'
                   : 'Camera Off (Scroll to resize S/M/L)'
               }
-              className={`no-drag w-full h-full rounded-full overflow-hidden hud-webcam-pod-ring hud-webcam-pod-lens flex items-center justify-center relative disabled:cursor-default focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+              className={`no-drag w-full h-full rounded-full overflow-hidden hud-webcam-pod-ring hud-webcam-pod-lens flex items-center justify-center relative disabled:cursor-default focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                 hudState.webcamEnabled
                   ? fullCamActive
                     ? '!border-[#EF4444]'
-                    : '!border-[#0066FF]'
+                    : '!border-[var(--accent)]'
                   : ''
               }`}
             >
@@ -273,7 +288,7 @@ export default function FloatingHud() {
               ) : hudState.webcamEnabled ? (
                 <Video
                   className={`w-[18px] h-[18px] ${
-                    fullCamActive ? 'text-[#0066FF]' : 'text-[#3B8BFF]'
+                    fullCamActive ? 'text-[var(--accent)]' : 'text-[var(--accent-text)]'
                   }`}
                   strokeWidth={1.8}
                 />
@@ -286,7 +301,7 @@ export default function FloatingHud() {
                 hudState.webcamEnabled
                   ? !hudState.isPaused
                     ? 'bg-[#EF4444] animate-pulse-rec'
-                    : 'bg-[#0066FF]'
+                    : 'bg-[var(--accent)]'
                   : 'bg-[#52525B]'
               }`}
             />
@@ -320,7 +335,7 @@ export default function FloatingHud() {
             {/* Live Segmented VU Meter */}
             <div className="flex items-center gap-1.5 no-drag" title={hudState.micEnabled ? 'Mic live' : 'Mic muted'}>
               {hudState.micEnabled ? (
-                <Mic className="w-3.5 h-3.5 text-[#3B8BFF] shrink-0" strokeWidth={1.75} />
+                <Mic className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" strokeWidth={1.75} />
               ) : (
                 <MicOff className="w-3.5 h-3.5 text-[#8E929B] shrink-0" strokeWidth={1.75} />
               )}
@@ -358,7 +373,7 @@ export default function FloatingHud() {
                   window.electronAPI?.sendHudCommand?.('toggle-pause')
                 }}
                 title={hudState.isPaused ? 'Resume recording' : 'Pause recording'}
-                className="hud-control-btn h-[32px] px-2.5 text-[12px] font-medium flex items-center gap-1.5 active:scale-[0.96] focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+                className="hud-control-btn h-[32px] px-2.5 text-[12px] font-medium flex items-center gap-1.5 active:scale-[0.96] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
               >
                 {hudState.isPaused ? (
                   <>
@@ -381,7 +396,7 @@ export default function FloatingHud() {
                   triggerMarker()
                 }}
                 title="Drop Highlight Marker (M or Ctrl+Shift+M)"
-                className={`h-[32px] px-2 text-[12px] font-medium flex items-center gap-1 active:scale-[0.96] focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+                className={`h-[32px] px-2 text-[12px] font-medium flex items-center gap-1 active:scale-[0.96] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                   markerFlash ? 'hud-control-btn-active' : 'hud-control-btn'
                 }`}
               >
@@ -403,7 +418,7 @@ export default function FloatingHud() {
                     window.electronAPI?.toggleAnnotation?.()
                   }}
                   title="Live Screen Pen (Ctrl+D)"
-                  className={`h-[32px] w-[32px] flex items-center justify-center active:scale-[0.96] focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+                  className={`h-[32px] w-[32px] flex items-center justify-center active:scale-[0.96] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                     annotateActive ? 'hud-control-btn-active' : 'hud-control-btn'
                   }`}
                 >
@@ -420,7 +435,7 @@ export default function FloatingHud() {
                     window.electronAPI?.toggleFullCam?.()
                   }}
                   title="Toggle Full-Screen Camera (Alt+C)"
-                  className={`h-[32px] px-2 text-[12px] font-medium flex items-center gap-1 active:scale-[0.96] focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+                  className={`h-[32px] px-2 text-[12px] font-medium flex items-center gap-1 active:scale-[0.96] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                     fullCamActive ? 'hud-control-btn-active' : 'hud-control-btn'
                   }`}
                 >
@@ -437,7 +452,7 @@ export default function FloatingHud() {
                   window.electronAPI?.sendHudCommand?.('stop')
                 }}
                 title="Stop Recording"
-                className="keep-white-text h-[32px] px-3 rounded-[9px] bg-[#EF4444] hover:bg-[#F05252] text-white text-[12px] font-semibold flex items-center gap-1.5 shadow-[0_2px_10px_rgba(239,68,68,0.30)] active:scale-95 transition-all duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+                className="keep-white-text h-[32px] px-3 rounded-[9px] bg-[#EF4444] hover:bg-[#F05252] text-white text-[12px] font-semibold flex items-center gap-1.5 shadow-[0_2px_10px_rgba(239,68,68,0.30)] active:scale-95 transition-all duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
               >
                 <Square className="w-3 h-3 fill-white" strokeWidth={1.75} />
                 <span>Stop</span>
@@ -456,7 +471,7 @@ export default function FloatingHud() {
               window.electronAPI?.toggleTeleprompter?.()
             }}
             title="Invisible Teleprompter"
-            className={`no-drag hud-utility-btn w-[32px] h-[32px] flex items-center justify-center active:scale-[0.96] focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+            className={`no-drag hud-utility-btn w-[32px] h-[32px] flex items-center justify-center active:scale-[0.96] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
               teleprompterOpen ? 'is-active' : ''
             }`}
           >
@@ -471,7 +486,7 @@ export default function FloatingHud() {
               window.electronAPI?.setHudHidden?.(true)
             }}
             title="Hide bar (Alt+H)"
-            className="no-drag hud-utility-btn w-[32px] h-[32px] flex items-center justify-center active:scale-[0.96] focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+            className="no-drag hud-utility-btn w-[32px] h-[32px] flex items-center justify-center active:scale-[0.96] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
           >
             <EyeOff className="w-3.5 h-3.5" strokeWidth={1.75} />
           </button>

@@ -24,6 +24,7 @@ import {
   evaluateEaseByStyle,
   isMobileAspectRatio,
   normalizeSourceCrop,
+  parseCustomGradientId,
   resolveEffectiveWebcamAnchor,
 } from './autoZoom'
 import { CaptionSegment, CaptionWord, detectTextDirection } from './captions'
@@ -293,7 +294,8 @@ function drawCachedBackground(
     isImageBgActive(settings) &&
     customImage &&
     customImage.complete &&
-    customImage.naturalWidth > 0
+    customImage.naturalWidth > 0 &&
+    customImage.naturalHeight > 0
   const imgKey = imgActive
     ? `${hashStringFNV1a(customImage.src)}:${customImage.src.length}:${customImage.naturalWidth}x${customImage.naturalHeight}`
     : ''
@@ -502,10 +504,13 @@ function drawCachedDeviceMockupShell(
   shadowIntensity: number
 ) {
   if (kind === 'none') return
-  const margin = Math.ceil(128 * uiScale)
+  const margin =
+    kind === 'macbook-pro'
+      ? Math.ceil(Math.max(148 * uiScale, outerW * 0.14 + 20 * uiScale))
+      : Math.ceil(148 * uiScale)
   const bufW = Math.max(4, Math.ceil(outerW + margin * 2))
   const bufH = Math.max(4, Math.ceil(outerH + margin * 2))
-  const key = `${kind}|${finish}|${outerW.toFixed(1)}x${outerH.toFixed(1)}|${screenRadius.toFixed(1)}|${uiScale.toFixed(3)}|${shadowEnabled ? 1 : 0}|${shadowIntensity}`
+  const key = `${kind}|${finish}|${outerW.toFixed(1)}x${outerH.toFixed(1)}|${screenRadius.toFixed(1)}|${uiScale.toFixed(3)}|${shadowEnabled ? 1 : 0}|${shadowIntensity}|m${margin}`
 
   if (!cachedDevShellCanvas || cachedDevShellCanvas.width !== bufW || cachedDevShellCanvas.height !== bufH || cachedDevShellKey !== key) {
     if (!cachedDevShellCanvas) {
@@ -573,7 +578,8 @@ function drawBackground(
     isImageBgActive(settings) &&
     customImage &&
     customImage.complete &&
-    customImage.naturalWidth > 0
+    customImage.naturalWidth > 0 &&
+    customImage.naturalHeight > 0
   ) {
     const imgRatio = customImage.naturalWidth / customImage.naturalHeight
     const canvasRatio = canvasW / canvasH
@@ -606,17 +612,20 @@ function drawBackground(
     return
   }
 
+  const customGrad = parseCustomGradientId(settings.backgroundId)
   const preset =
     BACKGROUND_PRESETS.find((b) => b.id === settings.backgroundId) ?? BACKGROUND_PRESETS[0]
 
-  if (preset.kind === 'solid') {
+  if (!customGrad && preset.kind === 'solid') {
     ctx.fillStyle = preset.colors[0]
     ctx.fillRect(-blurPad, -blurPad, canvasW + blurPad * 2, canvasH + blurPad * 2)
     ctx.restore()
     return
   }
 
-  const angleRad = ((preset.angle ?? 135) * Math.PI) / 180
+  const gradColors = customGrad ? customGrad.colors : preset.colors
+  const gradAngle = customGrad ? customGrad.angle : preset.angle ?? 135
+  const angleRad = (gradAngle * Math.PI) / 180
   const cx = canvasW / 2
   const cy = canvasH / 2
   const halfDiag = Math.hypot(canvasW, canvasH) / 2
@@ -624,8 +633,8 @@ function drawBackground(
   const dy = -Math.cos(angleRad) * halfDiag
 
   const grad = ctx.createLinearGradient(cx - dx, cy - dy, cx + dx, cy + dy)
-  const stops = preset.colors.length
-  preset.colors.forEach((col, i) => {
+  const stops = gradColors.length
+  gradColors.forEach((col, i) => {
     grad.addColorStop(stops === 1 ? 0 : i / (stops - 1), col)
   })
   ctx.fillStyle = grad
@@ -1038,28 +1047,33 @@ export function computeFrameLayout(
   const devFrame: DeviceFrameKind =
     rawDevFrame === 'iphone-pro' || rawDevFrame === 'iphone'
       ? 'monitor'
+      : rawDevFrame === 'win11-window' ||
+        rawDevFrame === 'browser-frame' ||
+        rawDevFrame === 'win11' ||
+        rawDevFrame === 'browser'
+      ? 'none'
       : ((rawDevFrame as DeviceFrameKind | undefined) ?? 'none')
   const devTopReserve =
     devFrame === 'macbook-pro'
-      ? 22 * uiScale
+      ? 18 * uiScale
       : devFrame === 'monitor'
-      ? 16 * uiScale
+      ? 14 * uiScale
       : devFrame === 'studio-glass'
       ? 14 * uiScale
       : 0
   const devBotReserve =
     devFrame === 'macbook-pro'
-      ? 44 * uiScale
+      ? 34 * uiScale
       : devFrame === 'monitor'
-      ? 86 * uiScale
+      ? 72 * uiScale
       : devFrame === 'studio-glass'
       ? 14 * uiScale
       : 0
   const devSideReserve =
     devFrame === 'macbook-pro'
-      ? Math.max(24 * uiScale, pad * 0.45)
+      ? Math.max(22 * uiScale, Math.ceil((canvasW - pad * 2) * 0.055 + 12 * uiScale))
       : devFrame === 'monitor'
-      ? Math.max(16 * uiScale, pad * 0.25)
+      ? Math.max(14 * uiScale, pad * 0.22)
       : devFrame === 'studio-glass'
       ? 14 * uiScale
       : 0
@@ -3387,19 +3401,31 @@ export function renderEditorFrame({
         }
   const bgEnabled = settings.showBackground !== false
   const rawDeviceKind = settings.deviceFrame as string | undefined
-  const deviceKind: DeviceFrameKind =
+  const baseDeviceKind: DeviceFrameKind =
     rawDeviceKind === 'iphone-pro' || rawDeviceKind === 'iphone'
       ? 'monitor'
+      : rawDeviceKind === 'win11-window' ||
+        rawDeviceKind === 'browser-frame' ||
+        rawDeviceKind === 'win11' ||
+        rawDeviceKind === 'browser'
+      ? 'none'
       : ((rawDeviceKind as DeviceFrameKind | undefined) ?? 'none')
+  const deviceKind: DeviceFrameKind = mobileZones?.isMobile ? 'none' : baseDeviceKind
   const pad = bgEnabled
     ? Math.max(0, Math.min(settings.padding * uiScale, Math.min(canvasW, canvasH) * 0.25))
     : 0
-  const radius =
+  const rawRadius =
     !bgEnabled && deviceKind === 'none'
       ? 0
       : mobileZones?.isMobile
       ? mobileZones.screenRadius
       : settings.borderRadius * uiScale
+  const radius =
+    deviceKind === 'cinema-shadow'
+      ? bgEnabled
+        ? Math.max(8 * uiScale, rawRadius)
+        : rawRadius
+      : rawRadius
   const effectiveShadowEnabled = bgEnabled && settings.shadowEnabled
   const effectiveShadowIntensity = bgEnabled ? settings.shadowIntensity : 0
 
@@ -3501,23 +3527,8 @@ export function renderEditorFrame({
   }
 
   const deviceFinish = settings.deviceFinish ?? 'space-black'
-  if (deviceKind !== 'none') {
-    drawCachedDeviceMockupShell(
-      ctx,
-      deviceKind,
-      deviceFinish,
-      outerX,
-      outerY,
-      outerW,
-      outerH,
-      radius,
-      uiScale,
-      effectiveShadowEnabled,
-      effectiveShadowIntensity
-    )
-  }
 
-  // Apply subtle Dynamic 3D Tilt around center to the framed screen container when perspective is Flat
+  // Apply subtle Dynamic 3D Tilt around center to the framed screen container + chassis when perspective is Flat
   ctx.save()
   if (
     !usePerspectiveComposite &&
@@ -3532,6 +3543,22 @@ export function renderEditorFrame({
     ctx.translate(cx, cy)
     ctx.transform(sxScale, tilt.pitch * 0.14, tilt.yaw * 0.14, syScale, 0, 0)
     ctx.translate(-cx, -cy)
+  }
+
+  if (deviceKind !== 'none') {
+    drawCachedDeviceMockupShell(
+      ctx,
+      deviceKind,
+      deviceFinish,
+      outerX,
+      outerY,
+      outerW,
+      outerH,
+      radius,
+      uiScale,
+      effectiveShadowEnabled,
+      effectiveShadowIntensity
+    )
   }
 
   // 3. Drop shadow pass around the full outer window frame (cached offscreen so 94px shadow blur isn't recomputed every frame)
@@ -3558,10 +3585,10 @@ export function renderEditorFrame({
   ctx.fillStyle = '#09090d'
   ctx.fillRect(outerX, outerY, outerW, outerH)
 
-  // Optional macOS-style Glass Browser/Window Header (cached offscreen)
-  if (settings.windowFrameEnabled && headerH > 0) {
+  // Optional Window Header Chrome (cached offscreen)
+  if (settings.windowFrameEnabled && layout.headerH > 0) {
     const title = (settings.windowFrameTitle || APP_STUDIO_TITLE).trim()
-    drawCachedWindowHeader(ctx, outerX, outerY, outerW, headerH, title, uiScale)
+    drawCachedWindowHeader(ctx, outerX, outerY, outerW, layout.headerH, title, uiScale)
   }
 
   // Clip strictly to the video viewport below any header
@@ -3849,9 +3876,9 @@ export function renderEditorFrame({
   ctx.restore() // end inner video viewport clip
   ctx.restore() // end outer rounded window clip
 
-  // Device Mockup Foreground Details (MacBook camera notch / iPhone Dynamic Island)
+  // Device Mockup Foreground Details (MacBook notch, Window rims, Cinema specular glass edge)
   if (deviceKind !== 'none') {
-    drawDeviceMockupForeground(ctx, deviceKind, outerX, outerY, outerW, uiScale)
+    drawDeviceMockupForeground(ctx, deviceKind, outerX, outerY, outerW, outerH, radius, uiScale)
   }
 
   // 10. Crisp glass border around outer window frame + optional audio-reactive glow
@@ -4246,8 +4273,8 @@ function drawDeviceMockupShell(
       const s = shadowIntensity / 100
       ctx.save()
       ctx.shadowColor = `rgba(0, 0, 0, ${(0.25 + 0.4 * s).toFixed(2)})`
-      ctx.shadowBlur = 24 + 58 * s
-      ctx.shadowOffsetY = 14 + 22 * s
+      ctx.shadowBlur = (24 + 58 * s) * uiScale
+      ctx.shadowOffsetY = (14 + 22 * s) * uiScale
       ctx.fillStyle = 'rgba(20, 20, 24, 0.45)'
       drawRoundedRectPath(ctx, bx, by, bw, bh, r)
       ctx.fill()
@@ -4276,160 +4303,67 @@ function drawDeviceMockupShell(
     return
   }
 
-  if (kind === 'macbook-pro') {
-    const sideB = 12 * uiScale
-    const topB = 15 * uiScale
-    const botB = 14 * uiScale
-    const lidX = outerX - sideB
-    const lidY = outerY - topB
-    const lidW = outerW + sideB * 2
-    const lidH = outerH + topB + botB
-    const lidR = Math.max(18 * uiScale, screenRadius + 8 * uiScale)
-
-    const deckW = lidW * 1.12
-    const deckH = 22 * uiScale
-    const deckX = outerX + outerW / 2 - deckW / 2
-    const deckY = lidY + lidH - 2 * uiScale
-
-    // Grounded floor shadow beneath laptop base
+  if (kind === 'cinema-shadow') {
+    const s = shadowEnabled ? Math.max(0.55, shadowIntensity / 100) : 0.78
+    // Layer 1: Wide studio ambient bloom
     ctx.save()
-    const shGrad = ctx.createRadialGradient(
-      outerX + outerW / 2,
-      deckY + deckH + 8 * uiScale,
-      deckW * 0.12,
-      outerX + outerW / 2,
-      deckY + deckH + 8 * uiScale,
-      deckW * 0.62
-    )
-    shGrad.addColorStop(0, 'rgba(0, 0, 0, 0.52)')
-    shGrad.addColorStop(0.65, 'rgba(0, 0, 0, 0.22)')
-    shGrad.addColorStop(1, 'rgba(0, 0, 0, 0)')
-    ctx.fillStyle = shGrad
-    ctx.beginPath()
-    ctx.ellipse(
-      outerX + outerW / 2,
-      deckY + deckH + 8 * uiScale,
-      deckW * 0.56,
-      18 * uiScale,
-      0,
-      0,
-      Math.PI * 2
-    )
+    ctx.shadowColor = `rgba(0, 0, 0, ${(0.38 + 0.34 * s).toFixed(2)})`
+    ctx.shadowBlur = (46 + 44 * s) * uiScale
+    ctx.shadowOffsetX = 0
+    ctx.shadowOffsetY = (20 + 18 * s) * uiScale
+    ctx.fillStyle = '#09090D'
+    drawRoundedRectPath(ctx, outerX, outerY, outerW, outerH, screenRadius)
     ctx.fill()
     ctx.restore()
 
-    // Aluminum outer lid chassis
+    // Layer 2: Tighter grounding core shadow
     ctx.save()
-    const lidGrad = ctx.createLinearGradient(lidX, lidY, lidX, lidY + lidH)
-    if (isSilver) {
-      lidGrad.addColorStop(0, '#E4E4E7')
-      lidGrad.addColorStop(1, '#CBD5E1')
-    } else {
-      lidGrad.addColorStop(0, '#27272D')
-      lidGrad.addColorStop(1, '#121216')
-    }
-    ctx.fillStyle = lidGrad
-    drawRoundedRectPath(ctx, lidX, lidY, lidW, lidH, lidR)
-    ctx.fill()
-
-    // Inner dark OLED bezel ring
-    ctx.fillStyle = '#070709'
-    drawRoundedRectPath(
-      ctx,
-      lidX + 3.5 * uiScale,
-      lidY + 3.5 * uiScale,
-      lidW - 7 * uiScale,
-      lidH - 7 * uiScale,
-      Math.max(12 * uiScale, lidR - 3 * uiScale)
-    )
-    ctx.fill()
-
-    // Outer metallic specular edge
-    ctx.strokeStyle = isSilver ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.2)'
-    ctx.lineWidth = 1.6 * uiScale
-    drawRoundedRectPath(ctx, lidX, lidY, lidW, lidH, lidR)
-    ctx.stroke()
-
-    // Tapered metallic lower base deck + thumb notch
-    const deckGrad = ctx.createLinearGradient(deckX, deckY, deckX + deckW, deckY)
-    if (isSilver) {
-      deckGrad.addColorStop(0, '#94A3B8')
-      deckGrad.addColorStop(0.15, '#E2E8F0')
-      deckGrad.addColorStop(0.5, '#F8FAFC')
-      deckGrad.addColorStop(0.85, '#E2E8F0')
-      deckGrad.addColorStop(1, '#94A3B8')
-    } else {
-      deckGrad.addColorStop(0, '#141418')
-      deckGrad.addColorStop(0.15, '#27272E')
-      deckGrad.addColorStop(0.5, '#34343D')
-      deckGrad.addColorStop(0.85, '#27272E')
-      deckGrad.addColorStop(1, '#141418')
-    }
-    ctx.fillStyle = deckGrad
-    ctx.beginPath()
-    ctx.moveTo(deckX, deckY)
-    ctx.lineTo(deckX + deckW, deckY)
-    ctx.lineTo(deckX + deckW - 14 * uiScale, deckY + deckH)
-    ctx.quadraticCurveTo(
-      deckX + deckW / 2,
-      deckY + deckH + 4 * uiScale,
-      deckX + 14 * uiScale,
-      deckY + deckH
-    )
-    ctx.closePath()
-    ctx.fill()
-
-    // Thumb notch cutout
-    const notchW = deckW * 0.14
-    const notchH = 6.5 * uiScale
-    const notchX = deckX + (deckW - notchW) / 2
-    ctx.fillStyle = isSilver ? 'rgba(15, 23, 42, 0.25)' : 'rgba(0, 0, 0, 0.55)'
-    drawRoundedRectPath(ctx, notchX, deckY, notchW, notchH, notchH)
+    ctx.shadowColor = `rgba(0, 0, 0, ${(0.28 + 0.24 * s).toFixed(2)})`
+    ctx.shadowBlur = (14 + 14 * s) * uiScale
+    ctx.shadowOffsetX = 0
+    ctx.shadowOffsetY = (6 + 5 * s) * uiScale
+    ctx.fillStyle = '#09090D'
+    drawRoundedRectPath(ctx, outerX, outerY, outerW, outerH, screenRadius)
     ctx.fill()
     ctx.restore()
     return
   }
 
-  if (kind === 'monitor') {
-    const sideB = 11 * uiScale
+  if (kind === 'macbook-pro') {
+    const sideB = 10 * uiScale
     const topB = 12 * uiScale
-    const chinB = 18 * uiScale
-    const monX = outerX - sideB
-    const monY = outerY - topB
-    const monW = outerW + sideB * 2
-    const monH = outerH + topB + chinB
-    const monR = Math.max(14 * uiScale, screenRadius + 6 * uiScale)
+    const botB = 13 * uiScale
+    const lidX = outerX - sideB
+    const lidY = outerY - topB
+    const lidW = outerW + sideB * 2
+    const lidH = outerH + topB + botB
+    const lidR = Math.max(16 * uiScale, screenRadius + 6 * uiScale)
 
-    const centerX = outerX + outerW / 2
-    const neckTopY = monY + monH - 2 * uiScale
-    const neckH = 42 * uiScale
-    const neckTopW = Math.min(monW * 0.13, 114 * uiScale)
-    const neckBotW = neckTopW * 1.18
-    const footW = Math.min(monW * 0.34, 310 * uiScale)
-    const footH = 9 * uiScale
-    const footX = centerX - footW / 2
-    const footY = neckTopY + neckH - 2 * uiScale
+    const deckW = lidW * 1.11
+    const deckH = 16 * uiScale
+    const deckX = outerX + outerW / 2 - deckW / 2
+    const deckY = lidY + lidH - 1.5 * uiScale
 
-    // Soft realistic ground shadow beneath monitor stand base
+    // Grounded contact + studio ambient shadow beneath Space Black chassis
     ctx.save()
     const shGrad = ctx.createRadialGradient(
-      centerX,
-      footY + footH + 6 * uiScale,
-      footW * 0.1,
-      centerX,
-      footY + footH + 6 * uiScale,
-      footW * 0.85
+      outerX + outerW / 2,
+      deckY + deckH + 5 * uiScale,
+      deckW * 0.14,
+      outerX + outerW / 2,
+      deckY + deckH + 5 * uiScale,
+      deckW * 0.62
     )
-    shGrad.addColorStop(0, 'rgba(0, 0, 0, 0.52)')
-    shGrad.addColorStop(0.6, 'rgba(0, 0, 0, 0.22)')
+    shGrad.addColorStop(0, 'rgba(0, 0, 0, 0.64)')
+    shGrad.addColorStop(0.55, 'rgba(0, 0, 0, 0.26)')
     shGrad.addColorStop(1, 'rgba(0, 0, 0, 0)')
     ctx.fillStyle = shGrad
     ctx.beginPath()
     ctx.ellipse(
-      centerX,
-      footY + footH + 6 * uiScale,
-      footW * 0.78,
-      14 * uiScale,
+      outerX + outerW / 2,
+      deckY + deckH + 5 * uiScale,
+      deckW * 0.56,
+      15 * uiScale,
       0,
       0,
       Math.PI * 2
@@ -4437,24 +4371,161 @@ function drawDeviceMockupShell(
     ctx.fill()
     ctx.restore()
 
-    // Minimalist tapered metallic stand neck + flat base plate
+    // Anodized outer lid shell
+    ctx.save()
+    const lidGrad = ctx.createLinearGradient(lidX, lidY, lidX, lidY + lidH)
+    if (isSilver) {
+      lidGrad.addColorStop(0, '#D4D8DF')
+      lidGrad.addColorStop(0.5, '#BFC6D0')
+      lidGrad.addColorStop(1, '#9AA3B2')
+    } else {
+      lidGrad.addColorStop(0, '#23262E')
+      lidGrad.addColorStop(0.45, '#14161B')
+      lidGrad.addColorStop(1, '#0C0D11')
+    }
+    ctx.fillStyle = lidGrad
+    drawRoundedRectPath(ctx, lidX, lidY, lidW, lidH, lidR)
+    ctx.fill()
+
+    // Deep obsidian glass bezel (#0C0D11)
+    ctx.fillStyle = '#0C0D11'
+    drawRoundedRectPath(
+      ctx,
+      lidX + 2.5 * uiScale,
+      lidY + 2.5 * uiScale,
+      lidW - 5 * uiScale,
+      lidH - 5 * uiScale,
+      Math.max(12 * uiScale, lidR - 2.5 * uiScale)
+    )
+    ctx.fill()
+
+    // Subtle 1px inner screen reflection rim
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)'
+    ctx.lineWidth = Math.max(1, 1 * uiScale)
+    drawRoundedRectPath(ctx, outerX - 1, outerY - 1, outerW + 2, outerH + 2, screenRadius + 1)
+    ctx.stroke()
+
+    // Fine machined outer edge highlight
+    ctx.strokeStyle = isSilver ? 'rgba(255, 255, 255, 0.72)' : 'rgba(255, 255, 255, 0.18)'
+    ctx.lineWidth = Math.max(1, 1.25 * uiScale)
+    drawRoundedRectPath(ctx, lidX, lidY, lidW, lidH, lidR)
+    ctx.stroke()
+
+    // Low-profile Space Black / Silver anodized unibody lower base lip
+    const deckVertGrad = ctx.createLinearGradient(deckX, deckY, deckX, deckY + deckH)
+    if (isSilver) {
+      deckVertGrad.addColorStop(0, '#D8DDE6')
+      deckVertGrad.addColorStop(0.65, '#B2BAC7')
+      deckVertGrad.addColorStop(1, '#858E9C')
+    } else {
+      deckVertGrad.addColorStop(0, '#242832')
+      deckVertGrad.addColorStop(0.55, '#1A1D24')
+      deckVertGrad.addColorStop(1, '#101217')
+    }
+    ctx.fillStyle = deckVertGrad
+    ctx.beginPath()
+    ctx.moveTo(deckX + 2 * uiScale, deckY)
+    ctx.lineTo(deckX + deckW - 2 * uiScale, deckY)
+    ctx.lineTo(deckX + deckW - 10 * uiScale, deckY + deckH - 2 * uiScale)
+    ctx.quadraticCurveTo(
+      deckX + deckW / 2,
+      deckY + deckH + 2.5 * uiScale,
+      deckX + 10 * uiScale,
+      deckY + deckH - 2 * uiScale
+    )
+    ctx.closePath()
+    ctx.fill()
+
+    // Top deck chamfer specular highlight
+    ctx.strokeStyle = isSilver ? 'rgba(255, 255, 255, 0.65)' : 'rgba(255, 255, 255, 0.14)'
+    ctx.lineWidth = Math.max(1, 1 * uiScale)
+    ctx.beginPath()
+    ctx.moveTo(deckX + 3 * uiScale, deckY + 0.5 * uiScale)
+    ctx.lineTo(deckX + deckW - 3 * uiScale, deckY + 0.5 * uiScale)
+    ctx.stroke()
+
+    // Machined center thumb-scoop indentation with soft bottom catch-light
+    const notchW = deckW * 0.13
+    const notchH = 5 * uiScale
+    const notchX = deckX + (deckW - notchW) / 2
+    ctx.fillStyle = isSilver ? 'rgba(15, 23, 42, 0.24)' : 'rgba(0, 0, 0, 0.68)'
+    drawPerCornerRoundedRectPath(ctx, notchX, deckY, notchW, notchH, 0, 0, notchH, notchH)
+    ctx.fill()
+    ctx.strokeStyle = isSilver ? 'rgba(255, 255, 255, 0.45)' : 'rgba(255, 255, 255, 0.08)'
+    ctx.lineWidth = Math.max(0.75, 0.9 * uiScale)
+    ctx.beginPath()
+    ctx.moveTo(notchX + 3 * uiScale, deckY + notchH)
+    ctx.lineTo(notchX + notchW - 3 * uiScale, deckY + notchH)
+    ctx.stroke()
+    ctx.restore()
+    return
+  }
+
+  if (kind === 'monitor') {
+    const sideB = 9 * uiScale
+    const topB = 10 * uiScale
+    const chinB = 10 * uiScale
+    const monX = outerX - sideB
+    const monY = outerY - topB
+    const monW = outerW + sideB * 2
+    const monH = outerH + topB + chinB
+    const monR = Math.max(12 * uiScale, screenRadius + 5 * uiScale)
+
+    const centerX = outerX + outerW / 2
+    const neckTopY = monY + monH - 1 * uiScale
+    const neckH = 38 * uiScale
+    const neckTopW = Math.min(monW * 0.105, 92 * uiScale)
+    const neckBotW = neckTopW * 1.15
+    const footW = Math.min(monW * 0.30, 260 * uiScale)
+    const footH = 6.5 * uiScale
+    const footX = centerX - footW / 2
+    const footY = neckTopY + neckH - 1 * uiScale
+
+    // Realistic desk contact + ambient shadow beneath foot plate
+    ctx.save()
+    const shGrad = ctx.createRadialGradient(
+      centerX,
+      footY + footH + 4 * uiScale,
+      footW * 0.08,
+      centerX,
+      footY + footH + 4 * uiScale,
+      footW * 0.78
+    )
+    shGrad.addColorStop(0, 'rgba(0, 0, 0, 0.56)')
+    shGrad.addColorStop(0.55, 'rgba(0, 0, 0, 0.20)')
+    shGrad.addColorStop(1, 'rgba(0, 0, 0, 0)')
+    ctx.fillStyle = shGrad
+    ctx.beginPath()
+    ctx.ellipse(
+      centerX,
+      footY + footH + 4 * uiScale,
+      footW * 0.72,
+      11 * uiScale,
+      0,
+      0,
+      Math.PI * 2
+    )
+    ctx.fill()
+    ctx.restore()
+
+    // Sleek tapered brushed dark-titanium / aluminum neck & base plate
     ctx.save()
     const neckGrad = ctx.createLinearGradient(
       centerX - neckBotW / 2,
       neckTopY,
       centerX + neckBotW / 2,
-      neckTopY + neckH
+      neckTopY
     )
     if (isSilver) {
-      neckGrad.addColorStop(0, '#94A3B8')
-      neckGrad.addColorStop(0.3, '#E2E8F0')
-      neckGrad.addColorStop(0.55, '#F8FAFC')
-      neckGrad.addColorStop(1, '#94A3B8')
+      neckGrad.addColorStop(0, '#8E98A7')
+      neckGrad.addColorStop(0.32, '#CFD6E0')
+      neckGrad.addColorStop(0.55, '#EEF2F7')
+      neckGrad.addColorStop(1, '#8E98A7')
     } else {
-      neckGrad.addColorStop(0, '#1B1C22')
-      neckGrad.addColorStop(0.35, '#2E303A')
-      neckGrad.addColorStop(0.55, '#3A3D49')
-      neckGrad.addColorStop(1, '#1A1B21')
+      neckGrad.addColorStop(0, '#1C1E24')
+      neckGrad.addColorStop(0.35, '#2A2D35')
+      neckGrad.addColorStop(0.52, '#343842')
+      neckGrad.addColorStop(1, '#1C1E24')
     }
     ctx.fillStyle = neckGrad
     ctx.beginPath()
@@ -4465,110 +4536,100 @@ function drawDeviceMockupShell(
     ctx.closePath()
     ctx.fill()
 
-    // Subtle neck shadow directly beneath monitor chin
+    // Cast shadow under monitor panel onto top of stand neck
     const neckShadow = ctx.createLinearGradient(0, neckTopY, 0, neckTopY + 14 * uiScale)
-    neckShadow.addColorStop(0, 'rgba(0, 0, 0, 0.52)')
+    neckShadow.addColorStop(0, 'rgba(0, 0, 0, 0.65)')
     neckShadow.addColorStop(1, 'rgba(0, 0, 0, 0)')
     ctx.fillStyle = neckShadow
     ctx.fillRect(centerX - neckBotW / 2, neckTopY, neckBotW, 14 * uiScale)
 
-    // Wide low-profile stand base
+    // Slim grounded foot plate
     const footGrad = ctx.createLinearGradient(footX, footY, footX + footW, footY)
     if (isSilver) {
-      footGrad.addColorStop(0, '#94A3B8')
-      footGrad.addColorStop(0.2, '#E2E8F0')
-      footGrad.addColorStop(0.5, '#F8FAFC')
-      footGrad.addColorStop(0.8, '#E2E8F0')
-      footGrad.addColorStop(1, '#94A3B8')
+      footGrad.addColorStop(0, '#8E98A7')
+      footGrad.addColorStop(0.22, '#D4DBE4')
+      footGrad.addColorStop(0.5, '#F1F5F9')
+      footGrad.addColorStop(0.78, '#D4DBE4')
+      footGrad.addColorStop(1, '#8E98A7')
     } else {
-      footGrad.addColorStop(0, '#18191F')
-      footGrad.addColorStop(0.2, '#2B2D36')
-      footGrad.addColorStop(0.5, '#3E414E')
-      footGrad.addColorStop(0.8, '#2B2D36')
-      footGrad.addColorStop(1, '#18191F')
+      footGrad.addColorStop(0, '#17191E')
+      footGrad.addColorStop(0.22, '#272A32')
+      footGrad.addColorStop(0.5, '#343842')
+      footGrad.addColorStop(0.78, '#272A32')
+      footGrad.addColorStop(1, '#17191E')
     }
     ctx.fillStyle = footGrad
-    drawRoundedRectPath(ctx, footX, footY, footW, footH, 4.5 * uiScale)
+    drawRoundedRectPath(ctx, footX, footY, footW, footH, 3.2 * uiScale)
     ctx.fill()
 
-    ctx.strokeStyle = isSilver ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.16)'
-    ctx.lineWidth = 1 * uiScale
-    drawRoundedRectPath(ctx, footX, footY, footW, footH, 4.5 * uiScale)
+    ctx.strokeStyle = isSilver ? 'rgba(255, 255, 255, 0.72)' : 'rgba(255, 255, 255, 0.14)'
+    ctx.lineWidth = Math.max(0.8, 0.9 * uiScale)
+    drawRoundedRectPath(ctx, footX, footY, footW, footH, 3.2 * uiScale)
     ctx.stroke()
     ctx.restore()
 
-    // Optional ambient drop shadow behind the display panel
+    // Soft studio drop shadow behind the display panel
     if (shadowEnabled && shadowIntensity > 0) {
       const s = shadowIntensity / 100
       ctx.save()
-      ctx.shadowColor = `rgba(0, 0, 0, ${(0.28 + 0.44 * s).toFixed(2)})`
-      ctx.shadowBlur = 22 + 56 * s
-      ctx.shadowOffsetY = 12 + 18 * s
-      ctx.fillStyle = '#09090B'
+      ctx.shadowColor = `rgba(0, 0, 0, ${(0.30 + 0.42 * s).toFixed(2)})`
+      ctx.shadowBlur = (24 + 54 * s) * uiScale
+      ctx.shadowOffsetY = (14 + 16 * s) * uiScale
+      ctx.fillStyle = '#0C0D11'
       drawRoundedRectPath(ctx, monX, monY, monW, monH, monR)
       ctx.fill()
       ctx.restore()
     }
 
     ctx.save()
-    // Outer sleek aluminum / matte-black monitor chassis
+    // Precision-machined anodized outer enclosure
     const monGrad = ctx.createLinearGradient(monX, monY, monX, monY + monH)
     if (isSilver) {
-      monGrad.addColorStop(0, '#E4E4E7')
-      monGrad.addColorStop(0.85, '#CBD5E1')
-      monGrad.addColorStop(1, '#B8C4D4')
+      monGrad.addColorStop(0, '#E2E6ED')
+      monGrad.addColorStop(0.85, '#C4CBD6')
+      monGrad.addColorStop(1, '#AEB6C4')
     } else {
-      monGrad.addColorStop(0, '#26272E')
-      monGrad.addColorStop(0.85, '#14151A')
-      monGrad.addColorStop(1, '#1B1C22')
+      monGrad.addColorStop(0, '#22252D')
+      monGrad.addColorStop(0.85, '#13151A')
+      monGrad.addColorStop(1, '#0C0D11')
     }
     ctx.fillStyle = monGrad
     drawRoundedRectPath(ctx, monX, monY, monW, monH, monR)
     ctx.fill()
 
-    // Inner deep matte-black ultra-thin bezel around screen
-    ctx.fillStyle = '#060709'
+    // Ultra-thin dark matte gunmetal/obsidian glass bezel (#121419)
+    ctx.fillStyle = '#121419'
     drawRoundedRectPath(
       ctx,
-      monX + 3 * uiScale,
-      monY + 3 * uiScale,
-      monW - 6 * uiScale,
-      monH - 6 * uiScale,
-      Math.max(10 * uiScale, monR - 3 * uiScale)
+      monX + 2.5 * uiScale,
+      monY + 2.5 * uiScale,
+      monW - 5 * uiScale,
+      monH - 5 * uiScale,
+      Math.max(10 * uiScale, monR - 2.5 * uiScale)
     )
     ctx.fill()
 
-    // Subtle metallic chin accent strip
-    const chinH = Math.max(4 * uiScale, chinB - 7 * uiScale)
-    const chinY = outerY + outerH + 4 * uiScale
-    const chinGrad = ctx.createLinearGradient(monX, chinY, monX + monW, chinY)
-    if (isSilver) {
-      chinGrad.addColorStop(0, 'rgba(226, 232, 240, 0.9)')
-      chinGrad.addColorStop(0.5, 'rgba(248, 250, 252, 0.95)')
-      chinGrad.addColorStop(1, 'rgba(203, 213, 225, 0.9)')
-    } else {
-      chinGrad.addColorStop(0, 'rgba(255, 255, 255, 0.03)')
-      chinGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.065)')
-      chinGrad.addColorStop(1, 'rgba(255, 255, 255, 0.03)')
-    }
-    ctx.fillStyle = chinGrad
-    ctx.fillRect(monX + 6 * uiScale, chinY, monW - 12 * uiScale, chinH)
+    // Subtle 1px screen reflection rim
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.11)'
+    ctx.lineWidth = Math.max(1, 1 * uiScale)
+    drawRoundedRectPath(ctx, outerX - 1, outerY - 1, outerW + 2, outerH + 2, screenRadius + 1)
+    ctx.stroke()
 
-    // Tiny subtle top bezel webcam dot
+    // Subtle recessed dark optical camera lens in top bezel
     const camX = centerX
-    const camY = outerY - topB * 0.48
+    const camY = outerY - topB * 0.50
     ctx.beginPath()
-    ctx.arc(camX, camY, 2.5 * uiScale, 0, Math.PI * 2)
+    ctx.arc(camX, camY, 2.2 * uiScale, 0, Math.PI * 2)
     ctx.fillStyle = '#181B22'
     ctx.fill()
     ctx.beginPath()
-    ctx.arc(camX, camY, 1.05 * uiScale, 0, Math.PI * 2)
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.72)'
+    ctx.arc(camX, camY, 0.95 * uiScale, 0, Math.PI * 2)
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.42)'
     ctx.fill()
 
-    // Crisp outer edge highlight
-    ctx.strokeStyle = isSilver ? 'rgba(255,255,255,0.88)' : 'rgba(255,255,255,0.14)'
-    ctx.lineWidth = 1.5 * uiScale
+    // Crisp outer edge specular highlight
+    ctx.strokeStyle = isSilver ? 'rgba(255, 255, 255, 0.80)' : 'rgba(255, 255, 255, 0.16)'
+    ctx.lineWidth = Math.max(1, 1.3 * uiScale)
     drawRoundedRectPath(ctx, monX, monY, monW, monH, monR)
     ctx.stroke()
     ctx.restore()
@@ -4581,15 +4642,17 @@ function drawDeviceMockupForeground(
   outerX: number,
   outerY: number,
   outerW: number,
+  outerH: number,
+  screenRadius: number,
   uiScale: number
 ) {
   if (kind === 'macbook-pro') {
-    const notchW = Math.min(130 * uiScale, outerW * 0.14)
-    const notchH = 18 * uiScale
+    const notchW = Math.min(118 * uiScale, outerW * 0.125)
+    const notchH = 16 * uiScale
     const nx = outerX + (outerW - notchW) / 2
     const ny = outerY - 1
     ctx.save()
-    ctx.fillStyle = '#070709'
+    ctx.fillStyle = '#0C0D11'
     ctx.beginPath()
     ctx.moveTo(nx - 6 * uiScale, ny)
     ctx.lineTo(nx + notchW + 6 * uiScale, ny)
@@ -4603,14 +4666,43 @@ function drawDeviceMockupForeground(
     ctx.closePath()
     ctx.fill()
 
+    // Realistic subtle dark optical camera lens (zero neon glow)
     ctx.beginPath()
-    ctx.arc(outerX + outerW / 2, ny + notchH * 0.5, 3 * uiScale, 0, Math.PI * 2)
-    ctx.fillStyle = '#1E293B'
+    ctx.arc(outerX + outerW / 2, ny + notchH * 0.5, 2.6 * uiScale, 0, Math.PI * 2)
+    ctx.fillStyle = '#141720'
     ctx.fill()
     ctx.beginPath()
-    ctx.arc(outerX + outerW / 2, ny + notchH * 0.5, 1.3 * uiScale, 0, Math.PI * 2)
-    ctx.fillStyle = '#38BDF8'
+    ctx.arc(outerX + outerW / 2, ny + notchH * 0.5, 1.15 * uiScale, 0, Math.PI * 2)
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.48)'
     ctx.fill()
+    ctx.restore()
+    return
+  }
+
+  if (kind === 'cinema-shadow') {
+    ctx.save()
+    // Subtle outer hairline border
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)'
+    ctx.lineWidth = Math.max(1, 1 * uiScale)
+    drawRoundedRectPath(ctx, outerX, outerY, outerW, outerH, screenRadius)
+    ctx.stroke()
+
+    // Crisp top-left specular glass edge highlight
+    const rimGrad = ctx.createLinearGradient(outerX, outerY, outerX + outerW * 0.7, outerY + outerH * 0.7)
+    rimGrad.addColorStop(0, 'rgba(255, 255, 255, 0.24)')
+    rimGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.08)')
+    rimGrad.addColorStop(1, 'rgba(255, 255, 255, 0.03)')
+    ctx.strokeStyle = rimGrad
+    ctx.lineWidth = Math.max(1, 1.25 * uiScale)
+    drawRoundedRectPath(
+      ctx,
+      outerX + 0.6 * uiScale,
+      outerY + 0.6 * uiScale,
+      outerW - 1.2 * uiScale,
+      outerH - 1.2 * uiScale,
+      Math.max(0, screenRadius - 0.5 * uiScale)
+    )
+    ctx.stroke()
     ctx.restore()
   }
 }

@@ -415,16 +415,34 @@ function shouldHideControlsFromCapture(): boolean {
   return saved?.hideRecordingControls !== false
 }
 
-function resolveThemePair(rawMode: unknown): { mode: 'light' | 'dark' | 'system'; resolved: 'light' | 'dark' } {
+type AccentColorKey = 'blue' | 'cyan' | 'emerald' | 'amber' | 'coral' | 'indigo'
+
+function normalizeAccentColor(raw: unknown): AccentColorKey {
+  return raw === 'cyan' ||
+    raw === 'emerald' ||
+    raw === 'amber' ||
+    raw === 'coral' ||
+    raw === 'indigo'
+    ? raw
+    : 'blue'
+}
+
+function resolveThemePair(
+  rawMode: unknown,
+  rawAccent?: unknown
+): { mode: 'light' | 'dark' | 'system'; resolved: 'light' | 'dark'; accentColor: AccentColorKey } {
   const mode = rawMode === 'light' || rawMode === 'system' || rawMode === 'dark' ? rawMode : 'dark'
   const resolved =
     mode === 'system' ? (nativeTheme.shouldUseDarkColors ? 'dark' : 'light') : mode
-  return { mode, resolved }
+  const accentColor = normalizeAccentColor(
+    rawAccent !== undefined ? rawAccent : readAppSettingsSync()?.accentColor
+  )
+  return { mode, resolved, accentColor }
 }
 
-function broadcastThemeState(rawMode: unknown) {
+function broadcastThemeState(rawMode: unknown, rawAccent?: unknown) {
   try {
-    const payload = resolveThemePair(rawMode)
+    const payload = resolveThemePair(rawMode, rawAccent)
     for (const win of BrowserWindow.getAllWindows()) {
       safeSend(win, 'theme:changed', payload)
     }
@@ -440,7 +458,7 @@ function applyAppBehaviorSettings(prefs?: Record<string, unknown> | null) {
     const validTheme =
       theme === 'light' || theme === 'system' || theme === 'dark' ? theme : 'dark'
     nativeTheme.themeSource = validTheme
-    broadcastThemeState(validTheme)
+    broadcastThemeState(validTheme, cfg.accentColor)
   } catch {
     // ignore
   }
@@ -1367,6 +1385,21 @@ function getHudWindowSize(size: HudWebcamPodSize): { width: number; height: numb
   return { width: 800, height: 112 }
 }
 
+function safeLoadWindowUrl(win: BrowserWindow, modeQuery?: string, label = 'window'): void {
+  const promise = isDev
+    ? win.loadURL(modeQuery ? `http://localhost:5173/?${modeQuery}` : 'http://localhost:5173')
+    : win.loadFile(
+        path.join(__dirname, '..', 'dist', 'index.html'),
+        modeQuery ? { search: modeQuery } : undefined
+      )
+  promise.catch((err) => {
+    const msg = err instanceof Error ? err.message : String(err)
+    if (!isQuitting && !win.isDestroyed() && !msg.includes('ERR_ABORTED')) {
+      writeCrashLog(`load-${label}`, err)
+    }
+  })
+}
+
 function createHudWindow() {
   if (hudWindow && !hudWindow.isDestroyed()) {
     hudWindow.showInactive()
@@ -1408,21 +1441,15 @@ function createHudWindow() {
   hudWindow.setAlwaysOnTop(true, 'screen-saver')
 
   hudWindow.once('ready-to-show', () => {
-    if (!isRecordingActive) return
-    hudWindow?.showInactive()
+    if (!hudWindow || hudWindow.isDestroyed() || isQuitting || !isRecordingActive) return
+    hudWindow.showInactive()
   })
 
   hudWindow.on('closed', () => {
     hudWindow = null
   })
 
-  if (isDev) {
-    hudWindow.loadURL('http://localhost:5173/?mode=hud')
-  } else {
-    hudWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), {
-      search: 'mode=hud',
-    })
-  }
+  safeLoadWindowUrl(hudWindow, 'mode=hud', 'hud')
 }
 
 function closeHudWindow(destroy = false) {
@@ -1501,9 +1528,9 @@ function toggleTeleprompterWindow(): boolean {
   teleprompterWindow.setAlwaysOnTop(true, 'screen-saver')
 
   teleprompterWindow.once('ready-to-show', () => {
-    if (!teleprompterWantedOpen) return
-    teleprompterWindow?.show()
-    teleprompterWindow?.setAlwaysOnTop(true, 'screen-saver')
+    if (!teleprompterWindow || teleprompterWindow.isDestroyed() || isQuitting || !teleprompterWantedOpen) return
+    teleprompterWindow.show()
+    teleprompterWindow.setAlwaysOnTop(true, 'screen-saver')
     broadcastTeleprompterState(true)
   })
 
@@ -1513,13 +1540,7 @@ function toggleTeleprompterWindow(): boolean {
     broadcastTeleprompterState(false)
   })
 
-  if (isDev) {
-    teleprompterWindow.loadURL('http://localhost:5173/?mode=teleprompter')
-  } else {
-    teleprompterWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), {
-      search: 'mode=teleprompter',
-    })
-  }
+  safeLoadWindowUrl(teleprompterWindow, 'mode=teleprompter', 'teleprompter')
   return true
 }
 
@@ -1629,18 +1650,36 @@ function getCaptureTargetDisplay(): Electron.Display {
 function repositionOverlaysForWorkArea() {
   const workArea = screen.getPrimaryDisplay().workArea
   if (dockWindow && !dockWindow.isDestroyed()) {
-    const dockW = 760
+    const dockW = 880
     const dockH = 540
     const x = Math.round(workArea.x + (workArea.width - dockW) / 2)
     const y = Math.round(workArea.y + workArea.height - dockH)
-    dockWindow.setBounds({ x, y, width: dockW, height: dockH })
+    try {
+      dockWindow.setResizable(true)
+      dockWindow.setBounds({ x, y, width: dockW, height: dockH })
+      dockWindow.setResizable(false)
+    } catch {
+      // ignore
+    }
   }
   if (hudWindow && !hudWindow.isDestroyed()) {
-    const hudW = 640
-    const hudH = 74
-    const x = Math.round(workArea.x + (workArea.width - hudW) / 2)
-    const y = Math.round(workArea.y + workArea.height - hudH - 18)
-    hudWindow.setBounds({ x, y, width: hudW, height: hudH })
+    try {
+      hudWindow.setResizable(true)
+      if (isHudHiddenDuringRecording) {
+        const peekSize = 52
+        const x = Math.round(workArea.x + workArea.width - peekSize - 14)
+        const y = Math.round(workArea.y + workArea.height - peekSize - 14)
+        hudWindow.setBounds({ x, y, width: peekSize, height: peekSize })
+      } else {
+        const { width: hudW, height: hudH } = getHudWindowSize(hudWebcamPodSize)
+        const x = Math.round(workArea.x + (workArea.width - hudW) / 2)
+        const y = Math.round(workArea.y + workArea.height - hudH - 18)
+        hudWindow.setBounds({ x, y, width: hudW, height: hudH })
+      }
+      hudWindow.setResizable(false)
+    } catch {
+      // ignore
+    }
   }
   if (annotateWindow && !annotateWindow.isDestroyed()) {
     const bounds = getCaptureTargetDisplay().bounds
@@ -1710,13 +1749,7 @@ function ensureAnnotateWindow(): BrowserWindow {
     broadcastAnnotateMode(false)
   })
 
-  if (isDev) {
-    annotateWindow.loadURL('http://localhost:5173/?mode=annotate')
-  } else {
-    annotateWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), {
-      search: 'mode=annotate',
-    })
-  }
+  safeLoadWindowUrl(annotateWindow, 'mode=annotate', 'annotate')
   return annotateWindow
 }
 
@@ -2039,9 +2072,10 @@ function createDockWindow() {
   }
 
   dockWindow.once('ready-to-show', () => {
-    dockWindow?.setIgnoreMouseEvents(true, { forward: true })
-    dockWindow?.show()
-    dockWindow?.setAlwaysOnTop(true, 'screen-saver')
+    if (!dockWindow || dockWindow.isDestroyed() || isQuitting) return
+    dockWindow.setIgnoreMouseEvents(true, { forward: true })
+    dockWindow.show()
+    dockWindow.setAlwaysOnTop(true, 'screen-saver')
   })
 
   dockWindow.on('blur', () => {
@@ -2056,13 +2090,7 @@ function createDockWindow() {
     dockWindow = null
   })
 
-  if (isDev) {
-    dockWindow.loadURL('http://localhost:5173/?mode=dock')
-  } else {
-    dockWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), {
-      search: 'mode=dock',
-    })
-  }
+  safeLoadWindowUrl(dockWindow, 'mode=dock', 'dock')
 }
 
 // ── Visual Hover-to-Pick Source Overlay ──────────────────────────────────────
@@ -2105,22 +2133,17 @@ function createPickerWindow() {
   pickerWindow.setAlwaysOnTop(true, 'screen-saver')
 
   pickerWindow.once('ready-to-show', () => {
-    pickerWindow?.show()
-    pickerWindow?.focus()
-    pickerWindow?.setAlwaysOnTop(true, 'screen-saver')
+    if (!pickerWindow || pickerWindow.isDestroyed() || isQuitting) return
+    pickerWindow.show()
+    pickerWindow.focus()
+    pickerWindow.setAlwaysOnTop(true, 'screen-saver')
   })
 
   pickerWindow.on('closed', () => {
     pickerWindow = null
   })
 
-  if (isDev) {
-    pickerWindow.loadURL('http://localhost:5173/?mode=picker')
-  } else {
-    pickerWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), {
-      search: 'mode=picker',
-    })
-  }
+  safeLoadWindowUrl(pickerWindow, 'mode=picker', 'picker')
 }
 
 // ── Main Studio Window (Pre-warmed hidden at startup for Dock-First flow) ────
@@ -2135,7 +2158,7 @@ function createWindow() {
     frame: false,
     transparent: false,
     alwaysOnTop: false,
-    backgroundColor: initialTheme === 'light' ? '#F5F5F7' : '#09090B',
+    backgroundColor: initialTheme === 'light' ? '#ECEBE6' : '#09090B',
     titleBarStyle: 'hidden',
     titleBarOverlay: false,
     webPreferences: {
@@ -2199,11 +2222,7 @@ function createWindow() {
     if (details.reason !== 'clean-exit') {
       try {
         if (mainWindow && !mainWindow.isDestroyed()) {
-          if (isDev) {
-            mainWindow.loadURL('http://localhost:5173')
-          } else {
-            mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'))
-          }
+          safeLoadWindowUrl(mainWindow, undefined, 'main-recover')
         }
       } catch (err) {
         writeCrashLog('render-process-recover', err)
@@ -2231,11 +2250,7 @@ function createWindow() {
     mainWindow = null
   })
 
-  if (isDev) {
-    mainWindow.loadURL('http://localhost:5173')
-  } else {
-    mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'))
-  }
+  safeLoadWindowUrl(mainWindow, undefined, 'main')
 }
 
 function registerLocalMediaProtocol() {
@@ -2421,6 +2436,9 @@ if (gotSingleInstanceLock) {
     }
   })
   })
+    .catch((err) => {
+      writeCrashLog('app-when-ready', err)
+    })
 }
 
 let didCleanupBeforeExit = false
@@ -3279,20 +3297,16 @@ async function cleanupFfmpegTempFiles(session: FfmpegCaptureSession | null) {
   if (!session) return
   if (session.currentProc) {
     try {
-      session.currentProc.kill('SIGKILL')
+      terminateChildProcess(session.currentProc, true)
     } catch {
       // ignore
     }
   }
   const toDelete = [...session.segments]
   if (session.currentSegPath) toDelete.push(session.currentSegPath)
-  for (const p of toDelete) {
-    try {
-      if (p && fs.existsSync(p)) fs.unlinkSync(p)
-    } catch {
-      // ignore
-    }
-  }
+  await Promise.all(
+    toDelete.map((p) => (p ? safeUnlinkWithRetry(p) : Promise.resolve(false)))
+  )
 }
 
 async function finalizeFfmpegCapture(
@@ -4179,17 +4193,41 @@ ipcMain.handle('shell:openExternalUrl', async (_e, url: string) => {
 
 ipcMain.handle('theme:getMode', () => {
   const cfg = readAppSettingsSync()
-  return resolveThemePair(cfg?.themeMode)
+  return resolveThemePair(cfg?.themeMode, cfg?.accentColor)
 })
 
 ipcMain.handle('settings:setTheme', (_e, mode: 'light' | 'dark' | 'system') => {
   try {
     const valid = mode === 'light' || mode === 'system' || mode === 'dark' ? mode : 'dark'
     nativeTheme.themeSource = valid
-    broadcastThemeState(valid)
-    return { ok: true, isDark: nativeTheme.shouldUseDarkColors }
+    const file = getAppSettingsFilePath()
+    const existing: Record<string, unknown> = readAppSettingsSync() ?? {}
+    const merged: Record<string, unknown> = { ...existing, themeMode: valid }
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, JSON.stringify(merged, null, 2), 'utf-8')
+    const resolvedTheme = resolveThemePair(valid, merged.accentColor)
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setBackgroundColor(resolvedTheme.resolved === 'light' ? '#ECEBE6' : '#09090B')
+    }
+    broadcastThemeState(valid, merged.accentColor)
+    return { ok: true, isDark: !nativeTheme.shouldUseDarkColors ? false : true }
   } catch {
     return { ok: false, isDark: true }
+  }
+})
+
+ipcMain.handle('settings:setAccent', (_e, accent: unknown) => {
+  try {
+    const validAccent = normalizeAccentColor(accent)
+    const file = getAppSettingsFilePath()
+    const existing: Record<string, unknown> = readAppSettingsSync() ?? {}
+    const merged: Record<string, unknown> = { ...existing, accentColor: validAccent }
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, JSON.stringify(merged, null, 2), 'utf-8')
+    broadcastThemeState(merged.themeMode, validAccent)
+    return { ok: true, accentColor: validAccent }
+  } catch {
+    return { ok: false, accentColor: 'blue' }
   }
 })
 
@@ -4500,6 +4538,8 @@ async function readEventsHeaderFast(eventsPath: string): Promise<{
   durationMs?: number
   camPath?: string | null
   displayName?: string | null
+  screenWidth?: number
+  screenHeight?: number
 }> {
   let fh: fs.promises.FileHandle | null = null
   try {
@@ -4512,6 +4552,8 @@ async function readEventsHeaderFast(eventsPath: string): Promise<{
         durationMs: typeof parsed?.durationMs === 'number' && Number.isFinite(parsed.durationMs) ? parsed.durationMs : undefined,
         camPath: typeof parsed?.camPath === 'string' ? parsed.camPath : null,
         displayName: typeof parsed?.displayName === 'string' ? parsed.displayName : null,
+        screenWidth: typeof parsed?.screenWidth === 'number' && Number.isFinite(parsed.screenWidth) ? parsed.screenWidth : undefined,
+        screenHeight: typeof parsed?.screenHeight === 'number' && Number.isFinite(parsed.screenHeight) ? parsed.screenHeight : undefined,
       }
     }
     const headerSize = Math.min(8192, stat.size)
@@ -4521,9 +4563,13 @@ async function readEventsHeaderFast(eventsPath: string): Promise<{
     const durMatch = /"durationMs"\s*:\s*([0-9]+(?:\.[0-9]+)?)/.exec(head)
     const camMatch = /"camPath"\s*:\s*("(?:\\.|[^"\\])*")/.exec(head)
     const nameMatch = /"displayName"\s*:\s*("(?:\\.|[^"\\])*")/.exec(head)
+    const swMatch = /"screenWidth"\s*:\s*(\d+)/.exec(head)
+    const shMatch = /"screenHeight"\s*:\s*(\d+)/.exec(head)
     let durationMs = durMatch ? Number(durMatch[1]) : undefined
     let camPath: string | null | undefined = undefined
     let displayName: string | null | undefined = undefined
+    let screenWidth = swMatch ? Number(swMatch[1]) : undefined
+    let screenHeight = shMatch ? Number(shMatch[1]) : undefined
     if (camMatch) {
       try { camPath = JSON.parse(camMatch[1]) } catch { camPath = null }
     }
@@ -4536,11 +4582,15 @@ async function readEventsHeaderFast(eventsPath: string): Promise<{
       durationMs = typeof parsed?.durationMs === 'number' && Number.isFinite(parsed.durationMs) ? parsed.durationMs : undefined
       if (camPath === undefined) camPath = typeof parsed?.camPath === 'string' ? parsed.camPath : null
       if (displayName === undefined) displayName = typeof parsed?.displayName === 'string' ? parsed.displayName : null
+      if (screenWidth === undefined && typeof parsed?.screenWidth === 'number') screenWidth = parsed.screenWidth
+      if (screenHeight === undefined && typeof parsed?.screenHeight === 'number') screenHeight = parsed.screenHeight
     }
     return {
       durationMs: typeof durationMs === 'number' && Number.isFinite(durationMs) ? durationMs : undefined,
       camPath: camPath ?? null,
       displayName: displayName ?? null,
+      screenWidth: typeof screenWidth === 'number' && Number.isFinite(screenWidth) ? screenWidth : undefined,
+      screenHeight: typeof screenHeight === 'number' && Number.isFinite(screenHeight) ? screenHeight : undefined,
     }
   } catch {
     return {}
@@ -4575,6 +4625,8 @@ ipcMain.handle('recordings:list', async () => {
     sizeBytes: number
     hasWebcam: boolean
     displayTitle?: string | null
+    screenWidth?: number
+    screenHeight?: number
   }> = []
 
   for (const dir of scanDirs) {
@@ -4620,6 +4672,8 @@ ipcMain.handle('recordings:list', async () => {
         camPath = null
       }
       let displayTitle: string | null = null
+      let screenWidth: number | undefined = undefined
+      let screenHeight: number | undefined = undefined
       let lastEditedMs = stat.mtimeMs
 
       try {
@@ -4628,6 +4682,12 @@ ipcMain.handle('recordings:list', async () => {
         const parsed = await readEventsHeaderFast(eventsPath)
         if (typeof parsed.durationMs === 'number' && Number.isFinite(parsed.durationMs)) {
           durationMs = parsed.durationMs
+        }
+        if (typeof parsed.screenWidth === 'number' && parsed.screenWidth > 0) {
+          screenWidth = parsed.screenWidth
+        }
+        if (typeof parsed.screenHeight === 'number' && parsed.screenHeight > 0) {
+          screenHeight = parsed.screenHeight
         }
         if (typeof parsed.camPath === 'string' && parsed.camPath) {
           try {
@@ -4684,6 +4744,8 @@ ipcMain.handle('recordings:list', async () => {
         sizeBytes: stat.size,
         hasWebcam: Boolean(camPath),
         displayTitle,
+        screenWidth,
+        screenHeight,
       })
     }
   }

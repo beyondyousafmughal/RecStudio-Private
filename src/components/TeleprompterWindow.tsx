@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { EyeOff, GripHorizontal, Pause, Play, RotateCcw, X } from 'lucide-react'
+import StudioSlider from './StudioSlider'
 
 interface TeleprompterPrefs {
   script: string
@@ -151,7 +152,7 @@ export default function TeleprompterWindow() {
               title={scrolling ? 'Pause Auto-Scroll' : 'Start Auto-Scroll'}
               className={`h-7 px-2.5 rounded-lg text-[11px] font-medium flex items-center gap-1 border transition-colors ${
                 scrolling
-                  ? 'bg-[#2580FF] border-[#3B82F6] text-white'
+                  ? 'bg-[var(--accent)] border-[var(--accent-border)] text-[var(--accent-fg)]'
                   : 'bg-white/[0.07] hover:bg-white/[0.12] border-white/[0.08] text-[#F5F5F7]'
               }`}
             >
@@ -181,55 +182,59 @@ export default function TeleprompterWindow() {
 
         {/* Controls Strip */}
         <div className="px-3 py-2 border-b border-white/[0.06] flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[10.5px] text-[#EBEBF5]/70 shrink-0">
-          <label className="flex items-center gap-2 flex-1 min-w-[110px]">
+          <div className="flex items-center gap-2 flex-1 min-w-[120px]">
             <span className="shrink-0">Speed</span>
-            <input
-              type="range"
+            <StudioSlider
+              compact
               min={10}
               max={120}
               step={2}
               value={prefs.speed}
-              onChange={(e) => setPrefs((p) => ({ ...p, speed: parseInt(e.target.value, 10) }))}
-              className="apple-slider w-full bg-white/15"
+              snapPoints={[10, 36, 65, 92, 120]}
+              onChange={(val) => setPrefs((p) => ({ ...p, speed: Math.round(val) }))}
+              className="flex-1 min-w-[56px]"
+              ariaLabel="Teleprompter Speed"
             />
             <span className="font-mono tabular-nums w-7 text-right text-white/80">
               {prefs.speed}
             </span>
-          </label>
+          </div>
 
-          <label className="flex items-center gap-2 flex-1 min-w-0">
+          <div className="flex items-center gap-2 flex-1 min-w-[110px]">
             <span className="shrink-0">Size</span>
-            <input
-              type="range"
+            <StudioSlider
+              compact
               min={14}
               max={34}
               step={1}
               value={prefs.fontSize}
-              onChange={(e) => setPrefs((p) => ({ ...p, fontSize: parseInt(e.target.value, 10) }))}
-              className="apple-slider w-full bg-white/15"
+              snapPoints={[14, 20, 26, 34]}
+              onChange={(val) => setPrefs((p) => ({ ...p, fontSize: Math.round(val) }))}
+              className="flex-1 min-w-[56px]"
+              ariaLabel="Teleprompter Font Size"
             />
             <span className="font-mono tabular-nums w-7 text-right text-white/80">
               {prefs.fontSize}
             </span>
-          </label>
+          </div>
 
-          <label className="flex items-center gap-2 flex-1 min-w-0">
+          <div className="flex items-center gap-2 flex-1 min-w-[110px]">
             <span className="shrink-0">Glass</span>
-            <input
-              type="range"
+            <StudioSlider
+              compact
               min={35}
               max={98}
               step={1}
               value={Math.round(prefs.opacity * 100)}
-              onChange={(e) =>
-                setPrefs((p) => ({ ...p, opacity: parseInt(e.target.value, 10) / 100 }))
-              }
-              className="apple-slider w-full bg-white/15"
+              snapPoints={[35, 55, 75, 90, 98]}
+              onChange={(val) => setPrefs((p) => ({ ...p, opacity: Math.round(val) / 100 }))}
+              className="flex-1 min-w-[56px]"
+              ariaLabel="Teleprompter Glass Opacity"
             />
             <span className="font-mono tabular-nums w-8 text-right text-white/80">
               {Math.round(prefs.opacity * 100)}%
             </span>
-          </label>
+          </div>
         </div>
 
         {/* Editable Script Area */}

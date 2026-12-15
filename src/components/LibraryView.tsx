@@ -10,6 +10,8 @@ import {
   Folder,
   FolderPlus,
   Home,
+  LayoutGrid,
+  List as ListIcon,
   MoreHorizontal,
   Pencil,
   Play,
@@ -38,12 +40,28 @@ import {
 type SidebarSection = 'home' | 'exports' | 'folder'
 type DateFilter = 'all' | '7d' | '30d'
 type SortKey = 'lastEdited' | 'created' | 'name' | 'duration'
+type LibraryViewMode = 'list' | 'grid'
+
+const LIBRARY_VIEW_MODE_KEY = 'recstudio_library_view_mode_v1'
 
 interface LibraryViewProps {
   sidebarOpen?: boolean
+  performanceMode?: 'normal' | 'advanced'
   onOpenEditor: (videoPath: string, eventsPath: string) => void
+  onQuickExport?: (videoPath: string, eventsPath: string) => void
   onRecordNew: () => void
   onOpenSettings: () => void
+}
+
+function formatResolutionTag(screenWidth?: number, screenHeight?: number): string | null {
+  if (!screenWidth || !screenHeight || screenWidth <= 0 || screenHeight <= 0) return null
+  const minDim = Math.min(screenWidth, screenHeight)
+  const maxDim = Math.max(screenWidth, screenHeight)
+  if (maxDim >= 3800 || minDim >= 2100) return '4K'
+  if (maxDim >= 2500 || minDim >= 1400) return '1440p'
+  if (maxDim >= 1900 || minDim >= 1060) return '1080p'
+  if (maxDim >= 1260 || minDim >= 700) return '720p'
+  return `${Math.round(screenWidth)}×${Math.round(screenHeight)}`
 }
 
 function formatCompactDuration(ms: number): string {
@@ -72,10 +90,288 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
+interface HoverVideoThumbProps {
+  videoUrl?: string | null
+  thumb?: string | null
+  alt: string
+  enableHoverVideo: boolean
+  hovered?: boolean
+  imgClassName?: string
+  fallbackIconSize?: 'sm' | 'md'
+}
+
+const HoverVideoThumb = memo(function HoverVideoThumb({
+  videoUrl,
+  thumb,
+  alt,
+  enableHoverVideo,
+  hovered,
+  imgClassName = 'w-full h-full object-cover',
+  fallbackIconSize = 'md',
+}: HoverVideoThumbProps) {
+  const [selfHovered, setSelfHovered] = useState(false)
+  const [mountVideo, setMountVideo] = useState(false)
+  const [videoReady, setVideoReady] = useState(false)
+  const [videoFailed, setVideoFailed] = useState(false)
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+  const delayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const isHoverActive = enableHoverVideo && Boolean(hovered ?? selfHovered) && !videoFailed && Boolean(videoUrl)
+
+  const releaseVideoNode = useCallback((el: HTMLVideoElement | null) => {
+    if (!el) return
+    try {
+      el.pause()
+      el.currentTime = 0
+      el.removeAttribute('src')
+      el.load()
+    } catch {
+      // ignore
+    }
+  }, [])
+
+  useEffect(() => {
+    if (delayTimerRef.current) {
+      clearTimeout(delayTimerRef.current)
+      delayTimerRef.current = null
+    }
+    if (!isHoverActive) {
+      releaseVideoNode(videoRef.current)
+      setMountVideo(false)
+      setVideoReady(false)
+      return
+    }
+    delayTimerRef.current = setTimeout(() => {
+      delayTimerRef.current = null
+      setMountVideo(true)
+    }, 150)
+
+    return () => {
+      if (delayTimerRef.current) {
+        clearTimeout(delayTimerRef.current)
+        delayTimerRef.current = null
+      }
+    }
+  }, [isHoverActive, releaseVideoNode])
+
+  useEffect(() => {
+    setVideoReady(false)
+    if (!mountVideo || !videoUrl) return
+    const el = videoRef.current
+    if (!el) return
+    el.muted = true
+    const playPromise = el.play()
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => {})
+    }
+    return () => {
+      releaseVideoNode(el)
+    }
+  }, [mountVideo, videoUrl, releaseVideoNode])
+
+  useEffect(() => {
+    setVideoFailed(false)
+    setVideoReady(false)
+  }, [videoUrl])
+
+  return (
+    <div
+      onMouseEnter={hovered === undefined ? () => setSelfHovered(true) : undefined}
+      onMouseLeave={hovered === undefined ? () => setSelfHovered(false) : undefined}
+      className="w-full h-full relative overflow-hidden"
+    >
+      {thumb ? (
+        <img
+          src={thumb}
+          alt={alt}
+          loading="lazy"
+          decoding="async"
+          className={imgClassName}
+        />
+      ) : (
+        <div className="w-full h-full bg-[#0B0C0F] flex items-center justify-center text-[#8E929B]/40">
+          <Film className={fallbackIconSize === 'sm' ? 'w-4 h-4' : 'w-7 h-7'} strokeWidth={1.3} />
+        </div>
+      )}
+
+      {enableHoverVideo && mountVideo && videoUrl && !videoFailed && (
+        <video
+          ref={videoRef}
+          src={videoUrl}
+          muted
+          playsInline
+          loop
+          preload="metadata"
+          onCanPlay={(e) => {
+            setVideoReady(true)
+            const el = e.currentTarget
+            el.muted = true
+            const p = el.play()
+            if (p && typeof p.catch === 'function') p.catch(() => {})
+          }}
+          onError={() => {
+            setVideoFailed(true)
+            setMountVideo(false)
+            setVideoReady(false)
+          }}
+          className={`absolute inset-0 w-full h-full object-cover pointer-events-none transition-opacity duration-150 ${
+            videoReady ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
+      )}
+    </div>
+  )
+})
+
+interface ProjectActionsMenuProps {
+  item: RecordingLibraryItem
+  title: string
+  folders: LibraryFolder[]
+  moveMenuOpen: boolean
+  flipMenuUp?: boolean
+  onCloseMenu: () => void
+  onOpenEditor: (videoPath: string, eventsPath: string) => void
+  onQuickExport?: (videoPath: string, eventsPath: string) => void
+  onStartRename: (id: string, currentTitle: string) => void
+  onToggleMoveMenu: (id: string) => void
+  onMoveToFolder: (id: string, folderId: string | null) => void
+  onOpenFolder: (folder: string) => void
+  onDeleteOne: (item: RecordingLibraryItem) => void
+}
+
+function ProjectActionsMenu({
+  item,
+  title,
+  folders,
+  moveMenuOpen,
+  flipMenuUp,
+  onCloseMenu,
+  onOpenEditor,
+  onQuickExport,
+  onStartRename,
+  onToggleMoveMenu,
+  onMoveToFolder,
+  onOpenFolder,
+  onDeleteOne,
+}: ProjectActionsMenuProps) {
+  return (
+    <div
+      className={`mac-menu animate-popover-enter absolute right-0 w-44 z-40 ${
+        flipMenuUp ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
+      }`}
+    >
+      <button
+        type="button"
+        onClick={() => {
+          onCloseMenu()
+          onOpenEditor(item.videoPath, item.eventsPath)
+        }}
+        className="mac-menu-item"
+      >
+        <span className="flex items-center gap-2">
+          <Play className="w-3.5 h-3.5 text-[#D4D4D8]" />
+          <span>Open in Studio</span>
+        </span>
+      </button>
+
+      {onQuickExport && (
+        <button
+          type="button"
+          onClick={() => {
+            onCloseMenu()
+            onQuickExport(item.videoPath, item.eventsPath)
+          }}
+          className="mac-menu-item"
+        >
+          <span className="flex items-center gap-2">
+            <Download className="w-3.5 h-3.5 text-[#98989D]" />
+            <span>Quick Export</span>
+          </span>
+        </button>
+      )}
+
+      <button
+        type="button"
+        onClick={() => onStartRename(item.id, title)}
+        className="mac-menu-item"
+      >
+        <span className="flex items-center gap-2">
+          <Pencil className="w-3.5 h-3.5 text-[#98989D]" />
+          <span>Rename</span>
+        </span>
+      </button>
+
+      <div className="relative" data-bulk-move="true">
+        <button
+          type="button"
+          onClick={() => onToggleMoveMenu(item.id)}
+          className="mac-menu-item"
+        >
+          <span className="flex items-center gap-2">
+            <Folder className="w-3.5 h-3.5 text-[#98989D]" />
+            <span>Move to Folder</span>
+          </span>
+          <ChevronDown className="w-3 h-3 text-[#98989D] -rotate-90" />
+        </button>
+
+        {moveMenuOpen && (
+          <div className="mt-1 ml-2 pl-2 border-l border-white/10 space-y-0.5 max-h-32 overflow-y-auto">
+            <button
+              type="button"
+              onClick={() => onMoveToFolder(item.id, null)}
+              className="mac-menu-item text-[12px]"
+            >
+              None (All)
+            </button>
+            {folders.map((f) => (
+              <button
+                type="button"
+                key={f.id}
+                onClick={() => onMoveToFolder(item.id, f.id)}
+                className="mac-menu-item text-[12px] truncate"
+              >
+                <span className="truncate">{f.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <button
+        type="button"
+        onClick={() => {
+          onCloseMenu()
+          onOpenFolder(item.folder)
+        }}
+        className="mac-menu-item"
+      >
+        <span className="flex items-center gap-2">
+          <FolderPlus className="w-3.5 h-3.5 text-[#98989D]" />
+          <span>Show in Explorer</span>
+        </span>
+      </button>
+
+      <div className="my-1 border-t border-white/[0.08]" />
+
+      <button
+        type="button"
+        onClick={() => onDeleteOne(item)}
+        className="mac-menu-item mac-menu-item-danger"
+      >
+        <span className="flex items-center gap-2">
+          <Trash2 className="w-3.5 h-3.5" />
+          <span>Delete</span>
+        </span>
+      </button>
+    </div>
+  )
+}
+
 interface ExportGridCardProps {
   ex: ExportedVideoItem
   cardIndex?: number
   thumb: string | undefined
+  enableHoverVideo: boolean
   onPreview: (ex: ExportedVideoItem) => void
   onOpenFolder: (folder: string) => void
   onDelete: (ex: ExportedVideoItem) => void
@@ -86,13 +382,25 @@ const ExportGridCard = memo(function ExportGridCard({
   ex,
   cardIndex = 0,
   thumb,
+  enableHoverVideo,
   onPreview,
   onOpenFolder,
   onDelete,
   onContextMenu,
 }: ExportGridCardProps) {
+  const [hovered, setHovered] = useState(false)
+
+  useEffect(() => {
+    if (!hovered) return
+    const onScrollReset = () => setHovered(false)
+    window.addEventListener('recstudio-library-scroll', onScrollReset)
+    return () => window.removeEventListener('recstudio-library-scroll', onScrollReset)
+  }, [hovered])
+
   return (
     <div
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
       onContextMenu={(e) => onContextMenu(e, ex)}
       style={{ animationDelay: `${Math.min(cardIndex, 10) * 24}ms` }}
       className="animate-card-enter group/card rounded-[12px] bg-[#171920] border border-white/[0.06] hover:border-[var(--accent-border)] hover:-translate-y-0.5 p-2 flex flex-col gap-1.5 transition-all duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]"
@@ -101,20 +409,15 @@ const ExportGridCard = memo(function ExportGridCard({
         onClick={() => onPreview(ex)}
         className="theme-media-dark aspect-video rounded-[8px] overflow-hidden bg-[#0B0C0F] border border-white/[0.06] relative cursor-pointer transition-colors duration-150"
       >
-        {thumb ? (
-          <img
-            src={thumb}
-            alt={ex.name}
-            loading="lazy"
-            decoding="async"
-            className="w-full h-full object-cover group-hover/card:scale-[1.03] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
-          />
-        ) : (
-          <div className="w-full h-full flex items-center justify-center text-[#8E929B]/40">
-            <Film className="w-7 h-7" strokeWidth={1.3} />
-          </div>
-        )}
-        <div className="absolute inset-0 bg-black/0 group-hover/card:bg-black/25 flex items-center justify-center transition-colors duration-150">
+        <HoverVideoThumb
+          videoUrl={ex.videoUrl}
+          thumb={thumb}
+          alt={ex.name}
+          enableHoverVideo={enableHoverVideo}
+          hovered={hovered}
+          imgClassName="w-full h-full object-cover group-hover/card:scale-[1.03] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+        />
+        <div className="absolute inset-0 bg-black/0 group-hover/card:bg-black/25 flex items-center justify-center transition-colors duration-150 pointer-events-none">
           <div
             className="w-8 h-8 rounded-full border border-white/25 flex items-center justify-center opacity-0 scale-90 group-hover/card:opacity-100 group-hover/card:scale-100 transition-all duration-150 shadow-lg"
             style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
@@ -167,6 +470,7 @@ interface ProjectGridCardProps {
   title: string
   hideDateSubline?: boolean
   thumb: string | undefined
+  enableHoverVideo: boolean
   selectMode: boolean
   isSelected: boolean
   menuOpen: boolean
@@ -178,6 +482,7 @@ interface ProjectGridCardProps {
   flipMenuUp?: boolean
   onCardClick: (item: RecordingLibraryItem) => void
   onOpenEditor: (videoPath: string, eventsPath: string) => void
+  onQuickExport?: (videoPath: string, eventsPath: string) => void
   onToggleMenu: (id: string) => void
   onCloseMenu: () => void
   onToggleMoveMenu: (id: string) => void
@@ -197,6 +502,7 @@ const ProjectGridCard = memo(function ProjectGridCard({
   title,
   hideDateSubline = false,
   thumb,
+  enableHoverVideo,
   selectMode,
   isSelected,
   menuOpen,
@@ -208,6 +514,7 @@ const ProjectGridCard = memo(function ProjectGridCard({
   flipMenuUp,
   onCardClick,
   onOpenEditor,
+  onQuickExport,
   onToggleMenu,
   onCloseMenu,
   onToggleMoveMenu,
@@ -220,13 +527,28 @@ const ProjectGridCard = memo(function ProjectGridCard({
   onDeleteOne,
   onContextMenu,
 }: ProjectGridCardProps) {
+  const [hovered, setHovered] = useState(false)
+
+  useEffect(() => {
+    if (!hovered) return
+    const onScrollReset = () => setHovered(false)
+    window.addEventListener('recstudio-library-scroll', onScrollReset)
+    return () => window.removeEventListener('recstudio-library-scroll', onScrollReset)
+  }, [hovered])
+
   return (
     <div
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
       onContextMenu={(e) => onContextMenu(e, item, title)}
       style={{ animationDelay: `${Math.min(cardIndex, 10) * 24}ms` }}
-      className={`animate-card-enter group/card rounded-[12px] bg-[#171920] border p-2 flex flex-col gap-1.5 relative transition-all duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+      className={`library-grid-card animate-card-enter group/card rounded-[12px] bg-[#171920] border p-2 flex flex-col gap-1.5 relative transition-all duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        menuOpen ? 'z-30 ' : ''
+      }${
         isSelected
           ? 'border-[var(--accent)] ring-1 ring-[var(--accent-border)]'
+          : menuOpen
+          ? 'border-[var(--accent-border)]'
           : 'border-white/[0.06] hover:border-[var(--accent-border)] hover:-translate-y-0.5'
       }`}
     >
@@ -235,22 +557,17 @@ const ProjectGridCard = memo(function ProjectGridCard({
         onClick={() => onCardClick(item)}
         className="theme-media-dark aspect-video rounded-[8px] overflow-hidden bg-[#0B0C0F] border border-white/[0.06] relative cursor-pointer"
       >
-        {thumb ? (
-          <img
-            src={thumb}
-            alt={title}
-            loading="lazy"
-            decoding="async"
-            className="w-full h-full object-cover group-hover/card:scale-[1.03] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
-          />
-        ) : (
-          <div className="w-full h-full bg-[#0B0C0F] flex items-center justify-center text-[#8E929B]/40">
-            <Film className="w-7 h-7" strokeWidth={1.3} />
-          </div>
-        )}
+        <HoverVideoThumb
+          videoUrl={item.videoUrl}
+          thumb={thumb}
+          alt={title}
+          enableHoverVideo={enableHoverVideo}
+          hovered={hovered && !selectMode}
+          imgClassName="w-full h-full object-cover group-hover/card:scale-[1.03] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+        />
 
         {!selectMode && (
-          <div className="absolute inset-0 bg-black/0 group-hover/card:bg-black/25 flex items-center justify-center transition-colors duration-150 pointer-events-none">
+          <div className="absolute inset-0 bg-black/0 group-hover/card:bg-black/20 flex items-center justify-center transition-colors duration-150 pointer-events-none">
             <div
               className="w-8 h-8 rounded-full border border-white/25 flex items-center justify-center opacity-0 scale-90 group-hover/card:opacity-100 group-hover/card:scale-100 transition-all duration-150 shadow-lg"
               style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
@@ -265,10 +582,9 @@ const ProjectGridCard = memo(function ProjectGridCard({
           <div
             className={`absolute top-2 left-2 w-4 h-4 rounded-[5px] border flex items-center justify-center transition-colors ${
               isSelected
-                ? 'bg-[var(--accent)] border-[var(--accent)]'
+                ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)]'
                 : 'bg-black/70 border-white/35 text-transparent'
             }`}
-            style={isSelected ? { color: 'var(--accent-fg)' } : undefined}
           >
             <Check className="w-3 h-3" strokeWidth={2.75} />
           </div>
@@ -375,92 +691,264 @@ const ProjectGridCard = memo(function ProjectGridCard({
           </button>
 
           {menuOpen && (
-            <div
-              className={`mac-menu animate-popover-enter absolute right-0 w-44 z-40 ${
-                flipMenuUp ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
-              }`}
-            >
-              <button
-                onClick={() => {
-                  onCloseMenu()
-                  onOpenEditor(item.videoPath, item.eventsPath)
-                }}
-                className="mac-menu-item"
-              >
-                <span className="flex items-center gap-2">
-                  <Play className="w-3.5 h-3.5 text-[#D4D4D8]" />
-                  <span>Open in Editor</span>
-                </span>
-              </button>
+            <ProjectActionsMenu
+              item={item}
+              title={title}
+              folders={folders}
+              moveMenuOpen={moveMenuOpen}
+              flipMenuUp={flipMenuUp}
+              onCloseMenu={onCloseMenu}
+              onOpenEditor={onOpenEditor}
+              onQuickExport={onQuickExport}
+              onStartRename={onStartRename}
+              onToggleMoveMenu={onToggleMoveMenu}
+              onMoveToFolder={onMoveToFolder}
+              onOpenFolder={onOpenFolder}
+              onDeleteOne={onDeleteOne}
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  )
+})
 
-              <button
-                onClick={() => onStartRename(item.id, title)}
-                className="mac-menu-item"
-              >
-                <span className="flex items-center gap-2">
-                  <Pencil className="w-3.5 h-3.5 text-[#98989D]" />
-                  <span>Rename</span>
-                </span>
-              </button>
+interface ProjectListRowProps {
+  item: RecordingLibraryItem
+  rowIndex?: number
+  title: string
+  thumb: string | undefined
+  enableHoverVideo: boolean
+  selectMode: boolean
+  isSelected: boolean
+  menuOpen: boolean
+  moveMenuOpen: boolean
+  isRenaming: boolean
+  renameDraft: string
+  folderName: string | undefined
+  folders: LibraryFolder[]
+  flipMenuUp?: boolean
+  onCardClick: (item: RecordingLibraryItem) => void
+  onOpenEditor: (videoPath: string, eventsPath: string) => void
+  onQuickExport?: (videoPath: string, eventsPath: string) => void
+  onToggleMenu: (id: string) => void
+  onCloseMenu: () => void
+  onToggleMoveMenu: (id: string) => void
+  onMoveToFolder: (id: string, folderId: string | null) => void
+  onStartRename: (id: string, currentTitle: string) => void
+  onRenameDraftChange: (val: string) => void
+  onCommitRename: (id: string) => void
+  onCancelRename: () => void
+  onOpenFolder: (folder: string) => void
+  onDeleteOne: (item: RecordingLibraryItem) => void
+  onContextMenu: (e: React.MouseEvent, item: RecordingLibraryItem, title: string) => void
+}
 
-              <div className="relative" data-bulk-move="true">
-                <button
-                  onClick={() => onToggleMoveMenu(item.id)}
-                  className="mac-menu-item"
-                >
-                  <span className="flex items-center gap-2">
-                    <Folder className="w-3.5 h-3.5 text-[#98989D]" />
-                    <span>Move to Folder</span>
-                  </span>
-                  <ChevronDown className="w-3 h-3 text-[#98989D] -rotate-90" />
-                </button>
+const ProjectListRow = memo(function ProjectListRow({
+  item,
+  rowIndex = 0,
+  title,
+  thumb,
+  enableHoverVideo,
+  selectMode,
+  isSelected,
+  menuOpen,
+  moveMenuOpen,
+  isRenaming,
+  renameDraft,
+  folderName,
+  folders,
+  flipMenuUp,
+  onCardClick,
+  onOpenEditor,
+  onQuickExport,
+  onToggleMenu,
+  onCloseMenu,
+  onToggleMoveMenu,
+  onMoveToFolder,
+  onStartRename,
+  onRenameDraftChange,
+  onCommitRename,
+  onCancelRename,
+  onOpenFolder,
+  onDeleteOne,
+  onContextMenu,
+}: ProjectListRowProps) {
+  const [hovered, setHovered] = useState(false)
+  const resTag = formatResolutionTag(item.screenWidth, item.screenHeight)
 
-                {moveMenuOpen && (
-                  <div className="mt-1 ml-2 pl-2 border-l border-white/10 space-y-0.5 max-h-32 overflow-y-auto">
-                    <button
-                      onClick={() => onMoveToFolder(item.id, null)}
-                      className="mac-menu-item text-[12px]"
-                    >
-                      None (All)
-                    </button>
-                    {folders.map((f) => (
-                      <button
-                        key={f.id}
-                        onClick={() => onMoveToFolder(item.id, f.id)}
-                        className="mac-menu-item text-[12px] truncate"
-                      >
-                        <span className="truncate">{f.name}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
+  useEffect(() => {
+    if (!hovered) return
+    const onScrollReset = () => setHovered(false)
+    window.addEventListener('recstudio-library-scroll', onScrollReset)
+    return () => window.removeEventListener('recstudio-library-scroll', onScrollReset)
+  }, [hovered])
 
-              <button
-                onClick={() => {
-                  onCloseMenu()
-                  onOpenFolder(item.folder)
-                }}
-                className="mac-menu-item"
-              >
-                <span className="flex items-center gap-2">
-                  <FolderPlus className="w-3.5 h-3.5 text-[#98989D]" />
-                  <span>Show in Explorer</span>
-                </span>
-              </button>
+  return (
+    <div
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onClick={() => onCardClick(item)}
+      onContextMenu={(e) => onContextMenu(e, item, title)}
+      style={{ animationDelay: `${Math.min(rowIndex, 10) * 18}ms` }}
+      className={`animate-card-enter group/row library-vault-row relative grid grid-cols-[minmax(220px,1fr)_148px_88px_88px_164px] items-center gap-3 px-4 py-2.5 cursor-pointer ${
+        isSelected ? 'is-selected' : ''
+      }`}
+    >
+      {/* Left Dynamic Accent hover / selected indicator bar */}
+      <span
+        className={`pointer-events-none absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-[var(--accent)] transition-opacity duration-150 ${
+          isSelected ? 'opacity-100' : 'opacity-0 group-hover/row:opacity-100'
+        }`}
+      />
 
-              <div className="my-1 border-t border-white/[0.08]" />
+      {/* RECORDING column: optional checkbox + mini 16:9 thumb + title */}
+      <div className="flex items-center gap-3 min-w-0">
+        {selectMode && (
+          <div
+            className={`w-4 h-4 rounded-[5px] border flex items-center justify-center shrink-0 transition-colors ${
+              isSelected
+                ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)]'
+                : 'bg-black/40 border-white/30 text-transparent'
+            }`}
+          >
+            <Check className="w-3 h-3" strokeWidth={2.75} />
+          </div>
+        )}
 
-              <button
-                onClick={() => onDeleteOne(item)}
-                className="mac-menu-item mac-menu-item-danger"
-              >
-                <span className="flex items-center gap-2">
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Delete</span>
-                </span>
-              </button>
+        <div className="theme-media-dark w-[78px] aspect-video rounded-[6px] overflow-hidden bg-[#0B0C0F] border border-white/[0.08] relative shrink-0">
+          <HoverVideoThumb
+            videoUrl={item.videoUrl}
+            thumb={thumb}
+            alt={title}
+            enableHoverVideo={enableHoverVideo}
+            hovered={hovered && !selectMode}
+            fallbackIconSize="sm"
+          />
+        </div>
+
+        <div className="min-w-0 flex-1" onClick={(e) => isRenaming && e.stopPropagation()}>
+          {isRenaming ? (
+            <input
+              autoFocus
+              type="text"
+              value={renameDraft}
+              maxLength={48}
+              onChange={(e) => onRenameDraftChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  ;(e.currentTarget as HTMLInputElement).dataset.handled = '1'
+                  onCommitRename(item.id)
+                } else if (e.key === 'Escape') {
+                  e.preventDefault()
+                  ;(e.currentTarget as HTMLInputElement).dataset.handled = '1'
+                  onCancelRename()
+                }
+              }}
+              onBlur={(e) => {
+                if ((e.currentTarget as HTMLInputElement).dataset.handled === '1') return
+                onCommitRename(item.id)
+              }}
+              className="mac-input w-full max-w-[260px] px-2 text-[13px] font-medium"
+            />
+          ) : (
+            <div className="text-[13px] font-medium text-[#F4F4F5] truncate leading-tight" title={title}>
+              {title}
             </div>
+          )}
+          <div className="flex items-center gap-1.5 mt-0.5 text-[11px] font-mono text-[#8E929B] truncate">
+            {folderName && <span className="truncate max-w-[120px]">{folderName}</span>}
+            {folderName && <span>·</span>}
+            <span>{formatShortDate(item.createdAtMs)}</span>
+          </div>
+        </div>
+      </div>
+
+      {/* TAGS column */}
+      <div className="flex items-center gap-1.5 min-w-0">
+        <span className="library-tag-cam px-1.5 py-0.5 rounded-[5px] text-[10.5px] font-medium whitespace-nowrap">
+          {item.hasWebcam ? 'Cam' : 'Screen'}
+        </span>
+        {resTag && (
+          <span className="library-tag-res px-1.5 py-0.5 rounded-[5px] text-[10.5px] font-mono tabular-nums whitespace-nowrap">
+            {resTag}
+          </span>
+        )}
+      </div>
+
+      {/* DURATION column */}
+      <div className="text-[12px] font-mono tabular-nums text-[#D4D4D8]">
+        {formatCompactDuration(item.durationMs)}
+      </div>
+
+      {/* SIZE column */}
+      <div className="text-[12px] font-mono tabular-nums text-[#8E929B]">
+        {formatBytes(item.sizeBytes)}
+      </div>
+
+      {/* ACTIONS column */}
+      <div
+        className="flex items-center justify-end gap-1.5"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={(e) => {
+            e.currentTarget.blur()
+            onOpenEditor(item.videoPath, item.eventsPath)
+          }}
+          className="library-row-edit-btn btn-studio-secondary h-[26px] px-2.5 text-[11.5px] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
+        >
+          Edit
+        </button>
+
+        {onQuickExport && (
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => {
+              e.currentTarget.blur()
+              onQuickExport(item.videoPath, item.eventsPath)
+            }}
+            className="btn-studio-secondary h-[26px] px-2.5 text-[11.5px] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
+          >
+            Export
+          </button>
+        )}
+
+        <div className="relative" data-card-menu="true">
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => {
+              e.stopPropagation()
+              e.currentTarget.blur()
+              onToggleMenu(item.id)
+            }}
+            title="Project actions"
+            className="mac-toolbar-btn w-[26px] h-[26px] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
+          >
+            <MoreHorizontal className="w-3.5 h-3.5" />
+          </button>
+
+          {menuOpen && (
+            <ProjectActionsMenu
+              item={item}
+              title={title}
+              folders={folders}
+              moveMenuOpen={moveMenuOpen}
+              flipMenuUp={flipMenuUp}
+              onCloseMenu={onCloseMenu}
+              onOpenEditor={onOpenEditor}
+              onQuickExport={onQuickExport}
+              onStartRename={onStartRename}
+              onToggleMoveMenu={onToggleMoveMenu}
+              onMoveToFolder={onMoveToFolder}
+              onOpenFolder={onOpenFolder}
+              onDeleteOne={onDeleteOne}
+            />
           )}
         </div>
       </div>
@@ -470,10 +958,33 @@ const ProjectGridCard = memo(function ProjectGridCard({
 
 export default function LibraryView({
   sidebarOpen = true,
+  performanceMode = 'normal',
   onOpenEditor,
+  onQuickExport,
   onRecordNew,
   onOpenSettings,
 }: LibraryViewProps) {
+  const isAdvancedMode = performanceMode === 'advanced'
+  const [viewMode, setViewMode] = useState<LibraryViewMode>(() => {
+    try {
+      const saved = localStorage.getItem(LIBRARY_VIEW_MODE_KEY)
+      if (saved === 'grid' || saved === 'list') return saved
+    } catch {
+      // ignore
+    }
+    return 'list'
+  })
+  const [heroThumbHovered, setHeroThumbHovered] = useState(false)
+
+  const handleChangeViewMode = useCallback((next: LibraryViewMode) => {
+    setViewMode(next)
+    try {
+      localStorage.setItem(LIBRARY_VIEW_MODE_KEY, next)
+    } catch {
+      // ignore
+    }
+  }, [])
+
   const [section, setSection] = useState<SidebarSection>('home')
   const [activeFolderId, setActiveFolderId] = useState<string | null>(null)
 
@@ -536,10 +1047,8 @@ export default function LibraryView({
   }, [])
 
   useEffect(() => {
-    isMountedRef.current = true
+    const el = previewVideoRef.current
     return () => {
-      isMountedRef.current = false
-      const el = previewVideoRef.current
       if (el) {
         try {
           el.pause()
@@ -549,6 +1058,13 @@ export default function LibraryView({
           // ignore
         }
       }
+    }
+  }, [previewExport])
+
+  useEffect(() => {
+    isMountedRef.current = true
+    return () => {
+      isMountedRef.current = false
     }
   }, [])
 
@@ -711,6 +1227,11 @@ export default function LibraryView({
     sortKey,
     sortAsc,
   ])
+
+  const heroProjectId = filteredProjects[0]?.id ?? null
+  useEffect(() => {
+    setHeroThumbHovered(false)
+  }, [section, activeFolderId, searchQuery, dateFilter, selectMode, viewMode, heroProjectId])
 
   const filteredExports = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
@@ -1163,10 +1684,7 @@ export default function LibraryView({
       )}
 
       {/* ── Detached Floating Bento Main Gallery Island ─────────────────────────── */}
-      <main
-        onScroll={() => setContextMenu(null)}
-        className="bento-island rounded-[14px] flex-1 min-w-0 flex flex-col overflow-hidden relative"
-      >
+      <main className="library-main-island bento-island rounded-[14px] flex-1 min-w-0 flex flex-col overflow-hidden relative">
         {/* Calm Library Header & Consolidated Action Strip */}
         <div className="px-5 py-3 border-b border-white/[0.07] flex items-center justify-between gap-3 flex-wrap shrink-0">
           <div className="flex items-baseline gap-2 min-w-0">
@@ -1322,16 +1840,65 @@ export default function LibraryView({
             </div>
 
             {section !== 'exports' && (
+              <div
+                role="tablist"
+                aria-label="Library View Mode"
+                className="apple-segmented h-[28px] inline-flex items-center gap-0.5"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={viewMode === 'grid'}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={(e) => {
+                    e.currentTarget.blur()
+                    handleChangeViewMode('grid')
+                  }}
+                  title="Grid View"
+                  className={`h-[22px] px-2 rounded-[6px] flex items-center gap-1 text-[11.5px] font-medium transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
+                    viewMode === 'grid'
+                      ? 'bg-[var(--accent)] text-[var(--accent-fg)] font-semibold shadow-sm'
+                      : 'text-[#8E929B] hover:text-white'
+                  }`}
+                >
+                  <LayoutGrid className="w-3 h-3" strokeWidth={1.8} />
+                  <span>Grid</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={viewMode === 'list'}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={(e) => {
+                    e.currentTarget.blur()
+                    handleChangeViewMode('list')
+                  }}
+                  title="List View"
+                  className={`h-[22px] px-2 rounded-[6px] flex items-center gap-1 text-[11.5px] font-medium transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
+                    viewMode === 'list'
+                      ? 'bg-[var(--accent)] text-[var(--accent-fg)] font-semibold shadow-sm'
+                      : 'text-[#8E929B] hover:text-white'
+                  }`}
+                >
+                  <ListIcon className="w-3 h-3" strokeWidth={1.8} />
+                  <span>List</span>
+                </button>
+              </div>
+            )}
+
+            {section !== 'exports' && (
               <button
                 type="button"
-                onClick={() => {
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.currentTarget.blur()
                   setSelectMode((v) => !v)
                   setSelectedIds(new Set())
                   setBulkMoveOpen(false)
                 }}
-                className={`h-[28px] px-2.5 rounded-[8px] text-[12px] font-medium border transition-colors ${
+                className={`h-[28px] px-2.5 rounded-[8px] text-[12px] font-medium border transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)] ${
                   selectMode
-                    ? 'keep-ink-text bg-white border-white text-[#090A0C] font-semibold'
+                    ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)] font-semibold'
                     : 'btn-studio-secondary'
                 }`}
               >
@@ -1342,7 +1909,15 @@ export default function LibraryView({
         </div>
 
         {/* Scrollable Gallery Area */}
-        <div className="flex-1 overflow-y-auto p-5">
+        <div
+          onScroll={() => {
+            setContextMenu((prev) => (prev ? null : prev))
+            setOpenMenuId((prev) => (prev ? null : prev))
+            setHeroThumbHovered((prev) => (prev ? false : prev))
+            window.dispatchEvent(new CustomEvent('recstudio-library-scroll'))
+          }}
+          className="flex-1 overflow-y-auto p-5"
+        >
           {section === 'exports' && (
             <div className="text-[11.5px] text-[#8B8E98] truncate mb-3.5">
               Saved in <span className="font-mono text-[#F4F4F6]/75">{exportsFolderPath}</span>
@@ -1365,6 +1940,7 @@ export default function LibraryView({
                     cardIndex={idx}
                     ex={ex}
                     thumb={thumbMap[ex.id] ?? ex.thumbnailUrl}
+                    enableHoverVideo={isAdvancedMode}
                     onPreview={setPreviewExport}
                     onOpenFolder={handleOpenFolder}
                     onDelete={handleDeleteExport}
@@ -1377,9 +1953,9 @@ export default function LibraryView({
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {Array.from({ length: 6 }).map((_, i) => (
                 <div key={i} className="rounded-[12px] bg-[#15171B] border border-white/[0.06] p-2 space-y-2 animate-pulse">
-                  <div className="aspect-video rounded-[8px] bg-[#181A1F]" />
-                  <div className="h-3 w-36 bg-[#181A1F] rounded" />
-                  <div className="h-2.5 w-24 bg-[#181A1F] rounded" />
+                  <div className="aspect-video rounded-[8px] bg-white/[0.06]" />
+                  <div className="h-3 w-36 bg-white/[0.06] rounded" />
+                  <div className="h-2.5 w-24 bg-white/[0.06] rounded" />
                 </div>
               ))}
             </div>
@@ -1389,60 +1965,305 @@ export default function LibraryView({
                 {searchQuery ? 'No projects match your search' : 'No recordings here yet'}
               </p>
               <p className="text-[11.5px] text-[#8B8E98] mt-1">
-                Switch to <span className="text-white font-medium">Capture</span> or{' '}
+                Click <span className="text-white font-medium">New Recording</span> or{' '}
                 <span className="text-[#F4F4F5]">Import</span> an existing video to begin.
               </p>
             </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pb-16">
-              {filteredProjects.map((item, idx) => {
-                const title = friendlyTitles[item.id] ?? item.name
-                const isAutoFormatted =
-                  !metaMap[item.id]?.title?.trim() &&
-                  Boolean(
-                    formatAutoRecordingTitle((item.displayTitle || item.name || '').trim()) ||
-                      formatAutoRecordingTitle(item.name)
-                  )
-                const thumb = thumbMap[item.id] ?? item.thumbnailUrl
-                const isSelected = selectedIds.has(item.id)
-                const menuOpen = openMenuId === item.id
-                const folderObj = folders.find((f) => f.id === metaMap[item.id]?.folderId)
+          ) : (() => {
+            const showHero =
+              section === 'home' &&
+              !searchQuery.trim() &&
+              dateFilter === 'all' &&
+              !selectMode &&
+              filteredProjects.length > 0
+            const heroItem = showHero ? filteredProjects[0] : null
+            const vaultProjects = showHero ? filteredProjects.slice(1) : filteredProjects
+            const heroTitle = heroItem ? friendlyTitles[heroItem.id] ?? heroItem.name : ''
+            const heroThumb = heroItem ? thumbMap[heroItem.id] ?? heroItem.thumbnailUrl : undefined
+            const heroResTag = heroItem
+              ? formatResolutionTag(heroItem.screenWidth, heroItem.screenHeight)
+              : null
+            const heroFolderObj = heroItem
+              ? folders.find((f) => f.id === metaMap[heroItem.id]?.folderId)
+              : undefined
 
-                return (
-                  <ProjectGridCard
-                    key={item.id}
-                    cardIndex={idx}
-                    item={item}
-                    title={title}
-                    hideDateSubline={isAutoFormatted}
-                    thumb={thumb}
-                    selectMode={selectMode}
-                    isSelected={isSelected}
-                    menuOpen={menuOpen}
-                    moveMenuOpen={moveMenuCardId === item.id}
-                    isRenaming={renamingId === item.id}
-                    renameDraft={renamingId === item.id ? renameDraft : ''}
-                    folderName={folderObj?.name}
-                    folders={folders}
-                    flipMenuUp={filteredProjects.length > 3 && idx >= filteredProjects.length - 3}
-                    onCardClick={handleProjectCardClick}
-                    onOpenEditor={onOpenEditor}
-                    onToggleMenu={handleToggleCardMenu}
-                    onCloseMenu={handleCloseCardMenu}
-                    onToggleMoveMenu={handleToggleMoveMenu}
-                    onMoveToFolder={handleMoveToFolder}
-                    onStartRename={handleStartRename}
-                    onRenameDraftChange={setRenameDraft}
-                    onCommitRename={handleCommitRename}
-                    onCancelRename={handleCancelRename}
-                    onOpenFolder={handleOpenFolder}
-                    onDeleteOne={handleDeleteOne}
-                    onContextMenu={handleProjectContextMenu}
-                  />
-                )
-              })}
-            </div>
-          )}
+            return (
+              <div className="space-y-5 pb-16">
+                {/* Hero Spotlight Card (Most Recent Recording) */}
+                {heroItem && (
+                  <section
+                    onContextMenu={(e) => handleProjectContextMenu(e, heroItem, heroTitle)}
+                    className="library-hero-card p-3.5 flex flex-col md:flex-row items-stretch gap-5 relative"
+                  >
+                    <div
+                      onMouseEnter={() => setHeroThumbHovered(true)}
+                      onMouseLeave={() => setHeroThumbHovered(false)}
+                      onClick={() => onOpenEditor(heroItem.videoPath, heroItem.eventsPath)}
+                      className="theme-media-dark group/hero w-full md:w-[310px] lg:w-[340px] aspect-video rounded-[10px] overflow-hidden bg-[#0B0C0F] border border-white/[0.08] relative cursor-pointer shrink-0"
+                    >
+                      <HoverVideoThumb
+                        videoUrl={heroItem.videoUrl}
+                        thumb={heroThumb}
+                        alt={heroTitle}
+                        enableHoverVideo={isAdvancedMode}
+                        hovered={heroThumbHovered}
+                        imgClassName="w-full h-full object-cover group-hover/hero:scale-[1.02] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                      />
+
+                      <div className="absolute inset-0 bg-black/0 group-hover/hero:bg-black/20 flex items-center justify-center transition-colors duration-150 pointer-events-none">
+                        <div className="w-10 h-10 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] border border-white/25 flex items-center justify-center opacity-0 scale-90 group-hover/hero:opacity-100 group-hover/hero:scale-100 transition-all duration-150 shadow-lg">
+                          <Play className="w-4 h-4 fill-current translate-x-0.5" />
+                        </div>
+                      </div>
+
+                      <span className="thumb-badge keep-white-text absolute top-2 left-2 px-2 py-0.5 rounded-[6px] bg-[#08090B]/80 border border-white/10 text-[10.5px] font-medium text-[#F4F4F6]">
+                        {heroItem.hasWebcam ? 'Desktop + Cam' : 'Screen'}
+                      </span>
+
+                      <span className="thumb-badge keep-white-text absolute bottom-2 right-2 px-1.5 py-0.5 rounded-[5px] bg-[#08090B]/85 border border-white/10 text-[11px] font-mono font-medium tabular-nums text-[#F4F4F6]">
+                        {formatCompactDuration(heroItem.durationMs)}
+                      </span>
+                    </div>
+
+                    <div className="flex-1 min-w-0 flex flex-col justify-between py-0.5 gap-3">
+                      <div className="space-y-2 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="library-tag-cam inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10.5px] font-mono font-semibold uppercase tracking-[0.06em]">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
+                            <span>Latest Recording</span>
+                          </span>
+                          {heroFolderObj && (
+                            <span className="library-tag-res px-2 py-0.5 rounded-full text-[10.5px] font-medium truncate max-w-[140px]">
+                              {heroFolderObj.name}
+                            </span>
+                          )}
+                        </div>
+
+                        {renamingId === heroItem.id ? (
+                          <input
+                            autoFocus
+                            type="text"
+                            value={renameDraft}
+                            maxLength={48}
+                            onChange={(e) => setRenameDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault()
+                                ;(e.currentTarget as HTMLInputElement).dataset.handled = '1'
+                                handleCommitRename(heroItem.id)
+                              } else if (e.key === 'Escape') {
+                                e.preventDefault()
+                                ;(e.currentTarget as HTMLInputElement).dataset.handled = '1'
+                                handleCancelRename()
+                              }
+                            }}
+                            onBlur={(e) => {
+                              if ((e.currentTarget as HTMLInputElement).dataset.handled === '1') return
+                              handleCommitRename(heroItem.id)
+                            }}
+                            className="mac-input w-full max-w-[340px] px-2.5 text-[16px] font-semibold"
+                          />
+                        ) : (
+                          <h2
+                            onClick={() => onOpenEditor(heroItem.videoPath, heroItem.eventsPath)}
+                            className="text-[18px] font-semibold tracking-tight text-white truncate cursor-pointer hover:text-[var(--accent-text)] transition-colors"
+                            title={heroTitle}
+                          >
+                            {heroTitle}
+                          </h2>
+                        )}
+
+                        <div className="flex items-center gap-2 text-[12px] font-mono tabular-nums text-[#8E929B] flex-wrap">
+                          <span>{formatCompactDuration(heroItem.durationMs)}</span>
+                          <span>·</span>
+                          <span>{formatBytes(heroItem.sizeBytes)}</span>
+                          <span>·</span>
+                          <span>{heroItem.hasWebcam ? 'Desktop + Cam' : 'Screen'}</span>
+                          {heroResTag && (
+                            <>
+                              <span>·</span>
+                              <span>{heroResTag}</span>
+                            </>
+                          )}
+                          <span>·</span>
+                          <span>{formatShortDate(heroItem.createdAtMs)}</span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={(e) => {
+                            e.currentTarget.blur()
+                            onOpenEditor(heroItem.videoPath, heroItem.eventsPath)
+                          }}
+                          className="btn-studio-primary h-[32px] px-3.5 text-[12.5px] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
+                        >
+                          <Play className="w-3.5 h-3.5 fill-current" />
+                          <span>Open in Studio</span>
+                        </button>
+
+                        {onQuickExport && (
+                          <button
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={(e) => {
+                              e.currentTarget.blur()
+                              onQuickExport(heroItem.videoPath, heroItem.eventsPath)
+                            }}
+                            className="btn-studio-secondary h-[32px] px-3 text-[12.5px] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Quick Export</span>
+                          </button>
+                        )}
+
+                        <div className="relative" data-card-menu="true">
+                          <button
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              e.currentTarget.blur()
+                              handleToggleCardMenu(heroItem.id)
+                            }}
+                            title="More actions"
+                            className="btn-studio-secondary h-[32px] w-[32px] p-0 justify-center focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
+                          >
+                            <MoreHorizontal className="w-4 h-4" />
+                          </button>
+
+                          {openMenuId === heroItem.id && (
+                            <ProjectActionsMenu
+                              item={heroItem}
+                              title={heroTitle}
+                              folders={folders}
+                              moveMenuOpen={moveMenuCardId === heroItem.id}
+                              onCloseMenu={handleCloseCardMenu}
+                              onOpenEditor={onOpenEditor}
+                              onQuickExport={onQuickExport}
+                              onStartRename={handleStartRename}
+                              onToggleMoveMenu={handleToggleMoveMenu}
+                              onMoveToFolder={handleMoveToFolder}
+                              onOpenFolder={handleOpenFolder}
+                              onDeleteOne={handleDeleteOne}
+                            />
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+                )}
+
+                {/* Pro Studio Vault — List View (Default) or Grid View */}
+                {vaultProjects.length > 0 && (
+                  viewMode === 'list' ? (
+                    <div className="library-vault-table overflow-visible">
+                      <div className="grid grid-cols-[minmax(220px,1fr)_148px_88px_88px_164px] items-center gap-3 px-4 py-2 border-b border-white/[0.07] text-[10.5px] font-mono font-semibold uppercase tracking-[0.06em] text-[#8E929B]">
+                        <span>Recording</span>
+                        <span>Tags</span>
+                        <span>Duration</span>
+                        <span>Size</span>
+                        <span className="text-right">Actions</span>
+                      </div>
+
+                      <div className="divide-y divide-white/[0.05]">
+                        {vaultProjects.map((item, idx) => {
+                          const title = friendlyTitles[item.id] ?? item.name
+                          const thumb = thumbMap[item.id] ?? item.thumbnailUrl
+                          const folderObj = folders.find((f) => f.id === metaMap[item.id]?.folderId)
+
+                          return (
+                            <ProjectListRow
+                              key={item.id}
+                              rowIndex={idx}
+                              item={item}
+                              title={title}
+                              thumb={thumb}
+                              enableHoverVideo={isAdvancedMode}
+                              selectMode={selectMode}
+                              isSelected={selectedIds.has(item.id)}
+                              menuOpen={openMenuId === item.id}
+                              moveMenuOpen={moveMenuCardId === item.id}
+                              isRenaming={renamingId === item.id}
+                              renameDraft={renamingId === item.id ? renameDraft : ''}
+                              folderName={folderObj?.name}
+                              folders={folders}
+                              flipMenuUp={vaultProjects.length > 3 && idx >= vaultProjects.length - 2}
+                              onCardClick={handleProjectCardClick}
+                              onOpenEditor={onOpenEditor}
+                              onQuickExport={onQuickExport}
+                              onToggleMenu={handleToggleCardMenu}
+                              onCloseMenu={handleCloseCardMenu}
+                              onToggleMoveMenu={handleToggleMoveMenu}
+                              onMoveToFolder={handleMoveToFolder}
+                              onStartRename={handleStartRename}
+                              onRenameDraftChange={setRenameDraft}
+                              onCommitRename={handleCommitRename}
+                              onCancelRename={handleCancelRename}
+                              onOpenFolder={handleOpenFolder}
+                              onDeleteOne={handleDeleteOne}
+                              onContextMenu={handleProjectContextMenu}
+                            />
+                          )
+                        })}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {vaultProjects.map((item, idx) => {
+                        const title = friendlyTitles[item.id] ?? item.name
+                        const isAutoFormatted =
+                          !metaMap[item.id]?.title?.trim() &&
+                          Boolean(
+                            formatAutoRecordingTitle((item.displayTitle || item.name || '').trim()) ||
+                              formatAutoRecordingTitle(item.name)
+                          )
+                        const thumb = thumbMap[item.id] ?? item.thumbnailUrl
+                        const folderObj = folders.find((f) => f.id === metaMap[item.id]?.folderId)
+
+                        return (
+                          <ProjectGridCard
+                            key={item.id}
+                            cardIndex={idx}
+                            item={item}
+                            title={title}
+                            hideDateSubline={isAutoFormatted}
+                            thumb={thumb}
+                            enableHoverVideo={isAdvancedMode}
+                            selectMode={selectMode}
+                            isSelected={selectedIds.has(item.id)}
+                            menuOpen={openMenuId === item.id}
+                            moveMenuOpen={moveMenuCardId === item.id}
+                            isRenaming={renamingId === item.id}
+                            renameDraft={renamingId === item.id ? renameDraft : ''}
+                            folderName={folderObj?.name}
+                            folders={folders}
+                            flipMenuUp={vaultProjects.length > 3 && idx >= vaultProjects.length - 3}
+                            onCardClick={handleProjectCardClick}
+                            onOpenEditor={onOpenEditor}
+                            onQuickExport={onQuickExport}
+                            onToggleMenu={handleToggleCardMenu}
+                            onCloseMenu={handleCloseCardMenu}
+                            onToggleMoveMenu={handleToggleMoveMenu}
+                            onMoveToFolder={handleMoveToFolder}
+                            onStartRename={handleStartRename}
+                            onRenameDraftChange={setRenameDraft}
+                            onCommitRename={handleCommitRename}
+                            onCancelRename={handleCancelRename}
+                            onOpenFolder={handleOpenFolder}
+                            onDeleteOne={handleDeleteOne}
+                            onContextMenu={handleProjectContextMenu}
+                          />
+                        )
+                      })}
+                    </div>
+                  )
+                )}
+              </div>
+            )
+          })()}
         </div>
 
         {/* ── Floating Multi-Select Bulk Action Bar ──────────────────────────── */}

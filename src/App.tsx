@@ -13,8 +13,7 @@ import {
   RotateCcw,
   X,
 } from 'lucide-react'
-import TitleBar, { MainWorkspaceView } from './components/TitleBar'
-import CaptureView from './components/CaptureView'
+import TitleBar from './components/TitleBar'
 import LibraryView from './components/LibraryView'
 import EditorView, { EditorCommandBridge } from './components/EditorView'
 import CommandPalette, { CommandAction } from './components/CommandPalette'
@@ -190,8 +189,8 @@ export default function App() {
   const [editorSession, setEditorSession] = useState<{
     videoPath: string
     eventsPath: string
+    autoOpenExport?: boolean
   } | null>(null)
-  const [activeMainTab, setActiveMainTab] = useState<MainWorkspaceView>('library')
   const [librarySidebarOpen, setLibrarySidebarOpen] = useState(true)
 
   const editorCommandsRef = useRef<EditorCommandBridge | null>(null)
@@ -219,15 +218,23 @@ export default function App() {
       .catch(() => {})
   }, [])
 
-  const openEditorForSession = useCallback((videoPath: string, eventsPath: string) => {
-    window.electronAPI?.setMode?.('editor')
-    setEditorSession((prev) => {
-      if (prev && prev.videoPath === videoPath && prev.eventsPath === eventsPath) {
-        return prev
-      }
-      return { videoPath, eventsPath }
-    })
-  }, [])
+  const openEditorForSession = useCallback(
+    (videoPath: string, eventsPath: string, autoOpenExport = false) => {
+      window.electronAPI?.setMode?.('editor')
+      setEditorSession((prev) => {
+        if (
+          prev &&
+          prev.videoPath === videoPath &&
+          prev.eventsPath === eventsPath &&
+          Boolean(prev.autoOpenExport) === Boolean(autoOpenExport)
+        ) {
+          return prev
+        }
+        return { videoPath, eventsPath, autoOpenExport }
+      })
+    },
+    []
+  )
 
   const handleBackToLibrary = useCallback(() => {
     window.electronAPI?.setMode?.('recorder')
@@ -398,8 +405,6 @@ export default function App() {
 
       {!editorSession && (
         <TitleBar
-          activeView={activeMainTab}
-          onChangeView={setActiveMainTab}
           sidebarOpen={librarySidebarOpen}
           onToggleSidebar={() => setLibrarySidebarOpen((v) => !v)}
           onOpenCommandPalette={() => setPaletteOpen(true)}
@@ -449,7 +454,7 @@ export default function App() {
                       ? 'bg-[#34D399]'
                       : updateBanner.phase === 'error'
                       ? 'bg-[#EF4444]'
-                      : 'bg-white/80'
+                      : 'bg-[var(--accent)]'
                   }`}
                 />
                 <div className="text-[13px] font-semibold text-white truncate">
@@ -542,7 +547,7 @@ export default function App() {
         onBack={editorSession ? handleBackToLibrary : undefined}
       >
         <div
-          key={editorSession ? `editor-${editorSession.videoPath}` : `workspace-${activeMainTab}`}
+          key={editorSession ? `editor-${editorSession.videoPath}` : 'workspace-library'}
           className="flex-1 flex flex-col min-h-0 animate-view-enter"
         >
           {editorSession ? (
@@ -555,28 +560,25 @@ export default function App() {
                 videoPath={editorSession.videoPath}
                 eventsPath={editorSession.eventsPath}
                 performanceMode={perfState.mode}
+                autoOpenExport={editorSession.autoOpenExport}
                 onBack={handleBackToLibrary}
                 onNewRecording={handleReturnToDock}
                 onOpenCommandPalette={() => setPaletteOpen(true)}
                 onOpenSettings={openSettingsModal}
                 onActiveMotionChange={setActiveEditorMotion}
-                onSwitchSession={openEditorForSession}
+                onSwitchSession={(v, e) => openEditorForSession(v, e, false)}
                 onRegisterCommands={(cmds) => {
                   editorCommandsRef.current = cmds
                 }}
               />
             </ErrorBoundary>
-          ) : activeMainTab === 'capture' ? (
-            <CaptureView
-              performanceMode={perfState.mode}
-              onRecordingSaved={openEditorForSession}
-              onLaunchFloatingDock={handleReturnToDock}
-            />
           ) : (
             <LibraryView
               sidebarOpen={librarySidebarOpen}
-              onOpenEditor={openEditorForSession}
-              onRecordNew={() => setActiveMainTab('capture')}
+              performanceMode={perfState.mode}
+              onOpenEditor={(v, e) => openEditorForSession(v, e, false)}
+              onQuickExport={(v, e) => openEditorForSession(v, e, true)}
+              onRecordNew={handleReturnToDock}
               onOpenSettings={() => openSettingsModal('general')}
             />
           )}
