@@ -136,6 +136,7 @@ declare global {
   }
 
   interface ElectronAPI {
+    platform: string
     minimize: () => Promise<void>
     maximize: () => Promise<void>
     close:    () => Promise<void>
@@ -298,7 +299,7 @@ declare global {
     ) => () => void
     getHardwareEncoderInfo: () => Promise<{
       available: boolean
-      encoder: 'h264_nvenc' | 'h264_qsv' | 'h264_amf' | 'h264_mf' | 'libx264'
+      encoder: 'h264_nvenc' | 'h264_qsv' | 'h264_amf' | 'h264_mf' | 'h264_videotoolbox' | 'libx264'
       label: string
     }>
     getPerformanceMode: () => Promise<{
@@ -326,7 +327,7 @@ declare global {
     ) => () => void
     probeGpu: () => Promise<{
       available: boolean
-      encoder: 'h264_nvenc' | 'h264_qsv' | 'h264_amf' | 'h264_mf' | 'libx264'
+      encoder: 'h264_nvenc' | 'h264_qsv' | 'h264_amf' | 'h264_mf' | 'h264_videotoolbox' | 'libx264'
       label: string
     }>
     getDefaultExportFolder: (videoPath?: string) => Promise<string>
@@ -416,8 +417,13 @@ declare global {
     getMediaPermissions: () => Promise<{
       micStatus: string
       camStatus: string
+      screenStatus: string
       platform: string
     }>
+    requestMediaPermission: (
+      kind: 'camera' | 'microphone' | 'screen',
+      openIfDenied?: boolean
+    ) => Promise<{ granted: boolean; status: string }>
     openSystemPrivacy: (kind: 'microphone' | 'camera' | 'screen') => Promise<{ ok: boolean }>
     getGroqConfig: () => Promise<{
       apiKey: string

@@ -843,8 +843,8 @@ export default function FloatingDock() {
               e.currentTarget.blur()
               window.electronAPI?.setHudHidden?.(false)
             }}
-            title="Show controls (Alt+H)"
-            aria-label="Show controls (Alt+H)"
+            title={window.electronAPI?.platform === 'darwin' ? 'Show controls (⌥H)' : 'Show controls (Alt+H)'}
+            aria-label={window.electronAPI?.platform === 'darwin' ? 'Show controls (⌥H)' : 'Show controls (Alt+H)'}
             className="no-drag hud-peek-dot w-[28px] h-[28px] rounded-full flex items-center justify-center active:scale-95 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
           >
             <span
@@ -1200,7 +1200,7 @@ export default function FloatingDock() {
                 window.electronAPI?.setHudHidden?.(true)
               }}
               disabled={state === 'saving'}
-              title="Hide bar (Alt+H)"
+              title={window.electronAPI?.platform === 'darwin' ? 'Hide bar (⌥H)' : 'Hide bar (Alt+H)'}
               className="no-drag hud-utility-btn w-[32px] h-[32px] flex items-center justify-center active:scale-[0.96] disabled:opacity-40 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
             >
               <EyeOff className="w-3.5 h-3.5" strokeWidth={1.75} />

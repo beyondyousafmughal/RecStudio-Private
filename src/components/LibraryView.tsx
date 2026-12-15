@@ -347,7 +347,7 @@ function ProjectActionsMenu({
       >
         <span className="flex items-center gap-2">
           <FolderPlus className="w-3.5 h-3.5 text-[#98989D]" />
-          <span>Show in Explorer</span>
+          <span>{window.electronAPI?.platform === 'darwin' ? 'Reveal in Finder' : 'Show in Explorer'}</span>
         </span>
       </button>
 
@@ -445,7 +445,7 @@ const ExportGridCard = memo(function ExportGridCard({
           <button
             type="button"
             onClick={() => onOpenFolder(ex.folder)}
-            title="Show in Explorer"
+            title={window.electronAPI?.platform === 'darwin' ? 'Reveal in Finder' : 'Show in Explorer'}
             className="mac-toolbar-btn w-6 h-6"
           >
             <Folder className="w-3.5 h-3.5" />
@@ -2362,7 +2362,7 @@ export default function LibraryView({
               >
                 <span className="flex items-center gap-2">
                   <FolderPlus className="w-3.5 h-3.5 text-[#8B8E98]" />
-                  <span>Show in Explorer</span>
+                  <span>{window.electronAPI?.platform === 'darwin' ? 'Reveal in Finder' : 'Show in Explorer'}</span>
                 </span>
               </button>
               <div className="my-1 border-t border-white/[0.08]" />
@@ -2408,7 +2408,7 @@ export default function LibraryView({
               >
                 <span className="flex items-center gap-2">
                   <Folder className="w-3.5 h-3.5 text-[#8B8E98]" />
-                  <span>Show in Explorer</span>
+                  <span>{window.electronAPI?.platform === 'darwin' ? 'Reveal in Finder' : 'Show in Explorer'}</span>
                 </span>
               </button>
               <div className="my-1 border-t border-white/[0.08]" />
@@ -2510,7 +2510,7 @@ export default function LibraryView({
                   onClick={() => window.electronAPI.openFolder(previewExport.folder)}
                   className="btn-studio-secondary h-[26px] px-2.5 text-[11.5px]"
                 >
-                  Show in Explorer
+                  {window.electronAPI?.platform === 'darwin' ? 'Reveal in Finder' : 'Show in Explorer'}
                 </button>
                 <button
                   onClick={closePreviewExport}

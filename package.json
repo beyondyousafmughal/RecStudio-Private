@@ -11,6 +11,7 @@
     "build:vite": "vite build",
     "build:electron": "tsc -p tsconfig.electron.json",
     "dist": "npm run build && electron-builder --win",
+    "dist:mac": "npm run build && electron-builder --mac",
     "release": "npm run build && electron-builder --win --publish always",
     "preview": "vite preview"
   },
@@ -39,11 +40,65 @@
       {
         "from": "build/RecStudio.ico",
         "to": "RecStudio.ico"
+      },
+      {
+        "from": "build/icon.png",
+        "to": "icon.png"
       }
     ],
     "asarUnpack": [
       "node_modules/ffmpeg-static/**/*"
     ],
+    "mac": {
+      "icon": "build/icon.png",
+      "category": "public.app-category.video",
+      "artifactName": "RecStudio-${version}-${arch}.${ext}",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "extendInfo": {
+        "NSCameraUsageDescription": "RecStudio uses your camera for picture-in-picture webcam overlays and studio recordings.",
+        "NSMicrophoneUsageDescription": "RecStudio uses your microphone for voiceovers, audio recording, and AI captions.",
+        "NSScreenCaptureUsageDescription": "RecStudio captures your display and application windows to create studio recordings."
+      },
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ]
+    },
+    "dmg": {
+      "title": "RecStudio ${version}",
+      "sign": false,
+      "window": {
+        "width": 540,
+        "height": 380
+      },
+      "contents": [
+        {
+          "x": 140,
+          "y": 185
+        },
+        {
+          "x": 400,
+          "y": 185,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
+    },
     "win": {
       "icon": "build/RecStudio.ico",
       "target": [

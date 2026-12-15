@@ -84,8 +84,13 @@ export default function TitleBar({
   onLaunchFloatingDock,
   onOpenSettings,
 }: TitleBarProps) {
+  const isMac = window.electronAPI?.platform === 'darwin'
   return (
-    <header className="bento-island mx-[10px] mt-[10px] h-[46px] px-3.5 flex items-center justify-between gap-3 shrink-0 drag-region select-none relative z-30">
+    <header
+      className={`bento-island mx-[10px] mt-[10px] h-[46px] ${
+        isMac ? 'pl-[82px] pr-3.5' : 'px-3.5'
+      } flex items-center justify-between gap-3 shrink-0 drag-region select-none relative z-30`}
+    >
       {/* Left — Clean Studio Accent Dot + Brand Name + Sidebar Toggle */}
       <div className="flex items-center gap-2.5 min-w-0">
         <div className="flex items-center gap-2 min-w-0">
@@ -130,7 +135,7 @@ export default function TitleBar({
               onLaunchFloatingDock()
             }}
             className="no-drag mac-toolbar-btn focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
-            title="New Recording (Floating Capture Bar · Ctrl+Shift+R)"
+            title={`New Recording (Floating Capture Bar · ${isMac ? '⌘⇧R' : 'Ctrl+Shift+R'})`}
           >
             <PictureInPicture2 className="w-[15px] h-[15px]" strokeWidth={1.7} />
           </button>
@@ -144,7 +149,7 @@ export default function TitleBar({
             onOpenCommandPalette()
           }}
           className="no-drag mac-toolbar-btn focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-border)]"
-          title="Command Palette (Ctrl+K)"
+          title={`Command Palette (${isMac ? '⌘K' : 'Ctrl+K'})`}
         >
           <Search className="w-[15px] h-[15px]" strokeWidth={1.7} />
         </button>
@@ -164,9 +169,12 @@ export default function TitleBar({
           </button>
         )}
 
-        <div className="h-4 w-px bg-white/[0.08] mx-1 shrink-0" />
-
-        <WindowControls />
+        {!isMac && (
+          <>
+            <div className="h-4 w-px bg-white/[0.08] mx-1 shrink-0" />
+            <WindowControls />
+          </>
+        )}
       </div>
     </header>
   )

@@ -5793,10 +5793,15 @@ export default function EditorView({
     }
   }, [stageMode, switchAspectRatio])
 
+  const isMac = window.electronAPI?.platform === 'darwin'
   return (
     <div className="flex-1 flex flex-col min-h-0 pt-[10px] gap-[10px] bg-transparent text-[#F4F4F5] animate-fade-in relative">
       {/* Calm Detached Floating Top Bar (Editor Mode) */}
-      <header className="bento-island h-[46px] mx-[10px] rounded-[14px] px-3.5 grid grid-cols-[1fr_auto_1fr] items-center gap-3 shrink-0 drag-region relative z-[45]">
+      <header
+        className={`bento-island h-[46px] mx-[10px] rounded-[14px] ${
+          isMac ? 'pl-[82px] pr-3.5' : 'px-3.5'
+        } grid grid-cols-[1fr_auto_1fr] items-center gap-3 shrink-0 drag-region relative z-[45]`}
+      >
         {/* Left: Library Back, Editable Project Title & Clips */}
         <div className="flex items-center gap-2 min-w-0 no-drag">
           <button
@@ -6057,8 +6062,12 @@ export default function EditorView({
             <span>Export</span>
           </button>
 
-          <div className="h-4 w-px bg-white/[0.08] mx-0.5 shrink-0" />
-          <WindowControls />
+          {!isMac && (
+            <>
+              <div className="h-4 w-px bg-white/[0.08] mx-0.5 shrink-0" />
+              <WindowControls />
+            </>
+          )}
         </div>
       </header>
 

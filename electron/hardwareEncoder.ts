@@ -5,6 +5,7 @@ export type HardwareEncoderId =
   | 'h264_qsv'
   | 'h264_amf'
   | 'h264_mf'
+  | 'h264_videotoolbox'
   | 'libx264'
 
 export interface HardwareEncoderInfo {
@@ -21,38 +22,48 @@ interface EncoderCandidate {
   logLevel?: 'error' | 'info'
 }
 
-const GPU_CANDIDATES: EncoderCandidate[] = [
-  {
-    encoder: 'h264_nvenc',
-    label: 'NVIDIA NVENC',
-    pixFmt: 'yuv420p',
-    logLevel: 'error',
-  },
-  {
-    encoder: 'h264_qsv',
-    label: 'Intel QuickSync',
-    pixFmt: 'yuv420p',
-    logLevel: 'error',
-  },
-  {
-    encoder: 'h264_amf',
-    label: 'AMD AMF',
-    pixFmt: 'yuv420p',
-    logLevel: 'error',
-  },
-  // Windows Media Foundation hardware H.264 MFT (supports NVIDIA NVENC even on older driver API 11.x)
-  ...(process.platform === 'win32'
+const GPU_CANDIDATES: EncoderCandidate[] =
+  process.platform === 'darwin'
     ? [
         {
-          encoder: 'h264_mf' as const,
-          label: 'Hardware GPU (MediaFoundation)',
-          pixFmt: 'nv12' as const,
-          extraArgs: ['-hw_encoding', 'true'],
-          logLevel: 'info' as const,
+          encoder: 'h264_videotoolbox',
+          label: 'Apple VideoToolbox',
+          pixFmt: 'yuv420p',
+          logLevel: 'error',
         },
       ]
-    : []),
-]
+    : [
+        {
+          encoder: 'h264_nvenc',
+          label: 'NVIDIA NVENC',
+          pixFmt: 'yuv420p',
+          logLevel: 'error',
+        },
+        {
+          encoder: 'h264_qsv',
+          label: 'Intel QuickSync',
+          pixFmt: 'yuv420p',
+          logLevel: 'error',
+        },
+        {
+          encoder: 'h264_amf',
+          label: 'AMD AMF',
+          pixFmt: 'yuv420p',
+          logLevel: 'error',
+        },
+        // Windows Media Foundation hardware H.264 MFT (supports NVIDIA NVENC even on older driver API 11.x)
+        ...(process.platform === 'win32'
+          ? [
+              {
+                encoder: 'h264_mf' as const,
+                label: 'Hardware GPU (MediaFoundation)',
+                pixFmt: 'nv12' as const,
+                extraArgs: ['-hw_encoding', 'true'],
+                logLevel: 'info' as const,
+              },
+            ]
+          : []),
+      ]
 
 const CPU_FALLBACK_INFO: HardwareEncoderInfo = {
   available: false,
@@ -247,6 +258,8 @@ export function getRecordingEncoderArgs(encoder: HardwareEncoderId, cpuThreads?:
       return ['-c:v', 'h264_amf', '-quality', 'speed', '-rc', 'cqp', '-qp_i', '20', '-qp_p', '20', '-pix_fmt', 'yuv420p']
     case 'h264_mf':
       return ['-c:v', 'h264_mf', '-hw_encoding', 'true', '-rate_control', 'quality', '-quality', '75', '-pix_fmt', 'nv12']
+    case 'h264_videotoolbox':
+      return ['-c:v', 'h264_videotoolbox', '-b:v', '12M', '-maxrate', '18M', '-bufsize', '24M', '-profile:v', 'high', '-allow_sw', '1', '-pix_fmt', 'yuv420p']
     case 'libx264':
     default:
       return [
@@ -269,6 +282,8 @@ export function getExportEncoderArgs(encoder: HardwareEncoderId, cpuThreads?: nu
       return ['-c:v', 'h264_amf', '-quality', 'speed', '-rc', 'cqp', '-qp_i', '20', '-qp_p', '20', '-pix_fmt', 'yuv420p']
     case 'h264_mf':
       return ['-c:v', 'h264_mf', '-hw_encoding', 'true', '-rate_control', 'quality', '-quality', '78', '-pix_fmt', 'nv12']
+    case 'h264_videotoolbox':
+      return ['-c:v', 'h264_videotoolbox', '-b:v', '12M', '-maxrate', '18M', '-bufsize', '24M', '-profile:v', 'high', '-allow_sw', '1', '-pix_fmt', 'yuv420p']
     case 'libx264':
     default:
       return [

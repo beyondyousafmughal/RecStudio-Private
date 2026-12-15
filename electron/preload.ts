@@ -95,6 +95,8 @@ type VisualPickerData = {
 }
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  platform: process.platform,
+
   // Window controls
   minimize: () => ipcRenderer.invoke('window:minimize'),
   maximize: () => ipcRenderer.invoke('window:maximize'),
@@ -496,7 +498,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // MP4 Export
   getHardwareEncoderInfo: (): Promise<{
     available: boolean
-    encoder: 'h264_nvenc' | 'h264_qsv' | 'h264_amf' | 'h264_mf' | 'libx264'
+    encoder: 'h264_nvenc' | 'h264_qsv' | 'h264_amf' | 'h264_mf' | 'h264_videotoolbox' | 'libx264'
     label: string
   }> => ipcRenderer.invoke('get-hardware-encoder-info'),
 
@@ -531,7 +533,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   probeGpu: (): Promise<{
     available: boolean
-    encoder: 'h264_nvenc' | 'h264_qsv' | 'h264_amf' | 'h264_mf' | 'libx264'
+    encoder: 'h264_nvenc' | 'h264_qsv' | 'h264_amf' | 'h264_mf' | 'h264_videotoolbox' | 'libx264'
     label: string
   }> => ipcRenderer.invoke('export:probeGpu'),
 
@@ -684,8 +686,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getMediaPermissions: (): Promise<{
     micStatus: string
     camStatus: string
+    screenStatus: string
     platform: string
   }> => ipcRenderer.invoke('settings:getMediaPermissions'),
+
+  requestMediaPermission: (
+    kind: 'camera' | 'microphone' | 'screen',
+    openIfDenied = false
+  ): Promise<{ granted: boolean; status: string }> =>
+    ipcRenderer.invoke('settings:requestMediaPermission', kind, openIfDenied),
 
   openSystemPrivacy: (kind: 'microphone' | 'camera' | 'screen'): Promise<{ ok: boolean }> =>
     ipcRenderer.invoke('settings:openSystemPrivacy', kind),

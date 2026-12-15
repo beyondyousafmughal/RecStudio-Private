@@ -659,7 +659,23 @@ function getAppIconPath(): string | undefined {
     return cachedAppIconPath
   }
   try {
-    const candidates = app.isPackaged
+    const isMac = process.platform === 'darwin'
+    const candidates = isMac
+      ? app.isPackaged
+        ? [
+            path.join(process.resourcesPath, 'icon.png'),
+            path.join(app.getAppPath(), 'build', 'icon.png'),
+            path.join(app.getAppPath(), 'assets', 'icon.png'),
+            path.join(__dirname, '../build/icon.png'),
+            path.join(__dirname, '../assets/icon.png'),
+          ]
+        : [
+            path.join(app.getAppPath(), 'build', 'icon.png'),
+            path.join(app.getAppPath(), 'assets', 'icon.png'),
+            path.join(__dirname, '../build/icon.png'),
+            path.join(__dirname, '../assets/icon.png'),
+          ]
+      : app.isPackaged
       ? [
           path.join(process.resourcesPath, 'RecStudio.ico'),
           path.join(app.getAppPath(), 'build', 'RecStudio.ico'),
@@ -681,7 +697,7 @@ function getAppIconPath(): string | undefined {
     }
     if (!hasLoggedAppIconPath) {
       hasLoggedAppIconPath = true
-      console.warn(`[${APP_NAME}] App icon RecStudio.ico not found in candidates:`, candidates)
+      console.warn(`[${APP_NAME}] App icon not found in candidates:`, candidates)
     }
   } catch (err) {
     console.warn(`[${APP_NAME}] Failed to resolve app icon path:`, err)
@@ -699,6 +715,12 @@ function getTrayIcon(_recording: boolean): string | Electron.NativeImage {
   try {
     const iconPath = getAppIconPath()
     if (iconPath) {
+      if (process.platform === 'darwin') {
+        const img = nativeImage.createFromPath(iconPath)
+        if (!img.isEmpty()) {
+          return img.resize({ width: 18, height: 18 })
+        }
+      }
       return iconPath
     }
   } catch (err) {
@@ -804,6 +826,21 @@ let activeExport: {
   donePromise: Promise<{ outputPath: string; folder: string; sizeBytes?: number }>
 } | null = null
 
+function ensureExecutableBit(binPath: string): string {
+  if (process.platform !== 'win32') {
+    try {
+      fs.accessSync(binPath, fs.constants.X_OK)
+    } catch {
+      try {
+        fs.chmodSync(binPath, 0o755)
+      } catch {
+        // ignore read-only bundle fallback
+      }
+    }
+  }
+  return binPath
+}
+
 // Resolve ffmpeg-static path safely (works in both dev and packaged asar-unpacked builds)
 function getFfmpegBinary(): string {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -812,8 +849,8 @@ function getFfmpegBinary(): string {
     throw new Error('ffmpeg-static binary path was not found')
   }
   const unpacked = rawPath.replace('app.asar', 'app.asar.unpacked')
-  if (fs.existsSync(unpacked)) return unpacked
-  if (fs.existsSync(rawPath)) return rawPath
+  if (fs.existsSync(unpacked)) return ensureExecutableBit(unpacked)
+  if (fs.existsSync(rawPath)) return ensureExecutableBit(rawPath)
   const resourcesFallback = path.join(
     process.resourcesPath,
     'app.asar.unpacked',
@@ -821,8 +858,8 @@ function getFfmpegBinary(): string {
     'ffmpeg-static',
     process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
   )
-  if (fs.existsSync(resourcesFallback)) return resourcesFallback
-  return unpacked
+  if (fs.existsSync(resourcesFallback)) return ensureExecutableBit(resourcesFallback)
+  return ensureExecutableBit(unpacked)
 }
 
 // ── PowerShell click + scroll/wheel + page nav + shortcut keystroke probe + Electron 60Hz DPI cursor sampler ──
@@ -1215,6 +1252,10 @@ function startMouseTracker(fromDock = false): Promise<void> {
     })
   }, 16)
 
+  if (process.platform !== 'win32') {
+    return Promise.resolve()
+  }
+
   return new Promise<void>((resolve) => {
     let resolved = false
     const markReady = () => {
@@ -1385,6 +1426,16 @@ function getHudWindowSize(size: HudWebcamPodSize): { width: number; height: numb
   return { width: 800, height: 112 }
 }
 
+function configureOverlaySpaces(win: BrowserWindow): void {
+  if (process.platform === 'darwin') {
+    try {
+      win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    } catch {
+      // ignore
+    }
+  }
+}
+
 function safeLoadWindowUrl(win: BrowserWindow, modeQuery?: string, label = 'window'): void {
   const promise = isDev
     ? win.loadURL(modeQuery ? `http://localhost:5173/?${modeQuery}` : 'http://localhost:5173')
@@ -1439,6 +1490,7 @@ function createHudWindow() {
   // Respect user's "Hide recording controls from captured video" setting
   hudWindow.setContentProtection(shouldHideControlsFromCapture())
   hudWindow.setAlwaysOnTop(true, 'screen-saver')
+  configureOverlaySpaces(hudWindow)
 
   hudWindow.once('ready-to-show', () => {
     if (!hudWindow || hudWindow.isDestroyed() || isQuitting || !isRecordingActive) return
@@ -1727,6 +1779,7 @@ function ensureAnnotateWindow(): BrowserWindow {
   annotateWindow.setContentProtection(shouldHideControlsFromCapture())
   annotateWindow.setAlwaysOnTop(true, 'screen-saver')
   annotateWindow.setIgnoreMouseEvents(true, { forward: true })
+  configureOverlaySpaces(annotateWindow)
 
   annotateWindow.once('ready-to-show', () => {
     if (!annotateWindow || annotateWindow.isDestroyed()) return
@@ -2062,6 +2115,7 @@ function createDockWindow() {
 
   dockWindow.setAlwaysOnTop(true, 'screen-saver')
   dockWindow.setIgnoreMouseEvents(true, { forward: true })
+  configureOverlaySpaces(dockWindow)
   if (process.platform === 'win32') {
     try {
       const iconPath = getAppIconPath()
@@ -2131,6 +2185,7 @@ function createPickerWindow() {
 
   pickerWindow.setContentProtection(true)
   pickerWindow.setAlwaysOnTop(true, 'screen-saver')
+  configureOverlaySpaces(pickerWindow)
 
   pickerWindow.once('ready-to-show', () => {
     if (!pickerWindow || pickerWindow.isDestroyed() || isQuitting) return
@@ -2155,12 +2210,19 @@ function createWindow() {
     height: 760,
     minWidth: 820,
     minHeight: 640,
-    frame: false,
     transparent: false,
     alwaysOnTop: false,
     backgroundColor: initialTheme === 'light' ? '#ECEBE6' : '#09090B',
-    titleBarStyle: 'hidden',
-    titleBarOverlay: false,
+    ...(process.platform === 'darwin'
+      ? {
+          titleBarStyle: 'hiddenInset' as const,
+          trafficLightPosition: { x: 18, y: 26 },
+        }
+      : {
+          frame: false,
+          titleBarStyle: 'hidden' as const,
+          titleBarOverlay: false,
+        }),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -2432,7 +2494,11 @@ if (gotSingleInstanceLock) {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow()
-      createDockWindow()
+      showAndFocusWindow()
+      return
+    }
+    if (!isRecordingActive) {
+      showAndFocusWindow()
     }
   })
   })
@@ -4261,7 +4327,7 @@ ipcMain.handle('settings:setLoginItem', (_e, enabled: boolean) => {
 })
 
 ipcMain.handle('settings:getMediaPermissions', () => {
-  const safeStatus = (mediaType: 'microphone' | 'camera'): string => {
+  const safeStatus = (mediaType: 'microphone' | 'camera' | 'screen'): string => {
     try {
       return systemPreferences.getMediaAccessStatus(mediaType) || 'unknown'
     } catch {
@@ -4271,9 +4337,48 @@ ipcMain.handle('settings:getMediaPermissions', () => {
   return {
     micStatus: safeStatus('microphone'),
     camStatus: safeStatus('camera'),
+    screenStatus: safeStatus('screen'),
     platform: process.platform,
   }
 })
+
+ipcMain.handle(
+  'settings:requestMediaPermission',
+  async (_e, kind: 'microphone' | 'camera' | 'screen', openIfDenied = false) => {
+    if (process.platform !== 'darwin') {
+      return { granted: true, status: 'granted' }
+    }
+    try {
+      if (kind === 'camera' || kind === 'microphone') {
+        const before = systemPreferences.getMediaAccessStatus(kind)
+        if (before === 'granted') return { granted: true, status: 'granted' }
+        if (before === 'not-determined') {
+          const granted = await systemPreferences.askForMediaAccess(kind)
+          const after = systemPreferences.getMediaAccessStatus(kind) || (granted ? 'granted' : 'denied')
+          return { granted, status: after }
+        }
+        if (openIfDenied) {
+          const target =
+            kind === 'camera'
+              ? 'x-apple.systempreferences:com.apple.preference.security?Privacy_Camera'
+              : 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone'
+          await shell.openExternal(target)
+        }
+        return { granted: false, status: before }
+      }
+      const screenStatus = systemPreferences.getMediaAccessStatus('screen') || 'unknown'
+      const granted = screenStatus === 'granted'
+      if (!granted && openIfDenied) {
+        await shell.openExternal(
+          'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'
+        )
+      }
+      return { granted, status: screenStatus }
+    } catch {
+      return { granted: false, status: 'unknown' }
+    }
+  }
+)
 
 ipcMain.handle('settings:openSystemPrivacy', async (_e, kind: 'microphone' | 'camera' | 'screen') => {
   try {

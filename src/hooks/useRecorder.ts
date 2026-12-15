@@ -257,6 +257,23 @@ export function useRecorder(options?: { fromDock?: boolean }) {
         hudHiddenRef.current = false
         const effectiveCaptureFps: 30 | 60 = isNormalMode ? 30 : studioPrefs.captureFps
 
+        const isMac = window.electronAPI?.platform === 'darwin'
+        if (isMac) {
+          const perms = await window.electronAPI?.getMediaPermissions?.().catch(() => null)
+          if (perms?.screenStatus === 'denied' || perms?.screenStatus === 'restricted') {
+            window.electronAPI?.openSystemPrivacy?.('screen')?.catch?.(() => {})
+            throw new Error(
+              'Screen Recording permission is disabled in macOS System Settings → Privacy & Security → Screen Recording. Enable RecStudio and try again.'
+            )
+          }
+          if (webcamEnabled && perms?.camStatus === 'not-determined') {
+            await window.electronAPI?.requestMediaPermission?.('camera')?.catch?.(() => null)
+          }
+          if (micEnabled && perms?.micStatus === 'not-determined') {
+            await window.electronAPI?.requestMediaPermission?.('microphone')?.catch?.(() => null)
+          }
+        }
+
         // Try FFmpeg cursor-free screen capture first (Windows gdigrab -draw_mouse 0)
         const startRes = await window.electronAPI.startRecording(outputDir, fromDock, {
           sourceId: source.id,
@@ -316,25 +333,49 @@ export function useRecorder(options?: { fromDock?: boolean }) {
           }
         } else {
           // Fallback Chromium capture (e.g. non-Windows or gdigrab unavailable)
-          const stream: MediaStream = await (navigator.mediaDevices as any).getUserMedia({
-            audio: sysAudioEnabled
-              ? ({
-                  mandatory: {
-                    chromeMediaSource: 'desktop',
-                    chromeMediaSourceId: source.id,
-                  },
-                } as any)
-              : false,
-            video: {
-              mandatory: {
-                chromeMediaSource: 'desktop',
-                chromeMediaSourceId: source.id,
-                maxWidth: 1920,
-                maxHeight: 1080,
-                maxFrameRate: effectiveCaptureFps,
-              },
-            } as any,
-          })
+          const wantDesktopAudio = sysAudioEnabled && !isMac
+          if (sysAudioEnabled && isMac) {
+            warnings.push(
+              'System audio loopback is not natively supported on macOS — recording screen + mic.'
+            )
+          }
+          let stream: MediaStream
+          try {
+            stream = await (navigator.mediaDevices as any).getUserMedia({
+              audio: wantDesktopAudio
+                ? ({
+                    mandatory: {
+                      chromeMediaSource: 'desktop',
+                      chromeMediaSourceId: source.id,
+                    },
+                  } as any)
+                : false,
+              video: {
+                mandatory: {
+                  chromeMediaSource: 'desktop',
+                  chromeMediaSourceId: source.id,
+                  maxWidth: 1920,
+                  maxHeight: 1080,
+                  maxFrameRate: effectiveCaptureFps,
+                },
+              } as any,
+            })
+          } catch (captureErr) {
+            if (!wantDesktopAudio) throw captureErr
+            warnings.push('System audio could not be captured for this source — recording video only.')
+            stream = await (navigator.mediaDevices as any).getUserMedia({
+              audio: false,
+              video: {
+                mandatory: {
+                  chromeMediaSource: 'desktop',
+                  chromeMediaSourceId: source.id,
+                  maxWidth: 1920,
+                  maxHeight: 1080,
+                  maxFrameRate: effectiveCaptureFps,
+                },
+              } as any,
+            })
+          }
           desktopScreenStream = stream
           extraStreamsRef.current.push(stream)
           if (isCancelledStart()) {

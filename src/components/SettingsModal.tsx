@@ -14,6 +14,7 @@ import {
   KeyRound,
   Keyboard,
   Mic,
+  Monitor,
   RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
@@ -406,8 +407,10 @@ export default function SettingsModal({
   const [releaseNotesOpen, setReleaseNotesOpen] = useState(false)
 
   // Live OS / Device permissions state
+  const isMacPlatform = window.electronAPI?.platform === 'darwin'
   const [micPerm, setMicPerm] = useState<PermissionState>('unavailable')
   const [camPerm, setCamPerm] = useState<PermissionState>('unavailable')
+  const [screenPerm, setScreenPerm] = useState<PermissionState>('unavailable')
   const [checkingPerms, setCheckingPerms] = useState(false)
   const [permHelperOpen, setPermHelperOpen] = useState(false)
 
@@ -521,6 +524,16 @@ export default function SettingsModal({
       ])
       setMicPerm(nextMic)
       setCamPerm(nextCam)
+      if (electronPerms?.screenStatus === 'granted') {
+        setScreenPerm('granted')
+      } else if (
+        electronPerms?.screenStatus === 'denied' ||
+        electronPerms?.screenStatus === 'restricted'
+      ) {
+        setScreenPerm('denied')
+      } else {
+        setScreenPerm('unavailable')
+      }
     } finally {
       if (permsTimerRef.current) clearTimeout(permsTimerRef.current)
       permsTimerRef.current = setTimeout(() => {
@@ -1349,16 +1362,49 @@ export default function SettingsModal({
                     </div>
                     <PermissionBadge status={camPerm} />
                   </div>
+
+                  {isMacPlatform && (
+                    <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-6 h-6 rounded-[6px] bg-white/[0.06] flex items-center justify-center text-[#F4F4F6]/80">
+                          <Monitor className="w-3.5 h-3.5" />
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[13px] font-medium text-white">
+                            Screen Recording
+                          </span>
+                          <InfoTooltipBadge text="Required by macOS to capture your display and application windows." />
+                        </div>
+                      </div>
+                      <PermissionBadge status={screenPerm} />
+                    </div>
+                  )}
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setPermHelperOpen(true)}
-                  className="btn-studio-secondary h-[28px] px-2.5 text-[12px]"
-                >
-                  <ShieldCheck className="w-3.5 h-3.5 text-[#34D399]" />
-                  <span>Review Permission Setup</span>
-                </button>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setPermHelperOpen(true)}
+                    className="btn-studio-secondary h-[28px] px-2.5 text-[12px]"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 text-[#34D399]" />
+                    <span>Review Permission Setup</span>
+                  </button>
+                  {isMacPlatform &&
+                    (micPerm !== 'granted' || camPerm !== 'granted' || screenPerm !== 'granted') && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await window.electronAPI?.requestMediaPermission?.('microphone', false)
+                          await window.electronAPI?.requestMediaPermission?.('camera', false)
+                          await checkMediaPermissions()
+                        }}
+                        className="btn-studio-secondary h-[28px] px-2.5 text-[12px]"
+                      >
+                        Request Access
+                      </button>
+                    )}
+                </div>
               </div>
 
               {/* Hide Recording Controls Card */}
@@ -1415,34 +1461,36 @@ export default function SettingsModal({
                     </div>
                   </div>
 
-                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-[13px] font-medium text-white">
-                          Cursor-Free Capture (FFmpeg)
-                        </span>
-                        <span
-                          className={`text-[10px] font-mono px-1.5 py-0.5 rounded-[5px] ${
-                            prefs.preferFfmpegCapture
-                              ? 'bg-[#34D399]/14 text-[#34D399] border border-[#34D399]/30'
-                              : 'bg-white/[0.06] text-[#8B8E98]'
-                          }`}
-                        >
-                          -draw_mouse 0
-                        </span>
+                  {!isMacPlatform && (
+                    <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-[13px] font-medium text-white">
+                            Cursor-Free Capture (FFmpeg)
+                          </span>
+                          <span
+                            className={`text-[10px] font-mono px-1.5 py-0.5 rounded-[5px] ${
+                              prefs.preferFfmpegCapture
+                                ? 'bg-[#34D399]/14 text-[#34D399] border border-[#34D399]/30'
+                                : 'bg-white/[0.06] text-[#8B8E98]'
+                            }`}
+                          >
+                            -draw_mouse 0
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-[#8B8E98] mt-0.5">
+                          Excludes native OS cursor from raw capture to eliminate double cursors.
+                        </div>
                       </div>
-                      <div className="text-[11px] text-[#8B8E98] mt-0.5">
-                        Excludes native OS cursor from raw capture to eliminate double cursors.
-                      </div>
+                      <AppleBlueSwitch
+                        ariaLabel="Cursor-Free Capture (FFmpeg)"
+                        checked={prefs.preferFfmpegCapture}
+                        onToggle={() =>
+                          updatePrefs({ preferFfmpegCapture: !prefs.preferFfmpegCapture })
+                        }
+                      />
                     </div>
-                    <AppleBlueSwitch
-                      ariaLabel="Cursor-Free Capture (FFmpeg)"
-                      checked={prefs.preferFfmpegCapture}
-                      onToggle={() =>
-                        updatePrefs({ preferFfmpegCapture: !prefs.preferFfmpegCapture })
-                      }
-                    />
-                  </div>
+                  )}
 
                   {!isNormalMode && (
                     <>
@@ -1937,11 +1985,27 @@ export default function SettingsModal({
                 </button>
               </div>
               <p className="text-[12px] text-[#8B8E98] leading-relaxed">
-                If your Microphone or Camera shows <strong>Denied</strong> or{' '}
-                <strong>Unavailable</strong>, enable desktop app access in Windows Privacy Settings
-                and click <strong>Re-check</strong>.
+                If your {isMacPlatform ? 'Screen Recording, Microphone, or Camera' : 'Microphone or Camera'} shows{' '}
+                <strong>Denied</strong> or <strong>Unavailable</strong>, enable desktop app access in{' '}
+                {isMacPlatform
+                  ? 'macOS System Settings → Privacy & Security'
+                  : 'Windows Privacy Settings'}{' '}
+                and click <strong>Re-check Permissions</strong>.
               </p>
               <div className="space-y-2">
+                {isMacPlatform && (
+                  <button
+                    type="button"
+                    onClick={() => window.electronAPI?.openSystemPrivacy?.('screen')}
+                    className="btn-studio-secondary w-full h-[32px] px-3 justify-between text-[12.5px]"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Monitor className="w-3.5 h-3.5 text-[#D4D4D8]" />
+                      <span>Open Screen Recording Privacy Settings</span>
+                    </span>
+                    <ExternalLink className="w-3.5 h-3.5 text-[#8B8E98]" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => window.electronAPI?.openSystemPrivacy?.('microphone')}
